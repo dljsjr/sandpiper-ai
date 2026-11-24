@@ -11,7 +11,7 @@ bun install
 bun run build
 ```
 
-You also need the `trail` CLI: Sandpiper tracks its work in Trail, and contributing requires it.
+Sandpiper tracks its work in Trail, on the `tasks` branch. Maintainers create and update the tasks, because a pull request cannot carry changes to that branch. To read them locally, install the `trail` CLI and run `trail sync`.
 
 Sandpiper pins Bun 1.4.4 for package management and scripts. Run installs from the repository root. One root manifest and lockfile own all dependencies. Installation only installs dependencies. `bun run build` writes both commands and shared chunks under root `dist/`.
 
@@ -81,8 +81,9 @@ bun run check:biome-check --write
 
 ## Pull requests
 
-1. Keep each pull request to one focused change. Create a Trail task for work that needs tracking: it spans sessions or several commits, or you found it for later.
+1. Keep each pull request to one focused change.
 2. Keep changes surgical.
 3. Update docs when behavior changes.
 4. Run the relevant checks and include them in the PR notes.
-5. When the change has a task, put its key in the commits (`Refs: AGENT-123`) or the PR description.
+5. When the change belongs to a task, put its key in the commits (`Refs: AGENT-123`) or the PR description. Use `Closes: AGENT-123` when the change finishes the task.
+6. If you find work that needs tracking, describe it in the PR description. A maintainer decides whether to track it.
