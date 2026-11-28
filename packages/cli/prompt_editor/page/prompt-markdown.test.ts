@@ -20,8 +20,10 @@ describe('mountPromptMarkdownEditor', () => {
       onSave: () => undefined,
     });
 
-    expect(parent.querySelector('.cm-live-heading-line')).not.toBeNull();
-    expect(parent.querySelector('.cm-live-strong')?.textContent).toBe('exact');
+    await vi.waitFor(() => {
+      expect(parent.querySelector('.cm-live-heading-line')).not.toBeNull();
+      expect(parent.querySelector('.cm-live-strong')?.textContent).toBe('exact');
+    });
     editor.setValue('# Rule\n\nKeep **precise** source.');
 
     expect(parent.querySelector('.cm-editor')).not.toBeNull();
@@ -46,10 +48,12 @@ describe('mountPromptMarkdownEditor', () => {
       onSave: () => undefined,
     });
 
-    const table = parent.querySelector('.cm-live-table-widget');
-    expect(table).not.toBeNull();
-    expect(table?.querySelectorAll('th')).toHaveLength(2);
-    expect(table?.querySelector('strong')?.textContent).toBe('first');
+    await vi.waitFor(() => {
+      const table = parent.querySelector('.cm-live-table-widget');
+      expect(table).not.toBeNull();
+      expect(table?.querySelectorAll('th')).toHaveLength(2);
+      expect(table?.querySelector('strong')?.textContent).toBe('first');
+    });
     expect(editor.value()).toBe(source);
     editor.destroy();
     await browser.happyDOM.close();
