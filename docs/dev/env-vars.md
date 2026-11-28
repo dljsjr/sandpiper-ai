@@ -19,8 +19,6 @@ This means:
 - If both are set, `SANDPIPER_*` wins
 - After startup, both names hold the same value, so internal code reads `process.env` directly
 
-Before mirroring, the runtime sets `PI_TELEMETRY=0` when it is unset, which turns off Pi's install telemetry and provider attribution headers. Set `SANDPIPER_TELEMETRY=1` or `PI_TELEMETRY=1` to opt back in. While either variable is set, Pi ignores the `enableInstallTelemetry` setting.
-
 ## Journal directory
 
 Before loading Pi, providers, extensions, or tool children, both Sandpiper entrypoints default `AGENT_JOURNAL_DIR` to the absolute launch directory's `.sandpiper`. Any supplied value, including an empty or relative value, is preserved exactly. This variable has no `PI_*` or `SANDPIPER_*` alias.
@@ -96,7 +94,7 @@ Set both `SANDPIPER_*` and `PI_*` when:
 
 ## Configuration Path Resolution
 
-Config path overrides read the Sandpiper name. Mirroring makes `PI_CODING_AGENT_DIR` work too:
+Both names can set the profile. In `sandpiper`, `--agent-dir <dir>` overrides both and sets them to the same absolute path before resources load. Code that resolves a config path reads the Sandpiper name:
 
 ```typescript
 const agentDir =

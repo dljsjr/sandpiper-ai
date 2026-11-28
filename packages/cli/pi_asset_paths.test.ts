@@ -1,12 +1,14 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 const piPackageDir = dirname(dirname(fileURLToPath(import.meta.resolve('@earendil-works/pi-coding-agent'))));
-const configUrl = pathToFileURL(join(piPackageDir, 'dist', 'config.js')).href;
+const moduleUrl = (...path: readonly string[]) => JSON.stringify(pathToFileURL(join(piPackageDir, ...path)).href);
+const configUrl = moduleUrl('dist', 'config.js');
+const productPackageDir = fileURLToPath(new URL('../../', import.meta.url));
 
 interface PiPaths {
   readonly app: string;
@@ -28,7 +30,7 @@ function readPiPaths(packageDir: string, runtimeDir?: string): PiPaths {
       [
         '--input-type=module',
         '-e',
-        `import * as config from ${JSON.stringify(configUrl)};
+        `import * as config from ${configUrl};
 console.log(JSON.stringify({ app: config.APP_NAME, version: config.VERSION, config: config.CONFIG_DIR_NAME,
 docs: config.getDocsPath(), themes: config.getThemesDir(), assets: config.getInteractiveAssetsDir(), exports: config.getExportTemplateDir() }));`,
       ],
@@ -76,6 +78,99 @@ describe('local Pi asset-root patch', () => {
   });
 });
 
+describe('local Pi docs-root patch', () => {
+  it('points the codemode tool and login guidance at documents shipped with Pi', () => {
+    const hints = execFileSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `import { getProviderLoginHelp } from ${moduleUrl('dist', 'core', 'auth-guidance.js')};
+import { createCodemodeDescription } from ${moduleUrl('dist', 'extensions', 'codemode', 'tool.js')};
+console.log(createCodemodeDescription([], { models: true }));
+console.log(getProviderLoginHelp());`,
+      ],
+      {
+        encoding: 'utf8',
+        env: { ...process.env, PI_PACKAGE_DIR: productPackageDir, PI_CODING_AGENT_PACKAGE: piPackageDir },
+      },
+    );
+    const codemodeDoc = join(piPackageDir, 'docs', 'codemode.md');
+    expect(hints).toContain(`Read ${codemodeDoc} first.`);
+    expect(existsSync(codemodeDoc)).toBe(true);
+    for (const name of ['providers.md', 'models.md']) {
+      const doc = join(piPackageDir, 'docs', name);
+      expect(hints.split('\n')).toContain(`  ${doc}`);
+      expect(existsSync(doc)).toBe(true);
+    }
+  });
+
+  it('points the default system prompt at Pi docs and examples', () => {
+    const docs = execFileSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `import { buildSystemPromptSections } from ${moduleUrl('dist', 'core', 'system-prompt.js')};
+console.log(buildSystemPromptSections({ cwd: process.cwd() }).docs);`,
+      ],
+      {
+        encoding: 'utf8',
+        env: { ...process.env, PI_PACKAGE_DIR: productPackageDir, PI_CODING_AGENT_PACKAGE: piPackageDir },
+      },
+    );
+    for (const [label, name] of [
+      ['Main documentation', 'README.md'],
+      ['Additional docs', 'docs'],
+      ['Examples', 'examples'],
+    ] as const) {
+      const path = join(piPackageDir, name);
+      expect(docs).toContain(`- ${label}: ${path}`);
+      expect(existsSync(path)).toBe(true);
+    }
+  });
+
+  it('points the interactive API key dialog at the Pi providers document', () => {
+    const interactiveMode = join(piPackageDir, 'dist', 'modes', 'interactive', 'interactive-mode.js');
+    expect(readFileSync(interactiveMode, 'utf8')).toContain('resolveCodingAgentPackagePath("docs", "providers.md")');
+  });
+});
+
+describe('local Pi agent-dir patch', () => {
+  it('overrides both agent directory aliases without changing other flags', () => {
+    const root = mkdtempSync(join(tmpdir(), 'sandpiper-pi-agent-dir-'));
+    try {
+      const output = execFileSync(
+        process.execPath,
+        [
+          '--input-type=module',
+          '-e',
+          `import { applyAgentDirArg } from ${moduleUrl('dist', 'cli', 'agent-dir-arg.js')};
+applyAgentDirArg(['--agent-dir', 'new-profile']);
+const { SANDPIPER_CODING_AGENT_DIR, PI_CODING_AGENT_DIR, PI_OFFLINE } = process.env;
+console.log(JSON.stringify([SANDPIPER_CODING_AGENT_DIR, PI_CODING_AGENT_DIR, PI_OFFLINE]));`,
+        ],
+        {
+          cwd: root,
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            PI_PACKAGE_DIR: productPackageDir,
+            PI_CODING_AGENT_DIR: join(root, 'previous-pi'),
+            SANDPIPER_CODING_AGENT_DIR: join(root, 'previous-sandpiper'),
+            PI_OFFLINE: '1',
+            SANDPIPER_OFFLINE: '0',
+          },
+        },
+      );
+      const profile = join(realpathSync(root), 'new-profile');
+      expect(JSON.parse(output)).toEqual([profile, profile, '1']);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('local Pi version-check patch', () => {
   it('gives the native update check the Pi version, not the product version', () => {
     const interactiveMode = join(piPackageDir, 'dist', 'modes', 'interactive', 'interactive-mode.js');
@@ -95,7 +190,6 @@ describe('local Pi User-Agent patch', () => {
     const env: NodeJS.ProcessEnv = { ...process.env, PI_PACKAGE_DIR: packageDir };
     delete env.PI_CODING_AGENT_VERSION;
     if (piVersion !== undefined) env.PI_CODING_AGENT_VERSION = piVersion;
-    const moduleUrl = (...path: readonly string[]) => JSON.stringify(pathToFileURL(join(piPackageDir, ...path)).href);
     return JSON.parse(
       execFileSync(
         process.execPath,
@@ -103,11 +197,11 @@ describe('local Pi User-Agent patch', () => {
           '--input-type=module',
           '-e',
           `import { formatUserAgent } from ${JSON.stringify(import.meta.resolve('@earendil-works/pi-ai'))};
-import { VERSION } from ${JSON.stringify(configUrl)};
+import { VERSION } from ${configUrl};
 import { getClientIdentity } from ${moduleUrl('dist', 'core', 'client-identity.js')};
 import { getPiUserAgent } from ${moduleUrl('dist', 'utils', 'pi-user-agent.js')};
 console.log(JSON.stringify({ ownRequests: getPiUserAgent(VERSION),
-providerRequests: formatUserAgent(getClientIdentity({ getEnableInstallTelemetry: () => false })) }));`,
+providerRequests: formatUserAgent(getClientIdentity()) }));`,
         ],
         { encoding: 'utf8', env },
       ),

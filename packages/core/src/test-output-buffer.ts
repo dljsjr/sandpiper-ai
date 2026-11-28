@@ -17,7 +17,11 @@ export class RecordingOutputBuffer implements ProcessOutputBuffer {
     const content = Buffer.concat(this.chunks).toString('utf-8');
     const lines = content.split('\n');
     const totalLines = content === '' ? 0 : content.endsWith('\n') ? lines.length - 1 : lines.length;
-    return { content, truncation: { truncated: false, totalLines, totalBytes: Buffer.byteLength(content) } };
+    return {
+      content,
+      truncation: { truncated: false, totalLines, totalBytes: Buffer.byteLength(content) },
+      fullOutputFile: undefined,
+    };
   }
 
   async closeTempFile(): Promise<void> {

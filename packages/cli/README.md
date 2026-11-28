@@ -92,6 +92,6 @@ birdup roux --runner "$PWD/packages/cli/bin/sandpiper-system-prompt" > /tmp/roux
 
 ## Pi asset resolution
 
-Sandpiper sets two separate package paths before importing Pi. `PI_PACKAGE_DIR` points to the root product package for branding, version, documentation, and `.sandpiper` configuration. `PI_CODING_AGENT_PACKAGE` points to the installed Pi dependency for themes, UI assets, and HTML export templates. A local Bun patch separates these paths.
+Sandpiper sets two separate package paths before importing Pi. `PI_PACKAGE_DIR` points to the root product package for branding, version, documentation, and `.sandpiper` configuration. `PI_CODING_AGENT_PACKAGE` points to the installed Pi dependency for themes, UI assets, HTML export templates, and Pi's documentation and examples. A local Bun patch separates these paths.
 
 The published tarball includes the patched Pi dependency through `bundledDependencies`. Consumers do not need to apply patches or run installation scripts.

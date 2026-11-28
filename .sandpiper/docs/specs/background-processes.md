@@ -35,7 +35,7 @@ The system extension lets the model run long-lived commands, such as dev servers
 | `tail_lines`     | number  | no       | Return only the last N lines of each stream                                                            |
 | `clear_buffer`   | boolean | no       | Start a fresh buffer for each returned stream after reading, so the next check shows only newer output |
 
-The result text is `Process "<id>": running` or `exited`, with the PID, then `Exit code: <code>` once the process has exited, then each requested stream with its total line count and size. A stream that outgrew its buffer ends with a note in the `bash` tool's form, `[Showing lines <first>-<last> of <total>. Full output: <path>]`. `details` is `{ id, pid, running, exitCode, exitSignal }`. An unknown `id` is an error.
+The result text is `Process "<id>": running` or `exited`, with the PID, then `Exit code: <code>` once the process has exited, then each requested stream with its total line count and size. A stream that outgrew its buffer ends with a note in the `bash` tool's form, `[Showing lines <first>-<last> of <total>. Full output: <path>]`. If the file cannot be saved, the note says `Could not save the full output: <error>` instead of giving a path. `details` is `{ id, pid, running, exitCode, exitSignal }`. An unknown `id` is an error.
 
 ### `stop_background_process`
 
@@ -74,9 +74,9 @@ Each stream has its own Pi `OutputAccumulator`, the buffer behind Pi's `bash` to
 
 - The output is kept exactly as written, blank lines included, until the process's `id` is reused or the session ends.
 - A read shows at most the last 2000 lines or 50 KB of a stream. Memory holds a bounded tail of about twice that.
-- Once a stream passes either limit, the whole stream, from its first byte, also goes to `$TMPDIR/sandpiper-bg-<id>-<stream>-<random>.log`. Only the user can read it (mode 0600). Characters other than letters, digits, `_`, and `-` in the `id` become `_`. The files are never deleted, like the `bash` tool's.
+- Once a stream passes either limit, the whole stream, from its first byte, also goes to `$TMPDIR/sandpiper-bg-<id>-<stream>-<random>.log`. Only the user can read it (mode 0600). Characters other than letters, digits, `_`, and `-` in the `id` become `_`. Pi retains saved files, like the `bash` tool does. If writing or closing the file fails, Pi removes any partial file it created.
 - When the process exits, both buffers finish and their files are flushed before the exit handlers run, so the exit notification never points at a partial file.
-- `clear_buffer` closes the stream's buffer and starts an empty one. A file the old buffer wrote stays on disk; the result that cleared it gave its path.
+- `clear_buffer` swaps in an empty buffer, then waits for the old buffer's file to close. The result reports either the saved path or the error. It reports the process status from before the buffer swap, when it took the output.
 
 ## `ProcessManager`
 
@@ -89,8 +89,10 @@ Each stream has its own Pi `OutputAccumulator`, the buffer behind Pi's `bash` to
 | `ProcessManager.killAll(signal?)`                                       | Sends `signal`, default `SIGTERM`, to every running process                                                                            |
 | `ManagedProcess.id`, `pid`, `running`, `exitCode`, `exitSignal`, `info` | State. `info` is a plain `ProcessInfo` snapshot                                                                                        |
 | `ManagedProcess.onExit(handler)`                                        | Calls `handler(code, signal)` when the process closes or fails to start                                                                |
-| `ManagedProcess.readStdout(options?)`, `readStderr(options?)`           | `{ text, totalLines, totalBytes, truncated, fullOutputPath? }`. `tail` keeps the last N lines of `text`; `clear` starts a fresh buffer |
+| `ManagedProcess.readStdout(options?)`, `readStderr(options?)`           | `Promise<ProcessOutput>`. `tail` keeps the last N lines of `text`; `clear` swaps in a fresh buffer and waits for the old file to close |
 | `ManagedProcess.kill(signal?)`                                          | Sends `signal`, default `SIGTERM`, if the process is running                                                                           |
+
+`ProcessOutput` contains `text`, `totalLines`, `totalBytes`, `truncated`, and optional `fullOutputFile`. The file result is `{ kind: "saved", path }` or `{ kind: "failed", error }`. For a live read without `clear`, a saved path is provisional until the file closes.
 
 `background-process-capability.ts` maps the tool parameters onto these calls without Pi types.
 

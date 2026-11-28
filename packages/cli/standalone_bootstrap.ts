@@ -44,7 +44,6 @@ export function configurePiEnvironment(options: PiEnvironmentOptions, env: NodeJ
   env.PI_CODING_AGENT_PACKAGE = options.piPackageDir;
   env.PI_CODING_AGENT_VERSION = options.piVersion;
   env.PI_PACKAGE_DIR = options.packageDir;
-  env.PI_TELEMETRY ??= '0';
   env.AGENT_JOURNAL_DIR ??= resolve(process.cwd(), '.sandpiper');
   env.SANDPIPER_CODING_AGENT_PACKAGE = options.packageDir;
 }

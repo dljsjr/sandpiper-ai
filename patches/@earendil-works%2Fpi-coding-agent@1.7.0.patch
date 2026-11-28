@@ -1,5 +1,21 @@
+diff --git a/dist/cli/agent-dir-arg.js b/dist/cli/agent-dir-arg.js
+index 90e31d43694c593c4db8bcf8b6a836fc44aa7bb2..737da37269195d218e3921faae2f0c685a7783b0 100644
+--- a/dist/cli/agent-dir-arg.js
++++ b/dist/cli/agent-dir-arg.js
+@@ -12,7 +12,10 @@ import { ENV_AGENT_DIR, expandTildePath } from "../config.js";
+ export function applyAgentDirArg(args) {
+     const result = takeAgentDirArg(args);
+     if (result.kind === "ok" && result.agentDir) {
+-        process.env[ENV_AGENT_DIR] = resolve(expandTildePath(result.agentDir));
++        // Sandpiper local patch: keep the Pi alias in sync when the flag overrides the agent directory.
++        const agentDir = resolve(expandTildePath(result.agentDir));
++        process.env[ENV_AGENT_DIR] = agentDir;
++        process.env.PI_CODING_AGENT_DIR = agentDir;
+     }
+     return result;
+ }
 diff --git a/dist/config.js b/dist/config.js
-index 8566260a142337b80861d41a70ca27425a066a36..df35089421821a6ee6cc368fa76416500d273e62 100644
+index fc548074dee9e81dad38d8078493a975875cddfb..38e33d4d7f5f62631b8b977c4ae61f8872d6251a 100644
 --- a/dist/config.js
 +++ b/dist/config.js
 @@ -349,12 +349,17 @@ export function getPackageDir() {
@@ -22,9 +38,11 @@ index 8566260a142337b80861d41a70ca27425a066a36..df35089421821a6ee6cc368fa7641650
      const srcOrDist = existsSync(join(packageDir, "src")) ? "src" : "dist";
      return join(packageDir, srcOrDist, "modes", "interactive", "theme");
  }
-@@ -366,9 +371,9 @@ export function getThemesDir() {
+@@ -365,10 +370,11 @@ export function getThemesDir() {
+  * - For source (src/): src/core/export-html/
   */
  export function getExportTemplateDir() {
++    // Sandpiper local patch: HTML export templates ship in the coding-agent package.
      if (isBunBinary) {
 -        return join(getPackageDir(), "export-html");
 +        return join(getCodingAgentPackageDir(), "export-html");
@@ -34,9 +52,22 @@ index 8566260a142337b80861d41a70ca27425a066a36..df35089421821a6ee6cc368fa7641650
      const srcOrDist = existsSync(join(packageDir, "src")) ? "src" : "dist";
      return join(packageDir, srcOrDist, "core", "export-html");
  }
-@@ -400,9 +405,9 @@ export function getChangelogPath() {
+@@ -384,6 +390,10 @@ export function getReadmePath() {
+ export function getDocsPath() {
+     return resolve(join(getPackageDir(), "docs"));
+ }
++// Sandpiper local patch: Pi-owned documentation and examples live beside its runtime assets.
++export function resolveCodingAgentPackagePath(...parts) {
++    return resolve(getCodingAgentPackageDir(), ...parts);
++}
+ /** Get path to examples directory */
+ export function getExamplesPath() {
+     return resolve(join(getPackageDir(), "examples"));
+@@ -399,10 +409,11 @@ export function getChangelogPath() {
+  * - For source (src/): src/modes/interactive/assets/
   */
  export function getInteractiveAssetsDir() {
++    // Sandpiper local patch: Pi owns the interactive assets even when another package owns the metadata.
      if (isBunBinary) {
 -        return join(getPackageDir(), "assets");
 +        return join(getCodingAgentPackageDir(), "assets");
@@ -46,22 +77,42 @@ index 8566260a142337b80861d41a70ca27425a066a36..df35089421821a6ee6cc368fa7641650
      const srcOrDist = existsSync(join(packageDir, "src")) ? "src" : "dist";
      return join(packageDir, srcOrDist, "modes", "interactive", "assets");
  }
+diff --git a/dist/core/auth-guidance.js b/dist/core/auth-guidance.js
+index 197bccc805942aa6f2a8d777439df9998bfe0626..393fef82f7afa24972cae069a9acd245d78e7b6d 100644
+--- a/dist/core/auth-guidance.js
++++ b/dist/core/auth-guidance.js
+@@ -1,11 +1,11 @@
+-import { join } from "node:path";
+-import { getDocsPath } from "../config.js";
++import { resolveCodingAgentPackagePath } from "../config.js";
+ const UNKNOWN_PROVIDER = "unknown";
+ export function getProviderLoginHelp() {
+     return [
+         "Use /login to log into a provider via OAuth or API key. See:",
+-        `  ${join(getDocsPath(), "providers.md")}`,
+-        `  ${join(getDocsPath(), "models.md")}`,
++        // Sandpiper local patch: login guidance links to Pi-owned documents.
++        `  ${resolveCodingAgentPackagePath("docs", "providers.md")}`,
++        `  ${resolveCodingAgentPackagePath("docs", "models.md")}`,
+     ].join("\n");
+ }
+ export function formatNoModelsAvailableMessage() {
 diff --git a/dist/core/client-identity.js b/dist/core/client-identity.js
-index bb263af7e5acf406be56edbdd1aafb32828af835..ed5e6ed3e8ab9fcfc0fff64ee73cdab393238eac 100644
+index 850c61f398f1018a5a21d9d1f4c7c08c6d033731..b7e84371247b70ce4b0b7ff4c94af7ee4dd83e75 100644
 --- a/dist/core/client-identity.js
 +++ b/dist/core/client-identity.js
-@@ -8,7 +8,8 @@ import { isInstallTelemetryEnabled } from "./telemetry.js";
- export function getClientIdentity(settingsManager) {
+@@ -7,7 +7,8 @@ import { VERSION } from "../config.js";
+ export function getClientIdentity() {
      return {
          userAgent: "detailed",
 -        version: VERSION,
 +        // Sandpiper local patch: identify as the Pi version; VERSION is the product package version.
 +        version: process.env.PI_CODING_AGENT_VERSION || VERSION,
-         attribution: isInstallTelemetryEnabled(settingsManager) ? PI_ATTRIBUTION : null,
+         attribution: PI_ATTRIBUTION,
      };
  }
 diff --git a/dist/core/system-prompt.d.ts b/dist/core/system-prompt.d.ts
-index 4af86187b69e25f58d4f1959df02629da2c53621..c4d2db0580ebafef3ea87c66e795563fbb371e3c 100644
+index 4af86187b69e25f58d4f1959df02629da2c53621..f92d1aa673d577760275fdc00c96a53739ee71da 100644
 --- a/dist/core/system-prompt.d.ts
 +++ b/dist/core/system-prompt.d.ts
 @@ -14,6 +14,11 @@ export interface BuildSystemPromptOptions {
@@ -76,19 +127,30 @@ index 4af86187b69e25f58d4f1959df02629da2c53621..c4d2db0580ebafef3ea87c66e795563f
      /** Optional one-line tool snippets keyed by tool name. */
      toolSnippets?: Record<string, string>;
      /** Guideline bullets contributed by each tool, keyed by tool name. */
-@@ -37,6 +42,7 @@ export interface BuildSystemPromptOptions {
+@@ -37,6 +42,8 @@ export interface BuildSystemPromptOptions {
  export type NormalizedBuildSystemPromptOptions = BuildSystemPromptOptions & {
      selectedTools: string[];
      hiddenTools: string[];
++    // Sandpiper local patch: normalized prompt options always include the deferred tools list.
 +    deferredTools: string[];
      toolSnippets: Record<string, string>;
      toolGuidelines: Record<string, string[]>;
      promptGuidelines: string[];
 diff --git a/dist/core/system-prompt.js b/dist/core/system-prompt.js
-index 94c320ec7175265d067891d044d5b37407bdbbb4..a7830400d1796944882494a5fc6cb7cf74296592 100644
+index 94c320ec7175265d067891d044d5b37407bdbbb4..f946b58a31d50a2a92ee6456c5cd12ecf49752f5 100644
 --- a/dist/core/system-prompt.js
 +++ b/dist/core/system-prompt.js
-@@ -12,6 +12,8 @@ export function normalizeBuildSystemPromptOptions(input) {
+@@ -2,7 +2,8 @@
+  * System prompt construction and project context loading
+  */
+ import { getSystemMessageText } from "@earendil-works/pi-ai";
+-import { getDocsPath, getExamplesPath, getReadmePath } from "../config.js";
++// Sandpiper local patch: the default prompt points to Pi-owned documents, not product documents.
++import { resolveCodingAgentPackagePath } from "../config.js";
+ import { formatSkillsForPrompt } from "./skills.js";
+ const SYSTEM_PROMPT_SECTION_NAME = /^[a-z][a-z0-9_-]*$/;
+ /** Normalize prompt input into the mutable, collection-complete shape exposed to extensions. */
+@@ -12,6 +13,8 @@ export function normalizeBuildSystemPromptOptions(input) {
          forceSystemPrompt: input.forceSystemPrompt,
          selectedTools: [...(input.selectedTools ?? ["read", "bash", "edit", "write"])],
          hiddenTools: [...(input.hiddenTools ?? [])],
@@ -97,7 +159,7 @@ index 94c320ec7175265d067891d044d5b37407bdbbb4..a7830400d1796944882494a5fc6cb7cf
          toolSnippets: { ...(input.toolSnippets ?? {}) },
          toolGuidelines: Object.fromEntries(Object.entries(input.toolGuidelines ?? {}).map(([name, guidelines]) => [name, [...guidelines]])),
          promptGuidelines: [...(input.promptGuidelines ?? [])],
-@@ -64,6 +66,21 @@ function buildRules(selectedTools, toolGuidelines, promptGuidelines) {
+@@ -64,6 +67,21 @@ function buildRules(selectedTools, toolGuidelines, promptGuidelines) {
      addRule("Show file paths clearly when working with files");
      return rules.map((rule) => `- ${rule}`).join("\n");
  }
@@ -119,7 +181,7 @@ index 94c320ec7175265d067891d044d5b37407bdbbb4..a7830400d1796944882494a5fc6cb7cf
  /** Build the ordered, independently replaceable sections of the structured system prompt. */
  export function buildSystemPromptSections(input) {
      const options = normalizeBuildSystemPromptOptions(input);
-@@ -77,6 +94,14 @@ export function buildSystemPromptSections(input) {
+@@ -77,6 +95,14 @@ export function buildSystemPromptSections(input) {
      const promptSections = {};
      if (customPrompt) {
          promptSections.preamble = customPrompt;
@@ -134,6 +196,50 @@ index 94c320ec7175265d067891d044d5b37407bdbbb4..a7830400d1796944882494a5fc6cb7cf
      }
      else {
          promptSections.preamble =
+@@ -85,10 +111,11 @@ export function buildSystemPromptSections(input) {
+         const tools = visibleTools.length > 0 ? visibleTools.map((name) => `- ${name}: ${toolSnippets[name]}`).join("\n") : "(none)";
+         promptSections.tools = `${tools}\n\nAdditional tools may be available.`;
+         promptSections.rules = buildRules(declaredTools, toolGuidelines, promptGuidelines);
++        // Sandpiper local patch: these references are relative to Pi, even in a branded product.
+         promptSections.docs = `Pi documentation (read only when the user asks about the harness itself, its SDK, extensions, themes, skills, or TUI):
+-- Main documentation: ${getReadmePath()}
+-- Additional docs: ${getDocsPath()}
+-- Examples: ${getExamplesPath()} (extensions, custom tools, SDK)
++- Main documentation: ${resolveCodingAgentPackagePath("README.md")}
++- Additional docs: ${resolveCodingAgentPackagePath("docs")}
++- Examples: ${resolveCodingAgentPackagePath("examples")} (extensions, custom tools, SDK)
+ - When reading pi docs or examples, resolve docs/... under Additional docs and examples/... under Examples, not the current working directory
+ - When asked about: extensions (docs/extensions.md, examples/extensions/), themes (docs/themes.md), skills (docs/skills.md), prompt templates (docs/prompt-templates.md), TUI components (docs/tui.md), keybindings (docs/keybindings.md), SDK integrations (docs/sdk.md), custom providers (docs/custom-provider.md), adding models (docs/models.md), packages (docs/packages.md), environment variables (docs/environment-variables.md), MCP servers (docs/mcp.md), codemode scripts and non-LLM models such as classifiers and image models (docs/codemode.md)
+ - Before implementing harness changes, read the relevant docs and examples in full, following related cross-references.`;
+diff --git a/dist/extensions/codemode/tool.js b/dist/extensions/codemode/tool.js
+index 3b2f9558ea44c0abfb73ec32ecd721c7950be976..d5f8dff13eb3a4d45217be81e9f6e39987b44bc8 100644
+--- a/dist/extensions/codemode/tool.js
++++ b/dist/extensions/codemode/tool.js
+@@ -20,11 +20,11 @@
+  * calls; successful scripts append their writes to the session as `codemode-store` custom entries,
+  * so each branch sees the values written on its own path.
+  */
+-import { join } from "node:path";
+ import { renderToolOutputType, renderToolSample, resolveSchemaRef, toCodemodeIdentifier, } from "@earendil-works/pi-codemode/declarations";
+ import { CODEMODE_SOURCE_GRAMMAR } from "@earendil-works/pi-codemode/source";
+ import { Type } from "typebox";
+-import { getDocsPath } from "../../config.js";
++// Sandpiper local patch: resolve the codemode reference relative to the Pi package.
++import { resolveCodingAgentPackagePath } from "../../config.js";
+ import { SETTINGS_DEFAULTS } from "../../core/settings-defaults.js";
+ import { wrapToolDefinition } from "../../core/tools/tool-definition-wrapper.js";
+ import { loadCodemodeExecutor } from "./execute.lazy.js";
+@@ -44,8 +44,9 @@ export const codemodeToolSystemPromptContribution = {
+         "Use codemode to batch independent tool calls (Promise.allSettled), chain them, or filter large output, instead of many separate calls.",
+     ],
+ };
++// Sandpiper local patch: the codemode reference ships with Pi.
+ /** The reference for scripts: globals, tool results, `store()`, the `models` API, and limits. */
+-export const CODEMODE_DOCS_PATH = join(getDocsPath(), "codemode.md");
++export const CODEMODE_DOCS_PATH = resolveCodingAgentPackagePath("docs", "codemode.md");
+ const DESCRIPTION_INTRO = `Run JavaScript that calls other tools. The input is raw JavaScript (not JSON, no code fence), run as an async function body in a QuickJS sandbox: top-level \`await\` and \`return\` work. No Node, file system, network, or timers.
+ - \`await tools.<name>({ ...args })\` resolves to a string, or an object if the tool's declaration says so, and rejects with an Error on failure. A tool whose declaration returns an object resolves on failure too when it returned that object; check its fields. Calls still running when the script ends are cancelled.
+ - Optional first line: \`// @options: {"max_output_tokens": 10000, "timeout_ms": 60000}\``;
 diff --git a/dist/extensions/mcp/runtime.js b/dist/extensions/mcp/runtime.js
 index bad9188620334cb89268bff888f8117d075d1660..813fb7529df28cd43719ffa003d7c01a9b7063e6 100644
 --- a/dist/extensions/mcp/runtime.js
@@ -179,10 +285,20 @@ index ab5cfccc3a90939e533b9118122189507a7af326..c3433be037eafcce7f8aaf98aa2d2598
  export { ModelRegistry } from "./core/model-registry.js";
  export { resolveCliModel, resolveModelScopeWithDiagnostics, } from "./core/model-resolver.js";
 diff --git a/dist/modes/interactive/interactive-mode.js b/dist/modes/interactive/interactive-mode.js
-index cbd936501adcf0663f06ab29c1e5466207350f64..a42e0cc14daf6fdf86bc551b72c4f000ca10bbf0 100644
+index 6d5d2e04ac777588e2e405dbfaeb4e23ae2474c7..97a7f946d5e906178d8279d842bb2c3d0f5d8617 100644
 --- a/dist/modes/interactive/interactive-mode.js
 +++ b/dist/modes/interactive/interactive-mode.js
-@@ -909,7 +909,8 @@ export class InteractiveMode {
+@@ -11,7 +11,8 @@ import * as TuiLayouts from "@earendil-works/pi-tui";
+ import { CombinedAutocompleteProvider, Container, fuzzyFilter, getCapabilities, hyperlink, Markdown, matchesKey, Spacer, setCapabilityOverrides, setKeybindings, Text, TruncatedText, TuiAltScreen, TuiMainScreen, visibleWidth, } from "@earendil-works/pi-tui";
+ import chalk from "chalk";
+ import { spawn } from "child_process";
+-import { APP_NAME, APP_TITLE, CONFIG_DIR_NAME, detectInstallChange, getAgentDir, getAuthPath, getDebugLogPath, getDocsPath, usesDefaultAgentDir, VERSION, } from "../../config.js";
++// Sandpiper local patch: resolve the login dialog’s provider guide relative to the Pi package.
++import { APP_NAME, APP_TITLE, CONFIG_DIR_NAME, detectInstallChange, getAgentDir, getAuthPath, getDebugLogPath, resolveCodingAgentPackagePath, usesDefaultAgentDir, VERSION, } from "../../config.js";
+ import { parseSkillBlock } from "../../core/agent-session.js";
+ import { SessionImportFileNotFoundError } from "../../core/agent-session-runtime.js";
+ import { CACHE_TTL_MS, collectCacheMisses, computeCacheWaste, detectCacheMiss, } from "../../core/cache-stats.js";
+@@ -938,7 +939,8 @@ export class InteractiveMode {
                  .finally(() => clearTimeout(timeout));
          }
          // Start version check asynchronously
@@ -192,6 +308,16 @@ index cbd936501adcf0663f06ab29c1e5466207350f64..a42e0cc14daf6fdf86bc551b72c4f000
              if (newRelease) {
                  this.showNewVersionNotification(newRelease);
              }
+@@ -5379,7 +5381,8 @@ export class InteractiveMode {
+             dialog.showDetails([
+                 theme.fg("text", "You can also use an AWS profile, IAM keys, or role-based credentials."),
+                 theme.fg("muted", "See:"),
+-                theme.fg("accent", `  ${path.join(getDocsPath(), "providers.md")}`),
++                // Sandpiper local patch: the provider guide ships with Pi.
++                theme.fg("accent", `  ${resolveCodingAgentPackagePath("docs", "providers.md")}`),
+             ]);
+         }
+         this.editorContainer.clear();
 diff --git a/dist/utils/pi-user-agent.js b/dist/utils/pi-user-agent.js
 index 6ad454f69b411ae0c50a6f9d54938de0941f0ba2..61fe8953ede02a23ae43b67a1f307fbd5289abd3 100644
 --- a/dist/utils/pi-user-agent.js

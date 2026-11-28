@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   checkBackgroundProcess,
   startBackgroundProcess,
@@ -84,7 +84,7 @@ describe('background process capability operations', () => {
     });
     await waitFor(() => expect(started.running).toBe(false), { timeout: 2000 });
 
-    const result = checkBackgroundProcess(processManager, {
+    const result = await checkBackgroundProcess(processManager, {
       id: 'job',
       includeStdout: true,
       includeStderr: true,
@@ -99,8 +99,45 @@ describe('background process capability operations', () => {
     }
   });
 
-  it('returns a typed miss for an unknown process id', () => {
-    const result = checkBackgroundProcess(processManager, { id: 'missing' });
+  it('reports the status when a clearing check starts, even if the process exits during the close', async () => {
+    const buffers = recordingOutputBuffers();
+    processManager = new ProcessManager({ createOutputBuffer: buffers.create });
+    const started = processManager.spawn({
+      id: 'job',
+      command: process.execPath,
+      args: [
+        '-e',
+        `process.on('SIGTERM', () => process.stdout.write('final\\n', () => process.exit(7)));
+process.stdout.write('initial\\n');
+setInterval(() => {}, 1000);`,
+      ],
+    });
+    const stdout = buffers.created.find(({ stream }) => stream === 'stdout')?.buffer;
+    if (!stdout) throw new Error('Missing stdout buffer');
+    await waitFor(() => expect(stdout.snapshot().content).toBe('initial\n'), { timeout: 3000 });
+
+    const close = Promise.withResolvers<void>();
+    vi.spyOn(stdout, 'closeTempFile').mockReturnValue(close.promise);
+    const clearing = checkBackgroundProcess(processManager, { id: 'job', includeStdout: true, clearBuffer: true });
+    try {
+      started.kill('SIGTERM');
+      await waitFor(() => expect(started.running).toBe(false), { timeout: 3000 });
+    } finally {
+      close.resolve();
+    }
+
+    expect(await clearing).toMatchObject({
+      process: { running: true, exitCode: null },
+      stdout: { text: 'initial' },
+    });
+    expect(await checkBackgroundProcess(processManager, { id: 'job', includeStdout: true })).toMatchObject({
+      process: { running: false, exitCode: 7 },
+      stdout: { text: 'final' },
+    });
+  });
+
+  it('returns a typed miss for an unknown process id', async () => {
+    const result = await checkBackgroundProcess(processManager, { id: 'missing' });
 
     expect(result).toEqual({ found: false, id: 'missing' });
   });

@@ -1,6 +1,6 @@
 import { constants } from 'node:os';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ManagedProcess, ProcessManager } from './process-manager.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ManagedProcess, ProcessManager, type ProcessOutputBuffer } from './process-manager.js';
 import { recordingOutputBuffers } from './test-output-buffer.js';
 
 interface WaitForOptions {
@@ -119,25 +119,75 @@ describe('ProcessManager', () => {
         ['test', 'stdout'],
         ['test', 'stderr'],
       ]);
-      expect(proc.readStdout()).toEqual({ text: 'out', totalLines: 1, totalBytes: 4, truncated: false });
-      expect(proc.readStderr()).toMatchObject({ text: 'err', totalLines: 1 });
+      expect(await proc.readStdout()).toEqual({ text: 'out', totalLines: 1, totalBytes: 4, truncated: false });
+      expect(await proc.readStderr()).toMatchObject({ text: 'err', totalLines: 1 });
     });
 
     it('keeps blank lines and returns the last N lines when asked for a tail', async () => {
       const proc = pm.spawn({ id: 'test', command: 'bash', args: ['-c', 'echo line1; echo; echo line3'] });
       await waitFor(() => expect(proc.running).toBe(false), { timeout: 2000 });
 
-      expect(proc.readStdout().text).toBe('line1\n\nline3');
-      expect(proc.readStdout({ tail: 2 }).text).toBe('\nline3');
+      expect((await proc.readStdout()).text).toBe('line1\n\nline3');
+      expect((await proc.readStdout({ tail: 2 })).text).toBe('\nline3');
     });
 
     it('starts a fresh buffer for the stream after a read that clears it', async () => {
       const proc = pm.spawn({ id: 'test', command: 'echo', args: ['hello'] });
       await waitFor(() => expect(proc.running).toBe(false), { timeout: 2000 });
 
-      expect(proc.readStdout({ clear: true }).text).toBe('hello');
-      expect(proc.readStdout()).toMatchObject({ text: '', totalLines: 0 });
+      expect((await proc.readStdout({ clear: true })).text).toBe('hello');
+      expect(await proc.readStdout()).toMatchObject({ text: '', totalLines: 0 });
       expect(buffers.created.filter(({ stream }) => stream === 'stdout')).toHaveLength(2);
+    });
+
+    it('detaches a live stream and waits for the final file result when clearing it', async () => {
+      const proc = pm.spawn({ id: 'test', command: 'sleep', args: ['60'] });
+      const buffer = buffers.created.find(({ stream }) => stream === 'stdout')?.buffer;
+      if (!buffer) throw new Error('Missing stdout buffer');
+      const close = Promise.withResolvers<void>();
+      let fullOutputFile: ReturnType<ProcessOutputBuffer['snapshot']>['fullOutputFile'] = {
+        kind: 'saved',
+        path: '/provisional.log',
+      };
+      vi.spyOn(buffer as ProcessOutputBuffer, 'snapshot').mockImplementation(() => ({
+        content: 'retained tail',
+        truncation: { truncated: true, totalLines: 3000, totalBytes: 30000 },
+        fullOutputFile,
+      }));
+      vi.spyOn(buffer, 'closeTempFile').mockImplementation(async () => {
+        await close.promise;
+        fullOutputFile = { kind: 'failed', error: 'no space left' };
+      });
+
+      const clearing = proc.readStdout({ clear: true });
+      const freshOutput = await proc.readStdout();
+      close.resolve();
+      expect(freshOutput).toMatchObject({ text: '', totalLines: 0 });
+
+      expect(await clearing).toMatchObject({
+        text: 'retained tail',
+        fullOutputFile: { kind: 'failed', error: 'no space left' },
+      });
+    });
+
+    it('reuses the in-flight file close when clearing a stream as the process exits', async () => {
+      const proc = pm.spawn({ id: 'test', command: 'echo', args: ['hello'] });
+      const buffer = buffers.created.find(({ stream }) => stream === 'stdout')?.buffer;
+      if (!buffer) throw new Error('Missing stdout buffer');
+      const closeStarted = Promise.withResolvers<void>();
+      const closeFinished = Promise.withResolvers<void>();
+      const close = vi.spyOn(buffer, 'closeTempFile').mockImplementation(() => {
+        closeStarted.resolve();
+        return closeFinished.promise;
+      });
+
+      await closeStarted.promise;
+      const clearing = proc.readStdout({ clear: true });
+      closeFinished.resolve();
+
+      expect((await clearing).text).toBe('hello');
+      expect(close).toHaveBeenCalledOnce();
+      expect(await proc.readStdout()).toMatchObject({ text: '', totalLines: 0 });
     });
 
     it('finishes both buffers and closes their files before it reports the exit', async () => {
@@ -216,7 +266,7 @@ describe('ProcessManager', () => {
       const proc = pm.spawn({ id: 'test', command: 'nonexistent-command-that-does-not-exist' });
       await waitFor(() => expect(proc.running).toBe(false), { timeout: 2000 });
       expect(proc.exitCode).not.toBeNull();
-      expect(proc.readStderr().text).toContain('spawn error');
+      expect((await proc.readStderr()).text).toContain('spawn error');
     });
 
     it('should report a spawn failure as one exit, with the code that exitCode reports', async () => {

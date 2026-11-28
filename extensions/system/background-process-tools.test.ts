@@ -147,9 +147,7 @@ describe('registerBackgroundProcessTools', () => {
       if (outputDir) rmSync(outputDir, { recursive: true, force: true });
     });
 
-    it('shows the tail and saves the whole stream to a file, as the bash tool does', async () => {
-      outputDir = mkdtempSync(join(tmpdir(), 'sp-bg-output-'));
-      vi.stubEnv('TMPDIR', outputDir);
+    async function readNoisyProcessOutput(cwd: string): Promise<string> {
       const { pi, tools, sendMessage } = createToolRegistrationStub();
       const processManager = new ProcessManager({ createOutputBuffer: createBackgroundProcessOutputBuffer });
       managers.push(processManager);
@@ -167,7 +165,7 @@ describe('registerBackgroundProcessTools', () => {
         },
         undefined,
         undefined,
-        { cwd: outputDir },
+        { cwd },
       );
       await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledOnce(), { timeout: 3000 });
       const result = await checkTool.execute(
@@ -178,7 +176,13 @@ describe('registerBackgroundProcessTools', () => {
         {},
       );
 
-      const text = result.content[0]?.text ?? '';
+      return result.content[0]?.text ?? '';
+    }
+
+    it('shows the tail and saves the whole stream to a file, as the bash tool does', async () => {
+      outputDir = mkdtempSync(join(tmpdir(), 'sp-bg-output-'));
+      vi.stubEnv('TMPDIR', outputDir);
+      const text = await readNoisyProcessOutput(outputDir);
       const [fullOutputFile] = readdirSync(outputDir).filter((name) =>
         name.startsWith('sandpiper-bg-noisy_job-stdout-'),
       );
@@ -191,6 +195,16 @@ describe('registerBackgroundProcessTools', () => {
       const fullOutput = readFileSync(fullOutputPath, 'utf-8');
       expect(fullOutput.startsWith('line-1\n')).toBe(true);
       expect(fullOutput.endsWith('line-3000\n')).toBe(true);
+    });
+
+    it('shows the tail and reports why the full output could not be saved', async () => {
+      outputDir = mkdtempSync(join(tmpdir(), 'sp-bg-output-'));
+      vi.stubEnv('TMPDIR', join(outputDir, 'missing'));
+      const text = await readNoisyProcessOutput(outputDir);
+      expect(text.split('\n').at(-1)).toMatch(
+        /^\[Showing lines 1001-3000 of 3000\. Could not save the full output: ENOENT:.*\]$/,
+      );
+      expect(text).toContain('line-3000');
     });
   });
 

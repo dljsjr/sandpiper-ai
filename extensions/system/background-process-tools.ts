@@ -28,9 +28,16 @@ const BACKGROUND_PROCESS_POLLING_GUIDELINE =
   'keep working on other things and let the notification tell you when to look. ' +
   'Call check_background_process proactively only if you need to inspect output while the process is still running.';
 
+class BackgroundProcessOutputAccumulator extends OutputAccumulator {
+  override snapshot() {
+    const { content, truncation, fullOutputFile } = super.snapshot();
+    return { content, truncation, fullOutputFile };
+  }
+}
+
 /** Buffers a stream the way Pi's bash tool does: a bounded tail, and the whole stream in a temp file once it outgrows that. */
 export const createBackgroundProcessOutputBuffer: CreateProcessOutputBuffer = (processId, stream) =>
-  new OutputAccumulator({
+  new BackgroundProcessOutputAccumulator({
     tempFilePrefix: `sandpiper-bg-${processId.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 40)}-${stream}`,
   });
 
@@ -46,7 +53,13 @@ function formatStreamOutput(label: string, output: ProcessOutput): string {
   const header = `\n${label} (${lines}, ${formatSize(output.totalBytes)}):\n${output.text || '(empty)'}`;
   if (!output.truncated) return header;
   const shownLines = output.text === '' ? 0 : output.text.split('\n').length;
-  const fullOutput = output.fullOutputPath ? ` Full output: ${output.fullOutputPath}` : '';
+  const file = output.fullOutputFile;
+  const fullOutput =
+    file === undefined
+      ? ''
+      : file.kind === 'saved'
+        ? ` Full output: ${file.path}`
+        : ` Could not save the full output: ${file.error}`;
   return `${header}\n\n[Showing lines ${output.totalLines - shownLines + 1}-${output.totalLines} of ${output.totalLines}.${fullOutput}]`;
 }
 
@@ -138,7 +151,7 @@ export function registerBackgroundProcessTools(pi: ExtensionAPI, processManager:
     description:
       'Check the status of a background process. By default returns only status and exit code (no output, low context cost). ' +
       'Set include_stdout/include_stderr to true to retrieve buffered output. Use tail_lines to limit output volume. ' +
-      'Each stream shows at most its last 2000 lines or 50KB; a longer stream is saved in full to a temp file, whose path the result gives.',
+      'Each stream shows at most its last 2000 lines or 50KB. For a longer stream, the result gives the temp file path or explains why saving failed.',
     promptSnippet: 'Poll background process status and buffered output',
     promptGuidelines: [BACKGROUND_PROCESS_POLLING_GUIDELINE],
     parameters: Type.Object({
@@ -154,7 +167,7 @@ export function registerBackgroundProcessTools(pi: ExtensionAPI, processManager:
       ),
     }),
     async execute(_toolCallId, params) {
-      const result = checkBackgroundProcess(processManager, {
+      const result = await checkBackgroundProcess(processManager, {
         id: params.id,
         includeStdout: params.include_stdout,
         includeStderr: params.include_stderr,

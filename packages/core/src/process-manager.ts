@@ -33,14 +33,18 @@ export interface ReadOutputOptions {
 
 export type ProcessOutputStream = 'stdout' | 'stderr';
 
-/** Holds one stream's output. Pi's OutputAccumulator has this shape. */
+type ProcessOutputFile =
+  | { readonly kind: 'saved'; readonly path: string }
+  | { readonly kind: 'failed'; readonly error: string };
+
+/** Holds one stream's output. */
 export interface ProcessOutputBuffer {
   append(data: Buffer): void;
   finish(): void;
   snapshot(): {
     readonly content: string;
     readonly truncation: { readonly truncated: boolean; readonly totalLines: number; readonly totalBytes: number };
-    readonly fullOutputPath?: string;
+    readonly fullOutputFile: ProcessOutputFile | undefined;
   };
   closeTempFile(): Promise<void>;
 }
@@ -58,8 +62,8 @@ export interface ProcessOutput {
   readonly totalBytes: number;
   /** Whether `text` leaves out earlier output. */
   readonly truncated: boolean;
-  /** File holding the complete stream, once it outgrew the buffer. */
-  readonly fullOutputPath?: string;
+  /** Where the complete stream was saved, or why saving it failed. */
+  readonly fullOutputFile?: ProcessOutputFile;
 }
 
 export interface ProcessInfo {
@@ -84,6 +88,7 @@ export class ManagedProcess {
   private readonly createOutputBuffer: CreateProcessOutputBuffer;
   private stdoutBuffer: ProcessOutputBuffer;
   private stderrBuffer: ProcessOutputBuffer;
+  private outputFilesClosing?: Promise<unknown>;
 
   private exitHandlers: ExitHandler[] = [];
 
@@ -126,17 +131,13 @@ export class ManagedProcess {
   }
 
   /** Read buffered stdout. */
-  readStdout(options?: ReadOutputOptions): ProcessOutput {
-    const output = readOutput(this.stdoutBuffer, options);
-    if (options?.clear) this.stdoutBuffer = this.replaceBuffer(this.stdoutBuffer, 'stdout');
-    return output;
+  readStdout(options?: ReadOutputOptions): Promise<ProcessOutput> {
+    return this.readStream('stdout', options);
   }
 
   /** Read buffered stderr. */
-  readStderr(options?: ReadOutputOptions): ProcessOutput {
-    const output = readOutput(this.stderrBuffer, options);
-    if (options?.clear) this.stderrBuffer = this.replaceBuffer(this.stderrBuffer, 'stderr');
-    return output;
+  readStderr(options?: ReadOutputOptions): Promise<ProcessOutput> {
+    return this.readStream('stderr', options);
   }
 
   /** Kill the process. */
@@ -187,7 +188,11 @@ export class ManagedProcess {
   private async settle(code: number | null, signal: string | null): Promise<void> {
     this.stdoutBuffer.finish();
     this.stderrBuffer.finish();
-    await Promise.allSettled([this.stdoutBuffer.closeTempFile(), this.stderrBuffer.closeTempFile()]);
+    this.outputFilesClosing = Promise.allSettled([
+      this.stdoutBuffer.closeTempFile(),
+      this.stderrBuffer.closeTempFile(),
+    ]);
+    await this.outputFilesClosing;
     this._running = false;
     this._exitCode = code;
     this._exitSignal = signal;
@@ -195,28 +200,34 @@ export class ManagedProcess {
     for (const handler of this.exitHandlers) handler(code, signal);
   }
 
-  private replaceBuffer(buffer: ProcessOutputBuffer, stream: ProcessOutputStream): ProcessOutputBuffer {
-    if (this._running) {
-      buffer.finish();
-      void buffer.closeTempFile().catch(() => {});
-      return this.createOutputBuffer(this.id, stream);
+  private async readStream(stream: ProcessOutputStream, options?: ReadOutputOptions): Promise<ProcessOutput> {
+    const buffer = stream === 'stdout' ? this.stdoutBuffer : this.stderrBuffer;
+    if (options?.clear) {
+      const fresh = this.createOutputBuffer(this.id, stream);
+      if (stream === 'stdout') this.stdoutBuffer = fresh;
+      else this.stderrBuffer = fresh;
+
+      if (this.outputFilesClosing) {
+        fresh.finish();
+        await this.outputFilesClosing;
+      } else {
+        buffer.finish();
+        await buffer.closeTempFile();
+      }
     }
-    // After the exit the old buffer is already finished and closed.
-    const fresh = this.createOutputBuffer(this.id, stream);
-    fresh.finish();
-    return fresh;
+    return readOutput(buffer, options);
   }
 }
 
 function readOutput(buffer: ProcessOutputBuffer, options?: ReadOutputOptions): ProcessOutput {
-  const { content, truncation, fullOutputPath } = buffer.snapshot();
+  const { content, truncation, fullOutputFile } = buffer.snapshot();
   const text = content.endsWith('\n') ? content.slice(0, -1) : content;
   return {
     text: options?.tail ? text.split('\n').slice(-options.tail).join('\n') : text,
     totalLines: truncation.totalLines,
     totalBytes: truncation.totalBytes,
     truncated: truncation.truncated,
-    ...(fullOutputPath === undefined ? {} : { fullOutputPath }),
+    ...(fullOutputFile === undefined ? {} : { fullOutputFile }),
   };
 }
 

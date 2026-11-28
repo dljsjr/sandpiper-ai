@@ -64,23 +64,22 @@ export function startBackgroundProcess(
   }
 }
 
-export function checkBackgroundProcess(
+export async function checkBackgroundProcess(
   processManager: ProcessManager,
   request: CheckBackgroundProcessRequest,
-): CheckBackgroundProcessResult {
+): Promise<CheckBackgroundProcessResult> {
   const process = processManager.get(request.id);
   if (process === undefined) {
     return { found: false, id: request.id };
   }
 
+  const info = process.info;
   const readOptions = { tail: request.tailLines, clear: request.clearBuffer };
-
-  return {
-    found: true,
-    process: process.info,
-    stdout: request.includeStdout ? process.readStdout(readOptions) : undefined,
-    stderr: request.includeStderr ? process.readStderr(readOptions) : undefined,
-  };
+  const [stdout, stderr] = await Promise.all([
+    request.includeStdout ? process.readStdout(readOptions) : undefined,
+    request.includeStderr ? process.readStderr(readOptions) : undefined,
+  ]);
+  return { found: true, process: info, stdout, stderr };
 }
 
 export async function stopBackgroundProcess(
