@@ -14,6 +14,7 @@ Read this before changing Pi extensions, custom tools, TUI behavior, provider ad
 - Keep framework-independent logic in package-owned or extension-local modules; keep Pi entrypoints as thin glue.
 - Do not use dynamic imports except for optional dependencies.
 - Use host-neutral package seams where available before adding Sandpiper-specific logic.
+- Store every flag a Sandpiper extension registers with the session so `sandpiper --session <id>` restores it. Flags that apply only to `sandpiper-system-prompt` are exempt. Classify each flag in the [resource adapter test](../../../packages/cli/sandpiper_resources.test.ts).
 - For TUI work, load the `tui` skill before changing extension UI.
 - Do not return `systemPrompt` from `before_agent_start`: on Pi 1.0 it forces that text for one run and is not recorded. Add prompt text through `systemPromptOptions.sections` or Sandpiper's prompt contribution channel. See `.sandpiper/docs/specs/sandpiper-system-prompt.md`.
 

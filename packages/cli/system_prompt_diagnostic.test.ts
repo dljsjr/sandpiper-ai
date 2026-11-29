@@ -1,5 +1,14 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,6 +46,33 @@ function diagnosticEnv(agentDir: string): NodeJS.ProcessEnv {
 }
 
 describe('system prompt diagnostic', () => {
+  it('reports the path and OS cause when the requested identity file cannot be opened', () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'sandpiper-system-prompt-identity-error-'));
+    try {
+      const agentDir = join(tempDir, 'agent');
+      mkdirSync(agentDir);
+      const path = join(tempDir, 'identity-loop.md');
+      symlinkSync(path, path);
+      const result = spawnSync(
+        bunExecutable,
+        ['run', '--bun', './packages/cli/sandpiper_system_prompt.ts', '--json', '--identity', path],
+        {
+          cwd: repoRoot,
+          env: diagnosticEnv(agentDir),
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+          timeout: 15_000,
+        },
+      );
+      expect(result.status).toBe(1);
+      expect(result.stdout).toBe('');
+      expect(result.stderr).toContain('ELOOP');
+      expect(result.stderr).toContain(path);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
   it('renders the complete prompt without resolving configured credentials or making a provider request', () => {
     const tempDir = mkdtempSync(join(tmpdir(), 'sandpiper-system-prompt-'));
     const agentDir = join(tempDir, 'agent');

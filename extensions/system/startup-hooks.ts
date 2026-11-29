@@ -5,7 +5,9 @@ import { join, normalize, resolve } from 'node:path';
 import { getCurrentSystemPrompt } from '@earendil-works/pi-ai';
 import {
   type BuildSystemPromptOptions,
+  type CustomEntry,
   type ExtensionAPI,
+  type ExtensionContext,
   getAgentDir,
   type SessionEntry,
 } from '@earendil-works/pi-coding-agent';
@@ -21,6 +23,7 @@ import {
   type SystemPromptTemplates,
 } from '../../packages/core/src/system-prompt.js';
 import { readSandpiperUserProfile } from '../../packages/core/src/user-profile.js';
+import { errorMessage, isRecord } from '../../packages/core/src/utils.js';
 import { detectVersionControl, type SandpiperVersionControlContext } from '../../packages/core/src/version-control.js';
 import {
   applyPromptContributions,
@@ -29,6 +32,7 @@ import {
 } from './prompt-contributions.js';
 
 const SESSION_START_DATE_ENTRY_TYPE = 'sandpiper:session-start-date';
+const SESSION_IDENTITY_ENTRY_TYPE = 'sandpiper:identity';
 
 interface SessionStartDateEntryData {
   readonly version: 1;
@@ -64,6 +68,56 @@ function getOrCreateSessionStartDate(pi: ExtensionAPI, entries: readonly Session
   return date;
 }
 
+interface SessionIdentityEntryData {
+  readonly version: 1;
+  readonly text: string;
+  readonly path?: string;
+}
+
+function parseSessionIdentity(data: unknown): SessionIdentityEntryData | undefined {
+  if (
+    !isRecord(data) ||
+    data.version !== 1 ||
+    typeof data.text !== 'string' ||
+    (data.path !== undefined && typeof data.path !== 'string')
+  ) {
+    return undefined;
+  }
+  return { version: 1, text: data.text, path: data.path };
+}
+
+async function resolveIdentityFlag(flag: string): Promise<SessionIdentityEntryData> {
+  const file = await stat(flag).catch((error: unknown) => {
+    if (isRecord(error) && (error.code === 'ENOENT' || error.code === 'ENOTDIR' || error.code === 'ENAMETOOLONG')) {
+      return undefined;
+    }
+    throw error;
+  });
+  if (!file?.isFile()) return { version: 1, text: flag };
+
+  const path = resolve(flag);
+  const text = await readFile(path, 'utf-8');
+  return { version: 1, text, path };
+}
+
+function latestIdentityEntry(branch: readonly SessionEntry[]): CustomEntry | undefined {
+  return branch.findLast(
+    (entry): entry is CustomEntry => entry.type === 'custom' && entry.customType === SESSION_IDENTITY_ENTRY_TYPE,
+  );
+}
+
+function readSessionIdentity(entry: CustomEntry | undefined): SessionIdentityEntryData | undefined {
+  if (!entry) return undefined;
+  const identity = parseSessionIdentity(entry.data);
+  if (!identity) throw new Error(`Invalid or unsupported ${SESSION_IDENTITY_ENTRY_TYPE} session entry`);
+  return identity;
+}
+
+function failPrompt(ctx: ExtensionContext, error: unknown): never {
+  if (ctx.mode === 'print' || ctx.mode === 'json') process.exitCode = 1;
+  throw error;
+}
+
 export interface StartupPromptDiagnosticSources {
   readonly identity?: string;
 }
@@ -77,10 +131,16 @@ export interface StartupPromptDiagnosticCommand {
   readonly appendSystemPromptParts?: () => readonly SandpiperAppendSystemPromptPart[];
 }
 
+export interface IdentityFlagApplications {
+  firstSessionId?: string;
+  readonly bySession: Map<string, string | null>;
+}
+
 export function registerStartupPromptHooks(
   pi: ExtensionAPI,
   dumpSystemPrompt?: boolean,
   diagnosticCommand?: StartupPromptDiagnosticCommand,
+  applications: IdentityFlagApplications = { bySession: new Map() },
 ): void {
   // First-turn-only: contributions are collected during session_start and folded into the
   // cached prompt once at before_agent_start. They never re-apply per turn, so this does not
@@ -90,9 +150,10 @@ export function registerStartupPromptHooks(
   let unsubscribePromptContributions: (() => void) | undefined;
   let versionControl: SandpiperVersionControlContext | undefined;
   let userProfile: string | undefined;
-  let identity: ReturnType<typeof readIdentity> | undefined;
+  let flagApplication: Promise<void> | undefined;
   let templates: SystemPromptTemplates | undefined;
   let lastKnownSystemPrompt: string | undefined;
+  let lastIdentityEntryId: string | undefined;
 
   const resetPromptContributionListener = () => {
     unsubscribePromptContributions?.();
@@ -102,54 +163,98 @@ export function registerStartupPromptHooks(
 
   pi.registerFlag('identity', {
     type: 'string',
-    description: 'Content or markdown file that replaces the <identity>...</identity> block in the system prompt',
+    description: 'Identity text or Markdown file. Replaces the session’s saved identity when passed at startup.',
   });
 
-  pi.on('session_start', () => {
-    versionControl = undefined;
-    userProfile = undefined;
-    identity = undefined;
-    templates = undefined;
-    lastKnownSystemPrompt = undefined;
+  const applyIdentityFlag = async (ctx: ExtensionContext, sessionId: string, flag: string) => {
+    const identity = await resolveIdentityFlag(flag);
+    const stored = parseSessionIdentity(latestIdentityEntry(ctx.sessionManager.getBranch())?.data);
+    if (stored?.text !== identity.text || stored.path !== identity.path) {
+      pi.appendEntry(SESSION_IDENTITY_ENTRY_TYPE, identity);
+    }
+    applications.bySession.set(sessionId, null);
+  };
+
+  const getIdentity = async (ctx: ExtensionContext) => {
+    const { sessionManager } = ctx;
+    const sessionId = sessionManager.getSessionId();
+    applications.firstSessionId ??= sessionId;
+    const branch = sessionManager.getBranch();
+    let entry = latestIdentityEntry(branch);
+    let flag = applications.bySession.get(sessionId);
+    if (flag === undefined) {
+      const argument = pi.getFlag('identity');
+      const unanswered = !entry && !branch.some((item) => item.type === 'message' && item.message.role === 'assistant');
+      flag =
+        (sessionId === applications.firstSessionId || unanswered) && typeof argument === 'string' && argument.length > 0
+          ? argument
+          : null;
+      applications.bySession.set(sessionId, flag);
+    }
+
+    try {
+      if (flag !== null) {
+        flagApplication ??= applyIdentityFlag(ctx, sessionId, flag);
+        await flagApplication;
+        entry = latestIdentityEntry(sessionManager.getBranch());
+      }
+      return { entryId: entry?.id, data: readSessionIdentity(entry) };
+    } catch (cause) {
+      const recovery =
+        flag === null
+          ? 'Repair the session entry and restart, or start with a replacement --identity.'
+          : 'Fix the identity file, then run /reload or restart.';
+      failPrompt(
+        ctx,
+        new Error(`Could not load the Sandpiper identity: ${errorMessage(cause)}. ${recovery}`, { cause }),
+      );
+    }
+  };
+
+  pi.on('session_start', async (_event, ctx) => {
     resetPromptContributionListener();
     unsubscribePromptContributions = pi.events.on(SANDPIPER_PROMPT_CONTRIBUTION_CHANNEL, (payload) => {
       promptContributions.add(payload);
     });
+    await getIdentity(ctx);
+  });
+
+  pi.on('session_tree', async (_event, ctx) => {
+    lastKnownSystemPrompt = undefined;
+    await getIdentity(ctx);
   });
 
   pi.on('session_shutdown', () => {
     resetPromptContributionListener();
   });
 
-  const readIdentity = async () => {
-    const identityFlag = pi.getFlag('identity');
-    let identityContent: string | undefined;
-    let identitySource: string | undefined;
-
-    if (identityFlag && typeof identityFlag === 'string' && identityFlag.length > 0) {
-      try {
-        const fileStat = await stat(identityFlag, { throwIfNoEntry: false });
-        if (fileStat?.isFile()) {
-          identitySource = resolve(normalize(identityFlag));
-          identityContent = await readFile(identitySource, { encoding: 'utf-8' });
-        }
-      } catch {}
-
-      identityContent = identityContent ?? identityFlag;
+  const reportIdentityError = async (ctx: ExtensionContext): Promise<boolean> => {
+    try {
+      await getIdentity(ctx);
+      return false;
+    } catch (error) {
+      if (ctx.mode === 'tui') ctx.ui.notify(errorMessage(error), 'error');
+      return true;
     }
-    return { identityContent, identitySource };
   };
 
-  const getSkillToolExposure = () => pi.getAllTools().find((tool) => tool.name === SKILL_TOOL_NAME)?.exposure;
+  pi.on('input', async (_event, ctx) => {
+    if (await reportIdentityError(ctx)) return { action: 'handled' };
+  });
 
-  const buildEffectiveSystemPrompt = async (
-    cwd: string,
-    systemPromptOptions: BuildSystemPromptOptions,
-    sessionStartDate: string,
-    skillToolExposure: string | undefined,
-  ) => {
-    identity ??= readIdentity();
-    const { identityContent, identitySource } = await identity;
+  pi.on('session_before_compact', async (_event, ctx) => {
+    if (await reportIdentityError(ctx)) return { cancel: true };
+  });
+
+  pi.on('session_before_tree', async (event, ctx) => {
+    if (event.preparation.userWantsSummary && (await reportIdentityError(ctx))) return { cancel: true };
+  });
+
+  const buildEffectiveSystemPrompt = async (ctx: ExtensionContext, systemPromptOptions: BuildSystemPromptOptions) => {
+    const resolvedIdentity = await getIdentity(ctx);
+    const sessionStartDate = getOrCreateSessionStartDate(pi, ctx.sessionManager.getEntries());
+    const skillToolExposure = pi.getAllTools().find((tool) => tool.name === SKILL_TOOL_NAME)?.exposure;
+    const { cwd } = ctx;
     if (!systemPromptOptions.customPrompt) {
       versionControl ??= detectVersionControl(cwd);
       userProfile ??= readSandpiperUserProfile({ agentDir: getAgentDir() });
@@ -161,15 +266,20 @@ export function registerStartupPromptHooks(
       agentDir: getAgentDir(),
       cwd,
       systemPromptOptions,
-      identityContent,
-      identityPath: identitySource,
+      identityContent: resolvedIdentity.data?.text,
+      identityPath: resolvedIdentity.data?.path,
       appendSystemPromptParts: diagnosticCommand?.appendSystemPromptParts?.(),
       skillToolExposure,
       templates,
       sessionStartDate,
       dumpSystemPrompt,
     });
-    return { prompt, sources: { identity: identitySource } };
+    return {
+      prompt,
+      skillToolExposure,
+      identityEntryId: resolvedIdentity.entryId,
+      sources: { identity: resolvedIdentity.data?.path },
+    };
   };
 
   const applyResolvedContributions = async (systemPrompt: RenderedText) => {
@@ -185,13 +295,7 @@ export function registerStartupPromptHooks(
     });
     pi.registerCommand(diagnosticCommand.commandName, {
       handler: async (_args, ctx) => {
-        const sessionStartDate = getOrCreateSessionStartDate(pi, ctx.sessionManager.getEntries());
-        const result = await buildEffectiveSystemPrompt(
-          ctx.cwd,
-          ctx.getSystemPromptOptions(),
-          sessionStartDate,
-          getSkillToolExposure(),
-        );
+        const result = await buildEffectiveSystemPrompt(ctx, ctx.getSystemPromptOptions());
         const finalSystemPrompt =
           result.prompt === undefined ? ctx.getSystemPrompt() : (await applyResolvedContributions(result.prompt)).text;
         await diagnosticCommand.onPrompt(finalSystemPrompt, result.sources);
@@ -204,7 +308,7 @@ export function registerStartupPromptHooks(
     // Pi renders after Sandpiper's prompt (tools, rules, cwd, and extension sections).
     let dumped = false;
     pi.on('context_with_system', (event, ctx) => {
-      if (dumped) return;
+      if (dumped || ctx.signal?.aborted) return;
       dumped = true;
       console.error('system prompt:\n', getCurrentSystemPrompt(event.messages));
       ctx.shutdown();
@@ -220,45 +324,49 @@ export function registerStartupPromptHooks(
   }
 
   pi.on('before_agent_start', async (event, ctx) => {
-    const sessionStartDate = getOrCreateSessionStartDate(pi, ctx.sessionManager.getEntries());
-    const skillToolExposure = getSkillToolExposure();
-    const result = await buildEffectiveSystemPrompt(
-      ctx.cwd,
-      event.systemPromptOptions,
-      sessionStartDate,
-      skillToolExposure,
-    );
-    if (result.prompt === undefined) {
-      return;
-    }
+    try {
+      const result = await buildEffectiveSystemPrompt(ctx, event.systemPromptOptions);
+      if (result.prompt === undefined) {
+        return;
+      }
 
-    const preamble = await applyResolvedContributions(result.prompt);
-    diagnosticCommand?.onPreamble?.(preamble);
-    const finalSystemPrompt = preamble.text;
+      const preamble = await applyResolvedContributions(result.prompt);
+      diagnosticCommand?.onPreamble?.(preamble);
+      const finalSystemPrompt = preamble.text;
 
-    lastKnownSystemPrompt = lastKnownSystemPrompt ?? finalSystemPrompt;
-    if (lastKnownSystemPrompt !== finalSystemPrompt) {
-      const outFilePath = normalize(join(homedir(), `${Date.now()}-CHANGED-SYSPROMPT.diff`));
-      ctx.ui.notify(`unexpected system prompt change! Check ${outFilePath}`, 'warning');
+      if (lastIdentityEntryId !== result.identityEntryId) {
+        lastIdentityEntryId = result.identityEntryId;
+        lastKnownSystemPrompt = undefined;
+      }
+      lastKnownSystemPrompt ??= finalSystemPrompt;
+      if (lastKnownSystemPrompt !== finalSystemPrompt) {
+        const outFilePath = normalize(join(homedir(), `${Date.now()}-CHANGED-SYSPROMPT.diff`));
+        ctx.ui.notify(`unexpected system prompt change! Check ${outFilePath}`, 'warning');
 
-      appendFileSync(
-        outFilePath,
-        `${createTwoFilesPatch('previousPrompt', 'newPrompt', lastKnownSystemPrompt, finalSystemPrompt)}`,
-        { encoding: 'utf8' },
-      );
-    }
+        appendFileSync(
+          outFilePath,
+          `${createTwoFilesPatch('previousPrompt', 'newPrompt', lastKnownSystemPrompt, finalSystemPrompt)}`,
+          { encoding: 'utf8' },
+        );
+      }
 
-    // Own the prompt through Pi's custom base prompt so the transcript records it; a returned
-    // systemPrompt would apply to this run only and leave /export on Pi's default. Sandpiper
-    // renders these inputs itself, so Pi must not render them again. Sandpiper renders skills
-    // only when the model can reach the skill tool; otherwise Pi's skills section stays.
-    const options = event.systemPromptOptions;
-    options.customPrompt = finalSystemPrompt;
-    options.appendSystemPrompt = '';
-    options.contextFiles = [];
-    const { selectedTools, hiddenTools } = options;
-    if (skillToolReachability({ selectedTools, hiddenTools, skillToolExposure }) !== undefined) {
-      options.skills = [];
+      // Own the prompt through Pi's custom base prompt so the transcript records it; a returned
+      // systemPrompt would apply to this run only and leave /export on Pi's default. Sandpiper
+      // renders these inputs itself, so Pi must not render them again. Sandpiper renders skills
+      // only when the model can reach the skill tool; otherwise Pi's skills section stays.
+      const options = event.systemPromptOptions;
+      options.customPrompt = finalSystemPrompt;
+      options.appendSystemPrompt = '';
+      options.contextFiles = [];
+      const { selectedTools, hiddenTools } = options;
+      if (
+        skillToolReachability({ selectedTools, hiddenTools, skillToolExposure: result.skillToolExposure }) !== undefined
+      ) {
+        options.skills = [];
+      }
+    } catch (error) {
+      ctx.abort();
+      failPrompt(ctx, error);
     }
   });
 }

@@ -2,6 +2,7 @@ import type { ExtensionAPI, ExtensionFactory } from '@earendil-works/pi-coding-a
 import { registerDeferredToolHooks } from './deferred-tools.js';
 import { registerStartupHeader } from './startup-header.js';
 import {
+  type IdentityFlagApplications,
   registerSessionContinuityHooks,
   registerStartupPromptHooks,
   type StartupPromptDiagnosticCommand,
@@ -20,11 +21,13 @@ export interface SandpiperIdentityExtensionOptions {
   readonly systemPromptDiagnostic?: StartupPromptDiagnosticCommand;
 }
 
+const identityFlags: IdentityFlagApplications = { bySession: new Map() };
+
 export function createSandpiperIdentityExtension(options: SandpiperIdentityExtensionOptions = {}): ExtensionFactory {
   const dumpSystemPrompt = options.dumpSystemPrompt ?? process.env.SANDPIPER_DUMP_SYSTEM_PROMPT === '1';
 
   return (pi: ExtensionAPI) => {
-    registerStartupPromptHooks(pi, dumpSystemPrompt, options.systemPromptDiagnostic);
+    registerStartupPromptHooks(pi, dumpSystemPrompt, options.systemPromptDiagnostic, identityFlags);
     registerSessionContinuityHooks(pi);
     registerStartupHeader(pi);
     registerDeferredToolHooks(pi);

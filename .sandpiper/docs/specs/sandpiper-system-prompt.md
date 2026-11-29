@@ -115,14 +115,26 @@ All prose Sandpiper writes into its prompt lives in Markdown templates in `packa
 `packages/core/src/system-prompt.ts` owns the structure:
 
 - `SECTIONS` is the ordered list of optional sections, each `{ template, condition, data }`. `system_prompt.md` places the included sections between the identity and the notification protocol, with a newline before and after each one. To add, remove, or reorder a section, change its `SECTIONS` line and its template.
-- The default identity is `identity.md`, `interaction_style.md`, and `role.md`, joined with newlines. An `--identity` override replaces all three.
+- The default identity is `identity.md`, `interaction_style.md`, and `role.md`, joined with newlines. An [`--identity` override](#identity-overrides) replaces all three.
 - The skills load instruction is a separate template so `skills.md` stays free of conditionals.
 
 ### Loading
 
 `loadSystemPromptTemplates()` reads every template from `packages/core/system-prompt/`, found by walking up from the module's own location. The source checkout and the packed package have the same layout, and the root file list packs the directory directly. Even the built bundle in a checkout reads the checkout's templates, so editing a template needs no rebuild.
 
-The system extension loads the templates once per session, like `USER.md` and the `--identity` file, and reloads them at the next `session_start`. A template edit takes effect in the next session and never changes a running session's prompt.
+The system extension loads the templates and `USER.md` once per session. It reloads them at the next `session_start`. A template edit never changes a running session's prompt.
+
+### Identity overrides
+
+Sandpiper stores the resolved `--identity` text in a session entry, along with its source path when the flag names a file. On resume, Sandpiper restores this text without reading the file again. It still builds the rest of the prompt from the current inputs.
+
+An explicit `--identity` replaces a different stored override in the process's first session. It also applies when the active branch has no identity entry and no assistant reply, including in `/new`. Setup entries, extension messages, and unanswered user messages do not count as replies. Sandpiper applies the flag once per eligible session. An empty flag value acts like no flag. An empty file still supplies an empty override.
+
+For each turn, Sandpiper reads the latest identity entry on the active branch. A fork uses only the entries copied up to its fork point. When no override applies, Sandpiper uses the current default identity templates.
+
+If Sandpiper cannot read the identity file or restore the stored entry, it blocks model requests and reports the error. To retry a file that failed to load, fix the file and run `/reload`. For an invalid stored entry, restart after you repair the session entry, or start with a replacement `--identity`. `/reload` does not reread a saved identity file or session file.
+
+`sandpiper-system-prompt` uses an in-memory session and reports the file path for a file-backed `--identity` in its JSON output.
 
 ## Editable spans
 

@@ -74,6 +74,19 @@ describe('Sandpiper prompt ownership on Pi 1.0', () => {
     expect(isSandpiperPrompt(recording.requests[0]?.systemPrompt ?? '')).toBe(true);
   });
 
+  it('sends no request for an extension-triggered turn with an incompatible saved identity', async () => {
+    const manager = SessionManager.inMemory(join(root, 'project'));
+    manager.appendCustomEntry('sandpiper:identity', { version: 2, text: 'Future identity' });
+    const exitCode = process.exitCode;
+    try {
+      const recording = await startSession({ sessionManager: manager });
+      await recording.triggerSyntheticTurn();
+      expect(recording.requests).toHaveLength(0);
+    } finally {
+      process.exitCode = exitCode;
+    }
+  });
+
   it('records the Sandpiper prompt where /export reads it', async () => {
     const recording = await startSession();
 

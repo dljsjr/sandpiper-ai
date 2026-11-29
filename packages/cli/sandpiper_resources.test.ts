@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { ExtensionAPI, InlineExtension } from '@earendil-works/pi-coding-agent';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -12,15 +15,17 @@ vi.mock('../../extensions/web-search/src/config-resolver.js', async (importOrigi
 
 import { createNeutralCapabilityExtensionFactories, createSandpiperExtensionFactories } from './sandpiper_resources.js';
 
-const savedBraveApiKey = process.env.BRAVE_API_KEY;
+let runtimeDir: string;
 
 beforeEach(() => {
-  delete process.env.BRAVE_API_KEY;
+  runtimeDir = mkdtempSync(join(tmpdir(), 'sandpiper-resource-test-'));
+  vi.stubEnv('BRAVE_API_KEY', undefined);
+  vi.stubEnv('XDG_RUNTIME_DIR', runtimeDir);
 });
 
 afterEach(() => {
-  if (savedBraveApiKey === undefined) delete process.env.BRAVE_API_KEY;
-  else process.env.BRAVE_API_KEY = savedBraveApiKey;
+  vi.unstubAllEnvs();
+  rmSync(runtimeDir, { recursive: true, force: true });
 });
 
 function createExtensionCapture(): {
@@ -86,11 +91,13 @@ function createExtensionCapture(): {
   };
 }
 
-function applyFactories(factories: readonly InlineExtension[]): ReturnType<typeof createExtensionCapture> {
+async function applyFactories(
+  factories: readonly InlineExtension[],
+): Promise<ReturnType<typeof createExtensionCapture>> {
   const capture = createExtensionCapture();
   for (const factory of factories) {
     const fn = typeof factory === 'function' ? factory : factory.factory;
-    fn(capture.pi as ExtensionAPI);
+    await fn(capture.pi as ExtensionAPI);
   }
   return capture;
 }
@@ -115,8 +122,8 @@ describe('Sandpiper resource adapter', () => {
     expect(events).toEqual(['before_agent_start', 'agent_settled']);
   });
 
-  it('can create neutral capability factories without Sandpiper identity behavior', () => {
-    const { commands, flags, tools } = applyFactories(createNeutralCapabilityExtensionFactories());
+  it('can create neutral capability factories without Sandpiper identity behavior', async () => {
+    const { commands, flags, tools } = await applyFactories(createNeutralCapabilityExtensionFactories());
 
     expect(tools).toEqual(expect.arrayContaining(['skill', 'start_background_process', 'check_background_process']));
     expect(tools).toEqual(expect.arrayContaining(['web_fetch']));
@@ -126,8 +133,8 @@ describe('Sandpiper resource adapter', () => {
     expect(flags).not.toContain('identity');
   });
 
-  it('defers the rarely used tools and keeps skill, done, and the background process tools loaded', () => {
-    const { exposures } = applyFactories(createNeutralCapabilityExtensionFactories());
+  it('defers the rarely used tools and keeps skill, done, and the background process tools loaded', async () => {
+    const { exposures } = await applyFactories(createNeutralCapabilityExtensionFactories());
 
     for (const name of ['web_fetch', 'web_search', 'tattler_receive', 'stop_background_process']) {
       expect(exposures.get(name), name).toBe('deferred');
@@ -143,8 +150,8 @@ describe('Sandpiper resource adapter', () => {
     }
   });
 
-  it('adds the opt-in system prompt diagnostic command to the identity extension', () => {
-    const { commands } = applyFactories(
+  it('adds the opt-in system prompt diagnostic command to the identity extension', async () => {
+    const { commands } = await applyFactories(
       createSandpiperExtensionFactories({
         systemPromptDiagnostic: {
           commandName: '__sandpiper-system-prompt',
@@ -156,9 +163,18 @@ describe('Sandpiper resource adapter', () => {
     expect(commands).toContain('__sandpiper-system-prompt');
   });
 
-  it('adds Sandpiper identity behavior exactly once for the Sandpiper distribution', () => {
-    const { flags } = applyFactories(createSandpiperExtensionFactories());
+  it('classifies every bundled flag as session-persisted or diagnostic-only', async () => {
+    const persistedFlags = ['identity', 'tattler-id'];
+    const exemptFlags = { json: 'Only used by the in-memory system prompt diagnostic.' };
 
-    expect(flags.filter((flag) => flag === 'identity')).toHaveLength(1);
+    const sandpiper = await applyFactories(createSandpiperExtensionFactories());
+    expect(sandpiper.flags.toSorted()).toEqual(persistedFlags.toSorted());
+
+    const diagnostic = await applyFactories(
+      createSandpiperExtensionFactories({
+        systemPromptDiagnostic: { commandName: '__sandpiper-system-prompt', onPrompt: vi.fn() },
+      }),
+    );
+    expect(diagnostic.flags.toSorted()).toEqual([...persistedFlags, ...Object.keys(exemptFlags)].sort());
   });
 });

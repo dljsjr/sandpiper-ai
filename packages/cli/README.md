@@ -13,6 +13,8 @@ Sandpiper-branded CLI runtime around [pi-coding-agent](https://github.com/badlog
 
 This path does not install Sandpiper into Pi to load its own behavior.
 
+Sandpiper stores the resolved `--identity` and `--tattler-id` values with the session. A resume restores both without the flags. An explicit `--identity` at process startup replaces the stored override.
+
 Set `SANDPIPER_PRINT_PI_VERSION=1` to write the active Pi version to stderr before Sandpiper starts.
 
 ## Build
@@ -64,7 +66,7 @@ After building the root product, use the stable bin:
 packages/cli/bin/sandpiper-system-prompt --approve > /tmp/system-prompt.txt
 ```
 
-It accepts prompt-affecting Sandpiper/Pi flags such as `--identity`, `--append-system-prompt`, `--tools`, and resource discovery flags. It rejects positional prompt messages and `@file` arguments so a diagnostic invocation cannot become an agent turn. Diagnostics go to stderr.
+It accepts prompt-affecting Sandpiper/Pi flags such as `--identity`, `--append-system-prompt`, `--tools`, and resource discovery flags. It uses an in-memory session, so its `--identity` value does not change any saved session. It rejects positional prompt messages and `@file` arguments. Diagnostics go to stderr.
 
 Pass `--json` for machine-readable output containing the rendered prompt and the resolved paths of file-backed identity, system prompt, appended prompt, and context inputs. Raw prompt flag values are intentionally absent from the source list because they have no file to update.
 

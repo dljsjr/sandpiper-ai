@@ -318,6 +318,94 @@ index 6d5d2e04ac777588e2e405dbfaeb4e23ae2474c7..97a7f946d5e906178d8279d842bb2c3d
              ]);
          }
          this.editorContainer.clear();
+diff --git a/dist/modes/print-mode.js b/dist/modes/print-mode.js
+index 6106b5e5c27941d86c389d5499d235cf1ac02511..3f12e7941cfbeef2ff66a35ee1730ae2ea93b66f 100644
+--- a/dist/modes/print-mode.js
++++ b/dist/modes/print-mode.js
+@@ -54,69 +54,81 @@ export async function runPrintMode(runtimeHost, options) {
+         await rebindSession();
+         writeDiagnosticsToStderr(runtimeHost.takeUnreportedDiagnostics());
+     });
++    // Sandpiper local patch: use the final projection of a reply from this invocation when given input.
++    const existingAssistantIds = new Map();
++    const isAssistantEntry = (entry) => entry.type === "message" && entry.message.role === "assistant";
+     const rebindSession = async () => {
+         session = runtimeHost.session;
++        const sessionId = session.sessionManager.getSessionId();
++        if (mode === "text" && !existingAssistantIds.has(sessionId)) {
++            existingAssistantIds.set(sessionId, new Set(session.sessionManager.getEntries().filter(isAssistantEntry).map((entry) => entry.id)));
++        }
+         // Subscribe before binding so events emitted by session_start handlers (e.g. appended entries) reach the JSON output.
+         unsubscribe?.();
+         unsubscribeBackpressure?.();
+         unsubscribe = session.subscribe((event) => {
+             if (mode === "json") {
+                 writeRawStdout(`${JSON.stringify(toJsonEvent(event))}\n`);
+             }
+         });
+         unsubscribeBackpressure =
+             mode === "json"
+                 ? session.agent.subscribe(async () => {
+                     await waitForRawStdoutBackpressure();
+                 })
+                 : undefined;
+         await session.bindExtensions({
+             mode: mode === "json" ? "json" : "print",
+             commandContextActions: {
+                 waitForIdle: () => session.waitForIdle(),
+                 newSession: async (newSessionOptions) => runtimeHost.newSession(newSessionOptions),
+                 fork: async (entryId, forkOptions) => {
+                     const result = await runtimeHost.fork(entryId, forkOptions);
+                     return { cancelled: result.cancelled };
+                 },
+                 navigateTree: async (targetId, navigateOptions) => {
+                     const result = await session.navigateTree(targetId, {
+                         summarize: navigateOptions?.summarize,
+                         customInstructions: navigateOptions?.customInstructions,
+                         replaceInstructions: navigateOptions?.replaceInstructions,
+                         label: navigateOptions?.label,
+                     });
+                     return { cancelled: result.cancelled };
+                 },
+                 switchSession: async (sessionPath, switchOptions) => {
+                     return runtimeHost.switchSession(sessionPath, switchOptions);
+                 },
+                 reload: async () => {
+                     await session.reload();
+                 },
+             },
+             onError: (err) => {
+                 console.error(`Extension error (${err.extensionPath}): ${err.error}`);
+             },
+         });
+     };
+     try {
+         if (mode === "json") {
+             const header = session.sessionManager.getHeader();
+             if (header) {
+                 writeRawStdout(`${JSON.stringify(header)}\n`);
+             }
+         }
+         await rebindSession();
+         if (initialMessage) {
+             await session.prompt(initialMessage, { images: initialImages });
+         }
+         for (const message of messages) {
+             await session.prompt(message);
+         }
+         if (mode === "text") {
+-            const state = session.state;
+-            const lastMessage = state.messages[state.messages.length - 1];
++            let lastMessage = session.state.messages.at(-1);
++            if (initialMessage || messages.length > 0) {
++                const manager = session.sessionManager;
++                const before = existingAssistantIds.get(manager.getSessionId());
++                const response = manager.getBranch().findLast((entry) => isAssistantEntry(entry) && !before.has(entry.id));
++                lastMessage = response && manager.buildSessionProjection().entries.find((entry) => entry.sourceEntry.id === response.id)?.messages[0];
++            }
+             if (lastMessage?.role === "assistant") {
+                 const assistantMsg = lastMessage;
+                 if (assistantMsg.stopReason === "error" || assistantMsg.stopReason === "aborted") {
 diff --git a/dist/utils/pi-user-agent.js b/dist/utils/pi-user-agent.js
 index 6ad454f69b411ae0c50a6f9d54938de0941f0ba2..61fe8953ede02a23ae43b67a1f307fbd5289abd3 100644
 --- a/dist/utils/pi-user-agent.js

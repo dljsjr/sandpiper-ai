@@ -255,6 +255,7 @@ export async function renderSystemPrompt(
   });
 
   let json = false;
+  const extensionErrors = new Set<string>();
   try {
     for (const diagnostic of runtime.diagnostics) {
       if (diagnostic.type === 'error') {
@@ -266,7 +267,7 @@ export async function renderSystemPrompt(
     await runtime.session.bindExtensions({
       mode: 'print',
       onError: (error) => {
-        warnings.push(`Extension error (${error.extensionPath}): ${error.error}`);
+        extensionErrors.add(`Extension error (${error.extensionPath}): ${error.error}`);
       },
     });
     json = runtime.session.extensionRunner.getFlagValues().get('json') === true;
@@ -282,13 +283,15 @@ export async function renderSystemPrompt(
   }
 
   if (renderedPrompt === undefined) {
-    throw new Error('Sandpiper system prompt diagnostic command did not produce a prompt');
+    throw new Error(
+      [...extensionErrors].join('\n') || 'Sandpiper system prompt diagnostic command did not produce a prompt',
+    );
   }
 
   const resourceLoader = runtime.services.resourceLoader;
   return {
     prompt: renderedPrompt,
-    warnings,
+    warnings: [...warnings, ...extensionErrors],
     sources: {
       identity: identitySource,
       systemPrompt: resourceLoader.getSystemPromptSource()?.path,

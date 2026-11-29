@@ -106,7 +106,11 @@ describe('system extension factory split', () => {
     expect(flags).toEqual(['identity']);
     expect(events).toEqual([
       'session_start', // registerStartupPromptHooks
+      'session_tree', // registerStartupPromptHooks
       'session_shutdown', // registerStartupPromptHooks
+      'input', // registerStartupPromptHooks
+      'session_before_compact', // registerStartupPromptHooks
+      'session_before_tree', // registerStartupPromptHooks
       'before_agent_start', // registerStartupPromptHooks
       'session_start', // registerSessionContinuityHooks
       'session_start', // registerStartupHeader

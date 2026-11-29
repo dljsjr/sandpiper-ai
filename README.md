@@ -29,6 +29,12 @@ bun run build              # Build both commands under root dist/
 packages/cli/bin/sandpiper  # Launch Sandpiper in interactive mode
 ```
 
+### Resume a session
+
+Run `sandpiper --session <id>` to resume a saved session. Sandpiper restores the values of `--identity` and `--tattler-id` from the session, so you do not need to repeat those flags.
+
+To replace the saved identity, pass `--identity <text-or-file>` when you start Sandpiper. If the flag names a file, Sandpiper saves its text and does not read the file again on resume. A saved Tattler ID takes precedence over a new `--tattler-id` flag.
+
 ## Documentation
 
 ### For Users

@@ -79,7 +79,9 @@ function createPromptSessionContext(entries: readonly unknown[] = []) {
   return {
     cwd: '/repo',
     sessionManager: {
+      getSessionId: () => 'session-1234',
       getEntries: () => entries,
+      getBranch: () => entries,
     },
   };
 }
@@ -135,6 +137,19 @@ describe('startup hooks', () => {
     expect(event.systemPromptOptions.customPrompt).toContain('"agentDir":"/agent"');
     expect(event.systemPromptOptions.customPrompt).toContain('"cwd":"/repo"');
     expect(mockGetAgentDir).toHaveBeenCalled();
+  });
+
+  it('aborts before Pi can send a request when prompt construction throws', async () => {
+    const abort = vi.fn();
+    const { pi, handlers, sessionEntries } = createStartupPromptHookStub();
+    registerStartupPromptHooks(pi);
+    mockBuildSandpiperStartupPrompt.mockRejectedValueOnce(new Error('could not render the prompt'));
+
+    const ctx = { ...createPromptSessionContext(sessionEntries), abort };
+    await expect(handlers.get('before_agent_start')?.(beforeAgentStartEvent(), ctx)).rejects.toThrow(
+      'could not render the prompt',
+    );
+    expect(abort).toHaveBeenCalledOnce();
   });
 
   it('clears the inputs Sandpiper renders itself so Pi does not render them again', async () => {
