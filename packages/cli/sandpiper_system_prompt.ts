@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  clearInheritedSecretExports,
   configurePiEnvironment,
   mirrorPiSandpiperEnvironment,
   resolveStandalonePaths,
@@ -81,11 +82,11 @@ const args = process.argv.slice(2);
 if (args.includes('--help') || args.includes('-h')) {
   printHelp();
 } else {
-  process.title = 'sandpiper-system-prompt';
-  process.env.AI_AGENT = 'sandpiper';
-  process.env.PI_OFFLINE = '1';
-
   try {
+    clearInheritedSecretExports(process.env);
+    process.title = 'sandpiper-system-prompt';
+    process.env.AI_AGENT = 'sandpiper';
+    process.env.PI_OFFLINE = '1';
     const scriptDir = dirname(fileURLToPath(import.meta.url));
     const standalonePaths = resolveStandalonePaths({
       startDir: scriptDir,

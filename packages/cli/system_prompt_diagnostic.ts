@@ -54,8 +54,7 @@ export interface SystemPromptDiagnosticResult {
   readonly json: boolean;
 }
 
-// Follows Pi's resolveProjectTrusted() for a session that cannot prompt, without project_trust
-// extension handlers: the diagnostic loads no extensions before trust is decided.
+// Match Pi's resolveProjectTrusted() without a prompt or project_trust handlers.
 function resolveProjectTrust(cwd: string, agentDir: string, override: boolean | undefined): boolean {
   if (override !== undefined) return override;
   const savedDecision = new ProjectTrustStore(agentDir).get(cwd);

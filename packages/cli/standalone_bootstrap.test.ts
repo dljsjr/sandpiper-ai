@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  clearInheritedSecretExports,
   configurePiEnvironment,
   findPackageRoot,
   mirrorPiSandpiperEnvironment,
@@ -11,6 +12,77 @@ import {
 } from './standalone_bootstrap.js';
 
 describe('standalone bootstrap', () => {
+  it('redacts inherited extension variables and their mirror aliases before bootstrapping', () => {
+    const env = {
+      SANDPIPER_ONEPASSWORD_EXPORTS: 'MODEL_KEY,SANDPIPER_TOOL_KEY,PI_OTHER_KEY',
+      PI_ONEPASSWORD_EXPORTS: 'MODEL_KEY,SANDPIPER_TOOL_KEY,PI_OTHER_KEY',
+      SANDPIPER_GITHUB_EXPORTS:
+        'GH_TOKEN,GIT_CONFIG_COUNT,GIT_CONFIG_KEY_1,GIT_CONFIG_VALUE_1,GIT_CONFIG_KEY_2,GIT_CONFIG_VALUE_2,JJ_CONFIG',
+      PI_GITHUB_EXPORTS: 'GH_TOKEN',
+      SANDPIPER_GITHUB_ORIGINALS: JSON.stringify({ GIT_CONFIG_COUNT: '1', JJ_CONFIG: '/user/config' }),
+      PI_GITHUB_ORIGINALS: '{}',
+      GH_TOKEN: 'inherited-gh-token',
+      MODEL_KEY: 'inherited-secret',
+      SANDPIPER_TOOL_KEY: 'inherited-key',
+      PI_TOOL_KEY: 'mirrored-key',
+      PI_OTHER_KEY: 'inherited-other-key',
+      SANDPIPER_OTHER_KEY: 'mirrored-other-key',
+      GIT_CONFIG_COUNT: '3',
+      GIT_CONFIG_KEY_0: 'user.name',
+      GIT_CONFIG_VALUE_0: 'maintainer',
+      GIT_CONFIG_KEY_1: 'credential.helper',
+      GIT_CONFIG_VALUE_1: 'helper',
+      GIT_CONFIG_KEY_2: 'user.signingkey',
+      GIT_CONFIG_VALUE_2: 'key',
+      GIT_CONFIG_KEY_99: 'another.tool',
+      GIT_CONFIG_VALUE_99: 'preserved',
+      JJ_CONFIG: '/user/config:/parent/overlay',
+      KEEP_ME: 'unrelated',
+    };
+
+    clearInheritedSecretExports(env);
+    mirrorPiSandpiperEnvironment(env);
+
+    expect(env).toEqual({
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: 'user.name',
+      GIT_CONFIG_VALUE_0: 'maintainer',
+      GIT_CONFIG_KEY_99: 'another.tool',
+      GIT_CONFIG_VALUE_99: 'preserved',
+      JJ_CONFIG: '/user/config',
+      KEEP_ME: 'unrelated',
+    });
+  });
+
+  it('unsets variables that were absent before GitHub setup and scrubs overlapping 1Password exports', () => {
+    const env = {
+      SANDPIPER_GITHUB_EXPORTS: 'GH_TOKEN,GIT_CONFIG_COUNT,GIT_CONFIG_KEY_0,GIT_CONFIG_VALUE_0,JJ_CONFIG',
+      SANDPIPER_GITHUB_ORIGINALS: JSON.stringify({ GIT_CONFIG_COUNT: null, JJ_CONFIG: '/parent/password-export' }),
+      SANDPIPER_ONEPASSWORD_EXPORTS: 'JJ_CONFIG',
+      GH_TOKEN: 'inherited-gh-token',
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: 'user.signingkey',
+      GIT_CONFIG_VALUE_0: 'key',
+      JJ_CONFIG: '/parent/overlay',
+    };
+    clearInheritedSecretExports(env);
+    expect(env).toEqual({});
+  });
+
+  it('does not mirror private export markers in either direction', () => {
+    const env = {
+      SANDPIPER_ONEPASSWORD_EXPORTS: 'TEST_KEY',
+      SANDPIPER_GITHUB_EXPORTS: 'GH_TOKEN',
+      PI_GITHUB_ORIGINALS: '{}',
+    };
+    mirrorPiSandpiperEnvironment(env);
+    expect(env).toEqual({
+      SANDPIPER_ONEPASSWORD_EXPORTS: 'TEST_KEY',
+      SANDPIPER_GITHUB_EXPORTS: 'GH_TOKEN',
+      PI_GITHUB_ORIGINALS: '{}',
+    });
+  });
+
   it('finds the nearest package root by package name', () => {
     const dir = mkdtempSync(join(tmpdir(), 'sandpiper-standalone-bootstrap-'));
     try {

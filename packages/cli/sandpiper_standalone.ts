@@ -1,9 +1,10 @@
 #!/usr/bin/env bun
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  clearInheritedSecretExports,
   configurePiEnvironment,
   mirrorPiSandpiperEnvironment,
   resolveStandalonePaths,
@@ -24,6 +25,7 @@ function resolvePiMetadata(): PiMetadata {
   return { packageDir: upstreamPiPackageDir, version: piPackageJson.version };
 }
 
+clearInheritedSecretExports(process.env);
 process.title = 'sandpiper';
 // Pi's own cli.ts/rpc-entry.ts set AI_AGENT="pi" for child-process attribution, but this
 // standalone entry calls main() directly and never goes through either -- set our own
@@ -54,10 +56,23 @@ if (process.env.SANDPIPER_PRINT_PI_VERSION === '1') {
   console.error(`using pi-coding-agent version: ${piMetadata.version}\n`);
 }
 
-const { loadPiMain } = await import('./deferred_pi_import.js');
+const { loadPiCli } = await import('./deferred_pi_import.js');
+const pi = await loadPiCli();
+const { bootstrapOnePassword } = await import('./onepassword_bootstrap.js');
+const { onePasswordStartup } = await import('../../extensions/onepassword/startup.js');
 const { createSandpiperExtensionFactories } = await import('./sandpiper_resources.js');
-const main = await loadPiMain();
+const args = process.argv.slice(2);
+const agentDirArgs = pi.applyAgentDirArg([...args]);
+if (agentDirArgs.kind === 'ok') {
+  await bootstrapOnePassword(agentDirArgs.args, process.cwd(), pi.getAgentDir(), onePasswordStartup);
+  if (onePasswordStartup.error !== undefined) {
+    process.once('exit', () => {
+      const error = onePasswordStartup.takeError();
+      if (error !== undefined) writeSync(process.stderr.fd, `${error}\n`);
+    });
+  }
+}
 
-await main(process.argv.slice(2), {
+await pi.main(args, {
   extensionFactories: createSandpiperExtensionFactories(),
 });

@@ -21,7 +21,7 @@ The live demo runs after the human setup in the SDD. It is the PRD success crite
 
 In scope:
 
-- `extensions/onepassword/`: Keychain token, Environment export, secret resolution on the request channel, masking on the mask channel and in `tool_result`, the `--onepassword-config` flag and its persistence.
+- `extensions/onepassword/`: Keychain token, Environment export, secret resolution on the request channel, masking on the mask channel and in `tool_result`, and settings-only configuration.
 - `extensions/github/`: identity configuration, App JWT and installation token with refresh, `GH_TOKEN`, `GIT_CONFIG_*`, the jj overlay in `JJ_CONFIG`, the temporary signing key, the `--github-identity` flag and its persistence.
 - Registration of both extensions in `packages/cli/sandpiper_resources.ts`, and their flags in the flag inventory test.
 - User documentation for both extensions.

@@ -11,6 +11,7 @@ Sandpiper is a local coding-agent workspace built on Pi. It adds AutoTOON conver
 
 ## Features
 
+- [1Password](features/onepassword.md) - load keys without desktop approval on macOS.
 - [AutoTOON](features/autotoon.md) - automatic JSON-to-TOON conversion for token efficiency.
 - [Journal](features/journal.md) - optional standalone continuation notes.
 

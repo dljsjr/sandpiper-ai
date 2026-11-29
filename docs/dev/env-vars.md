@@ -19,6 +19,12 @@ This means:
 - If both are set, `SANDPIPER_*` wins
 - After startup, both names hold the same value, so internal code reads `process.env` directly
 
+## Inherited secret exports
+
+Each Sandpiper entrypoint removes inherited extension exports before mirroring or loading Pi. `SANDPIPER_ONEPASSWORD_EXPORTS` and `SANDPIPER_GITHUB_EXPORTS` hold comma-separated variable names, not values. Sandpiper removes the listed names, their mirror aliases, and the markers. Other programs inherit the environment as usual.
+
+`SANDPIPER_GITHUB_ORIGINALS` holds the previous `GIT_CONFIG_COUNT` and `JJ_CONFIG` values, or `null` for absent variables. Sandpiper restores them and removes the Git configuration that GitHub appended. These markers are never mirrored. Sandpiper does not record old values overwritten by 1Password because those values can contain secrets.
+
 ## Journal directory
 
 Before loading Pi, providers, extensions, or tool children, both Sandpiper entrypoints default `AGENT_JOURNAL_DIR` to the absolute launch directory's `.sandpiper`. Any supplied value, including an empty or relative value, is preserved exactly. This variable has no `PI_*` or `SANDPIPER_*` alias.

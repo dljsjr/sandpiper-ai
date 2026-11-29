@@ -56,6 +56,7 @@ describe('root Sandpiper product', () => {
   it('ships all pinned external runtime dependencies and keeps bundled source dependencies build-only', () => {
     const product = manifest();
     expect(product.dependencies).toEqual({
+      '@1password/sdk': '0.5.0',
       '@earendil-works/pi-ai': '1.7.0',
       '@earendil-works/pi-coding-agent': '1.7.0',
       '@earendil-works/pi-mcp': '1.7.0',
@@ -63,6 +64,7 @@ describe('root Sandpiper product', () => {
       jsdom: '30.0.1',
     });
     expect([...product.bundledDependencies].sort()).toEqual(Object.keys(product.dependencies).sort());
+    expect(product.scripts.build).toContain('--external @1password/sdk');
     for (const retired of ['mcporter', 'sandpiper-ai-core', 'syncpack']) {
       expect(product.devDependencies).not.toHaveProperty(retired);
     }

@@ -123,6 +123,8 @@ console.log(JSON.stringify(jiti.options.fsCache));`,
           'package/dist/sandpiper_system_prompt.js',
           'package/packages/core/system-prompt/system_prompt.md',
           'package/node_modules/@earendil-works/pi-mcp/package.json',
+          'package/node_modules/@1password/sdk/package.json',
+          'package/node_modules/@1password/sdk-core/nodejs/core_bg.wasm',
           'package/docs/README.md',
           'package/LICENSE',
           'package/README.md',
@@ -172,6 +174,7 @@ console.log(JSON.stringify(jiti.options.fsCache));`,
       ) as { dependencies: Record<string, string>; bundledDependencies: string[] };
       expect(packagedManifest).not.toHaveProperty('workspaces');
       expect(packagedManifest.dependencies).toEqual({
+        '@1password/sdk': '0.5.0',
         '@earendil-works/pi-ai': '1.7.0',
         '@earendil-works/pi-coding-agent': '1.7.0',
         '@earendil-works/pi-mcp': '1.7.0',

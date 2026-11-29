@@ -38,7 +38,7 @@
     "check": "bun run check:tsc && bun run check:biome-check && bun run check:knip && bun run check:markdown",
     "test": "bun run build && bun run test:vitest",
     "test:vitest": "env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null JJ_CONFIG=\"$PWD/devtools/test-fixtures/jj-test-config.toml\" vitest run",
-    "build": "rm -rf dist && bun build --sourcemap --production --minify --target=bun --splitting --chunk-naming 'chunks/[name]-[hash].[ext]' --external jsdom --external '@earendil-works/*' ./packages/cli/sandpiper_standalone.ts ./packages/cli/sandpiper_system_prompt.ts --outdir ./dist",
+    "build": "rm -rf dist && bun build --sourcemap --production --minify --target=bun --splitting --chunk-naming 'chunks/[name]-[hash].[ext]' --external @1password/sdk --external jsdom --external '@earendil-works/*' ./packages/cli/sandpiper_standalone.ts ./packages/cli/sandpiper_system_prompt.ts --outdir ./dist",
     "pack:cli": "bun run build && bun pm pack --ignore-scripts --destination ./dist",
     "sandpiper-dev": "bun run --bun ./packages/cli/sandpiper_standalone.ts",
     "sandpiper-built": "bun ./packages/cli/bin/sandpiper",
@@ -47,6 +47,7 @@
     "check:knip:production": "knip --production"
   },
   "dependencies": {
+    "@1password/sdk": "0.5.0",
     "@earendil-works/pi-ai": "1.7.0",
     "@earendil-works/pi-coding-agent": "1.7.0",
     "@earendil-works/pi-mcp": "1.7.0",
@@ -54,6 +55,7 @@
     "jsdom": "30.0.1"
   },
   "bundledDependencies": [
+    "@1password/sdk",
     "@earendil-works/pi-ai",
     "@earendil-works/pi-coding-agent",
     "@earendil-works/pi-mcp",

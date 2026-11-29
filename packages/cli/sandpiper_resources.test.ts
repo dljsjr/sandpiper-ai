@@ -103,6 +103,10 @@ async function applyFactories(
 }
 
 describe('Sandpiper resource adapter', () => {
+  it('registers the 1Password secret provider before other neutral extensions', () => {
+    expect(createNeutralCapabilityExtensionFactories()[0]).toMatchObject({ name: 'onepassword' });
+  });
+
   it('adds the clock reading at the start of every run and records each run when it settles', async () => {
     const events: string[] = [];
     const pi = {

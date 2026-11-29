@@ -1,5 +1,6 @@
 import type { ExtensionFactory, InlineExtension } from '@earendil-works/pi-coding-agent';
 import autotoonExtension from '../../extensions/autotoon/autotoon.js';
+import { createOnePasswordExtension } from '../../extensions/onepassword/index.js';
 import {
   createBackgroundProcessExtension,
   createClockExtension,
@@ -21,8 +22,15 @@ function inlineExtension(name: string, factory: ExtensionFactory): InlineExtensi
   return { name, factory };
 }
 
-export function createNeutralCapabilityExtensionFactories(): readonly InlineExtension[] {
+export interface NeutralCapabilityExtensionOptions {
+  readonly diagnostic?: boolean;
+}
+
+export function createNeutralCapabilityExtensionFactories(
+  options: NeutralCapabilityExtensionOptions = {},
+): readonly InlineExtension[] {
   return [
+    inlineExtension('onepassword', createOnePasswordExtension(options)),
     inlineExtension('skill-loading', createSkillLoadingExtension()),
     inlineExtension('turn-control', createTurnControlExtension()),
     inlineExtension('context-management', createContextManagementExtension()),
@@ -48,6 +56,6 @@ export function createSandpiperExtensionFactories(
 ): InlineExtension[] {
   return [
     ...createSandpiperIdentityExtensionFactories(identityOptions),
-    ...createNeutralCapabilityExtensionFactories(),
+    ...createNeutralCapabilityExtensionFactories({ diagnostic: identityOptions.systemPromptDiagnostic !== undefined }),
   ];
 }
