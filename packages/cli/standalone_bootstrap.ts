@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import {
+  GITHUB_CONFIG_PATHS,
   GITHUB_EXPORTS_ENV,
   GITHUB_ORIGINALS_ENV,
   ONEPASSWORD_EXPORTS_ENV,
@@ -37,7 +38,7 @@ function removeVariableAndAlias(env: NodeJS.ProcessEnv, name: string): void {
   else if (name.startsWith('PI_')) delete env[`SANDPIPER_${name.slice(3)}`];
 }
 
-function restoreGitHubOriginals(env: NodeJS.ProcessEnv, raw: string): Set<string> {
+function parseGitHubOriginals(raw: string): ReadonlyMap<string, string> {
   const invalid = new Error(`Invalid inherited ${GITHUB_ORIGINALS_ENV} marker.`);
   let data: unknown;
   try {
@@ -45,28 +46,67 @@ function restoreGitHubOriginals(env: NodeJS.ProcessEnv, raw: string): Set<string
   } catch {
     throw invalid;
   }
-  if (
-    !isRecord(data) ||
-    (data.GIT_CONFIG_COUNT !== null && typeof data.GIT_CONFIG_COUNT !== 'string') ||
-    (data.JJ_CONFIG !== null && typeof data.JJ_CONFIG !== 'string')
-  )
-    throw invalid;
-  const originals = { GIT_CONFIG_COUNT: data.GIT_CONFIG_COUNT, JJ_CONFIG: data.JJ_CONFIG };
-  for (const [name, value] of Object.entries(originals)) {
-    if (value === null) delete env[name];
-    else env[name] = value;
+  if (!isRecord(data)) throw invalid;
+  const paths = new Map<string, string>();
+  for (const name of GITHUB_CONFIG_PATHS) {
+    const value = data[name];
+    if (value === undefined) continue;
+    if (typeof value !== 'string') throw invalid;
+    paths.set(name, value);
   }
-  return new Set(Object.keys(originals));
+  return paths;
+}
+
+function scrubOnePasswordGitConfig(env: NodeJS.ProcessEnv, names: Set<string>): void {
+  const indices = new Set<string>();
+  for (const name of names) {
+    const index = /^GIT_CONFIG_(?:KEY|VALUE)_(\d+)$/.exec(name)?.[1];
+    if (index !== undefined) {
+      indices.add(index);
+      names.delete(name);
+    }
+  }
+  const countOwned = names.delete('GIT_CONFIG_COUNT');
+  if (!countOwned && !indices.size) return;
+  const rawCount = env.GIT_CONFIG_COUNT || '0';
+  const count = Number(rawCount);
+  if (!/^\d+$/.test(rawCount) || !Number.isSafeInteger(count)) throw new Error('Invalid inherited GIT_CONFIG_COUNT.');
+  const retained: Array<readonly [string, string]> = [];
+  for (let i = 0; i < count; i++) {
+    if (indices.has(String(i))) continue;
+    const key = env[`GIT_CONFIG_KEY_${i}`];
+    const value = env[`GIT_CONFIG_VALUE_${i}`];
+    if (key === undefined || value === undefined) throw new Error('Invalid inherited Git configuration pair.');
+    retained.push([key, value]);
+  }
+  for (const index of indices) {
+    delete env[`GIT_CONFIG_KEY_${index}`];
+    delete env[`GIT_CONFIG_VALUE_${index}`];
+  }
+  retained.forEach(([key, value], i) => {
+    env[`GIT_CONFIG_KEY_${i}`] = key;
+    env[`GIT_CONFIG_VALUE_${i}`] = value;
+  });
+  for (let i = retained.length; i < count; i++) {
+    delete env[`GIT_CONFIG_KEY_${i}`];
+    delete env[`GIT_CONFIG_VALUE_${i}`];
+  }
+  if (retained.length || (!countOwned && env.GIT_CONFIG_COUNT !== undefined))
+    env.GIT_CONFIG_COUNT = String(retained.length);
+  else delete env.GIT_CONFIG_COUNT;
 }
 
 export function clearInheritedSecretExports(env: NodeJS.ProcessEnv): void {
-  const originals = env[GITHUB_ORIGINALS_ENV];
-  const restored = originals === undefined ? undefined : restoreGitHubOriginals(env, originals);
-  for (const name of env[GITHUB_EXPORTS_ENV]?.split(',') ?? []) {
-    if (name && !restored?.has(name)) removeVariableAndAlias(env, name);
-  }
-  for (const name of env[ONEPASSWORD_EXPORTS_ENV]?.split(',') ?? []) {
-    if (name) removeVariableAndAlias(env, name);
+  const github = new Set(env[GITHUB_EXPORTS_ENV]?.split(',').filter(Boolean));
+  const onePassword = new Set(env[ONEPASSWORD_EXPORTS_ENV]?.split(',').filter(Boolean));
+  const raw = env[GITHUB_ORIGINALS_ENV];
+  const originals = raw === undefined ? undefined : parseGitHubOriginals(raw);
+  scrubOnePasswordGitConfig(env, onePassword);
+  for (const name of new Set([...github, ...onePassword])) removeVariableAndAlias(env, name);
+  if (originals) {
+    for (const [name, value] of originals) {
+      if (github.has(name) && !onePassword.has(name)) env[name] = value;
+    }
   }
   for (const name of [...SECRET_EXPORT_MARKERS, ...SECRET_EXPORT_MARKER_ALIASES]) delete env[name];
 }

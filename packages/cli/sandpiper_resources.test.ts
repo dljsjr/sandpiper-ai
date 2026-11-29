@@ -168,7 +168,7 @@ describe('Sandpiper resource adapter', () => {
   });
 
   it('classifies every bundled flag as session-persisted or diagnostic-only', async () => {
-    const persistedFlags = ['identity', 'tattler-id'];
+    const persistedFlags = ['github-identity', 'identity', 'tattler-id'];
     const exemptFlags = { json: 'Only used by the in-memory system prompt diagnostic.' };
 
     const sandpiper = await applyFactories(createSandpiperExtensionFactories());

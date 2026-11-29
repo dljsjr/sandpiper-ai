@@ -16,27 +16,25 @@ describe('standalone bootstrap', () => {
     const env = {
       SANDPIPER_ONEPASSWORD_EXPORTS: 'MODEL_KEY,SANDPIPER_TOOL_KEY,PI_OTHER_KEY',
       PI_ONEPASSWORD_EXPORTS: 'MODEL_KEY,SANDPIPER_TOOL_KEY,PI_OTHER_KEY',
-      SANDPIPER_GITHUB_EXPORTS:
-        'GH_TOKEN,GIT_CONFIG_COUNT,GIT_CONFIG_KEY_1,GIT_CONFIG_VALUE_1,GIT_CONFIG_KEY_2,GIT_CONFIG_VALUE_2,JJ_CONFIG',
+      SANDPIPER_GITHUB_EXPORTS: 'GH_TOKEN,GITHUB_TOKEN,GIT_CONFIG_GLOBAL,JJ_CONFIG',
       PI_GITHUB_EXPORTS: 'GH_TOKEN',
-      SANDPIPER_GITHUB_ORIGINALS: JSON.stringify({ GIT_CONFIG_COUNT: '1', JJ_CONFIG: '/user/config' }),
+      SANDPIPER_GITHUB_ORIGINALS: JSON.stringify({
+        GIT_CONFIG_GLOBAL: '/user/gitconfig',
+        JJ_CONFIG: '/user/config:/user/conf.d',
+      }),
       PI_GITHUB_ORIGINALS: '{}',
       GH_TOKEN: 'inherited-gh-token',
+      GITHUB_TOKEN: 'inherited-gh-token',
       MODEL_KEY: 'inherited-secret',
       SANDPIPER_TOOL_KEY: 'inherited-key',
       PI_TOOL_KEY: 'mirrored-key',
       PI_OTHER_KEY: 'inherited-other-key',
       SANDPIPER_OTHER_KEY: 'mirrored-other-key',
-      GIT_CONFIG_COUNT: '3',
+      GIT_CONFIG_COUNT: '1',
       GIT_CONFIG_KEY_0: 'user.name',
       GIT_CONFIG_VALUE_0: 'maintainer',
-      GIT_CONFIG_KEY_1: 'credential.helper',
-      GIT_CONFIG_VALUE_1: 'helper',
-      GIT_CONFIG_KEY_2: 'user.signingkey',
-      GIT_CONFIG_VALUE_2: 'key',
-      GIT_CONFIG_KEY_99: 'another.tool',
-      GIT_CONFIG_VALUE_99: 'preserved',
-      JJ_CONFIG: '/user/config:/parent/overlay',
+      GIT_CONFIG_GLOBAL: '/parent/gitconfig',
+      JJ_CONFIG: '/user/config:/parent/jj.toml:/user/conf.d',
       KEEP_ME: 'unrelated',
     };
 
@@ -47,26 +45,53 @@ describe('standalone bootstrap', () => {
       GIT_CONFIG_COUNT: '1',
       GIT_CONFIG_KEY_0: 'user.name',
       GIT_CONFIG_VALUE_0: 'maintainer',
-      GIT_CONFIG_KEY_99: 'another.tool',
-      GIT_CONFIG_VALUE_99: 'preserved',
-      JJ_CONFIG: '/user/config',
+      GIT_CONFIG_GLOBAL: '/user/gitconfig',
+      JJ_CONFIG: '/user/config:/user/conf.d',
       KEEP_ME: 'unrelated',
     });
   });
 
-  it('unsets variables that were absent before GitHub setup and scrubs overlapping 1Password exports', () => {
+  it('unsets synthesized paths and does not restore a path owned by 1Password', () => {
     const env = {
-      SANDPIPER_GITHUB_EXPORTS: 'GH_TOKEN,GIT_CONFIG_COUNT,GIT_CONFIG_KEY_0,GIT_CONFIG_VALUE_0,JJ_CONFIG',
-      SANDPIPER_GITHUB_ORIGINALS: JSON.stringify({ GIT_CONFIG_COUNT: null, JJ_CONFIG: '/parent/password-export' }),
+      SANDPIPER_GITHUB_EXPORTS: 'GH_TOKEN,GITHUB_TOKEN,GIT_CONFIG_GLOBAL,JJ_CONFIG',
+      SANDPIPER_GITHUB_ORIGINALS: JSON.stringify({ JJ_CONFIG: '/not-restored' }),
       SANDPIPER_ONEPASSWORD_EXPORTS: 'JJ_CONFIG',
       GH_TOKEN: 'inherited-gh-token',
-      GIT_CONFIG_COUNT: '1',
-      GIT_CONFIG_KEY_0: 'user.signingkey',
-      GIT_CONFIG_VALUE_0: 'key',
-      JJ_CONFIG: '/parent/overlay',
+      GITHUB_TOKEN: 'inherited-gh-token',
+      GIT_CONFIG_GLOBAL: '/parent/gitconfig',
+      JJ_CONFIG: '/parent/jj.toml',
     };
     clearInheritedSecretExports(env);
     expect(env).toEqual({});
+  });
+
+  it.each(['KEY', 'VALUE'])('compacts the whole Git config pair when 1Password owns its %s', (part) => {
+    const env = {
+      SANDPIPER_ONEPASSWORD_EXPORTS: `GIT_CONFIG_${part}_0,OTHER_SECRET`,
+      OTHER_SECRET: 'exported-secret',
+      GIT_CONFIG_COUNT: '2',
+      GIT_CONFIG_KEY_0: 'core.editor',
+      GIT_CONFIG_VALUE_0: 'do-not-inherit',
+      GIT_CONFIG_KEY_1: 'core.pager',
+      GIT_CONFIG_VALUE_1: 'keep-this-pair',
+    };
+    clearInheritedSecretExports(env);
+    expect(env).toEqual({
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: 'core.pager',
+      GIT_CONFIG_VALUE_0: 'keep-this-pair',
+    });
+  });
+
+  it('restores explicitly empty path variables', () => {
+    const env = {
+      SANDPIPER_GITHUB_EXPORTS: 'GIT_CONFIG_GLOBAL,JJ_CONFIG',
+      SANDPIPER_GITHUB_ORIGINALS: JSON.stringify({ GIT_CONFIG_GLOBAL: '', JJ_CONFIG: '' }),
+      GIT_CONFIG_GLOBAL: '/parent/gitconfig',
+      JJ_CONFIG: '/parent/jj.toml',
+    };
+    clearInheritedSecretExports(env);
+    expect(env).toEqual({ GIT_CONFIG_GLOBAL: '', JJ_CONFIG: '' });
   });
 
   it('does not mirror private export markers in either direction', () => {

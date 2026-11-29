@@ -20,11 +20,9 @@ function setup(getStartup: () => Promise<LoadedOnePasswordEnvironment> | undefin
       maskToolResult = handler as typeof maskToolResult;
     }) as ExtensionAPI['on'],
   } satisfies Pick<ExtensionAPI, 'events' | 'on'>;
-  const reportError = vi.fn();
-  registerSecretProvider(pi, getStartup, reportError);
+  registerSecretProvider(pi, getStartup);
   return {
     events,
-    reportError,
     toolResult(text: string, extra: ToolResultEvent['content'] = []) {
       const event: ToolResultEvent = {
         type: 'tool_result',
@@ -78,26 +76,24 @@ describe('1Password secret channels', () => {
 
   it('rejects a claimed request that was waiting for a startup that failed', async () => {
     const pending = Promise.withResolvers<LoadedOnePasswordEnvironment>();
-    const { events, reportError } = setup(() => pending.promise);
+    const { events } = setup(() => pending.promise);
 
     const request = requestSecret(events, reference);
     if (!request.claimed) throw new Error('The request was not claimed synchronously');
     pending.reject(new Error('Could not load 1Password Environment.'));
 
     await expect(request.value).rejects.toThrow('Could not load 1Password Environment.');
-    expect(reportError).not.toHaveBeenCalled();
   });
 
-  it('reports a secret resolution failure once and rejects without exposing the SDK error', async () => {
+  it('rejects a failed secret request without exposing the SDK error', async () => {
     const resolveSecret = vi.fn().mockRejectedValue(new Error('sensitive-SDK-error'));
-    const { events, reportError } = setup(() => Promise.resolve({ ...loaded, resolveSecret }));
+    const { events } = setup(() => Promise.resolve({ ...loaded, resolveSecret }));
 
     const request = requestSecret(events, reference);
     if (!request.claimed) throw new Error('The request was not claimed synchronously');
 
     await expect(request.value).rejects.toThrow('Could not resolve a 1Password secret.');
     await expect(request.value).rejects.not.toThrow('sensitive-SDK-error');
-    expect(reportError).toHaveBeenCalledExactlyOnceWith('Could not resolve a 1Password secret.');
   });
 
   it('masks exact text matches of at least 8 characters, longest first, without changing images', () => {

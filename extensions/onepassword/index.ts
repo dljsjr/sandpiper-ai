@@ -1,4 +1,4 @@
-import type { ExtensionContext, ExtensionFactory } from '@earendil-works/pi-coding-agent';
+import type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
 import { registerSecretProvider } from './provider.js';
 import { type OnePasswordStartup, onePasswordStartup } from './startup.js';
 
@@ -13,20 +13,12 @@ export function createOnePasswordExtension(
   return async (pi) => {
     if (options.diagnostic) return;
 
-    let context: ExtensionContext | undefined;
-    const earlyErrors: string[] = [];
-    function reportError(message: string): void {
-      if (!context) earlyErrors.push(message);
-      else if (context.hasUI) context.ui.notify(message, 'error');
-      else console.error(message);
-    }
-
-    const addMask = registerSecretProvider(pi, () => startup.result, reportError);
+    const addMask = registerSecretProvider(pi, () => startup.result);
     pi.on('session_start', (_event, ctx) => {
-      context = ctx;
       const startupError = startup.takeError();
-      if (startupError !== undefined) reportError(startupError);
-      for (const message of earlyErrors.splice(0)) reportError(message);
+      if (startupError === undefined) return;
+      if (ctx.hasUI) ctx.ui.notify(startupError, 'error');
+      else console.error(startupError);
     });
     const environment = await startup.result?.catch(() => undefined);
     for (const { name, value } of environment?.variables ?? []) addMask(name, value);

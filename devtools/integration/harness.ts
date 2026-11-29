@@ -58,6 +58,8 @@ export interface IsolatedSpawnOptions {
   readonly skipMockProvider?: boolean;
   /** Additional CLI args appended after the isolation/provider-pin flags. */
   readonly args?: readonly string[];
+  /** Bun preload that denies external network access when a test needs loopback HTTP. */
+  readonly onlineWithPreload?: string;
   /** Working directory for the spawned process. Defaults to a fresh temp dir, so tests never
    * touch this repo's own tree as a cwd side effect. */
   readonly cwd?: string;
@@ -110,6 +112,7 @@ function withoutPiAndSandpiperVariables(source: NodeJS.ProcessEnv): NodeJS.Proce
  */
 export function prepareIsolatedSpawn(options: IsolatedSpawnOptions): IsolatedSpawn {
   const agentDir = mkdtempSync(join(tmpdir(), 'sandpiper-integration-agent-'));
+  const tempDir = mkdtempSync(join(tmpdir(), 'sandpiper-integration-tmp-'));
   // Tattler publishes its Unix socket under XDG_RUNTIME_DIR; without this, test sessions join the
   // user's real Tattler network. Socket paths are capped near 104 bytes on macOS, whose tmpdir()
   // is already long, so this stays directly under /tmp.
@@ -133,6 +136,9 @@ export function prepareIsolatedSpawn(options: IsolatedSpawnOptions): IsolatedSpa
     // names silently inherited the *real* agent dir under the other name.
     // External user skills must also resolve inside this spawn's sandbox.
     HOME: agentDir,
+    TMPDIR: tempDir,
+    TMP: tempDir,
+    TEMP: tempDir,
     XDG_RUNTIME_DIR: runtimeDir,
     SANDPIPER_CODING_AGENT_DIR: agentDir,
     PI_CODING_AGENT_DIR: agentDir,
@@ -148,15 +154,8 @@ export function prepareIsolatedSpawn(options: IsolatedSpawnOptions): IsolatedSpa
   }
 
   const flags: string[] = [
-    // Suppresses startup network operations (model-catalog refresh and similar) so isolated
-    // runs don't make incidental network calls -- verified empirically: without this flag, a
-    // pinned-but-unused provider like amazon-bedrock triggered repeated
-    // https://pi.dev/api/models/providers/... catalog fetches at startup, independent of
-    // whether a turn was ever attempted; with it, those fetches don't happen. This is not a
-    // security boundary (see the postmortem in README.md for why this harness doesn't need
-    // one) -- it's a determinism/hermeticity measure, so isolated tests don't depend on
-    // reaching a real network endpoint just to start up.
-    '--offline',
+    // Tests that need loopback HTTP replace offline mode with a network-denying preload.
+    ...(options.onlineWithPreload === undefined ? ['--offline'] : []),
   ];
   if (options.entry === 'pi') {
     flags.push('--no-extensions', '--no-skills', '--no-prompt-templates', '--no-themes', '--no-context-files');
@@ -173,7 +172,7 @@ export function prepareIsolatedSpawn(options: IsolatedSpawnOptions): IsolatedSpa
     options.entry === 'sandpiper' ? join(repoRoot, 'packages', 'cli', 'sandpiper_standalone.ts') : resolvePiCliPath();
 
   const cleanup = () => {
-    for (const dir of [agentDir, runtimeDir]) {
+    for (const dir of [agentDir, runtimeDir, tempDir]) {
       try {
         rmSync(dir, { recursive: true, force: true });
       } catch {
@@ -191,7 +190,12 @@ export function prepareIsolatedSpawn(options: IsolatedSpawnOptions): IsolatedSpa
 
   return {
     command: 'bun',
-    args: [entrypoint, ...flags, ...(options.args ?? [])],
+    args: [
+      ...(options.onlineWithPreload === undefined ? [] : ['--preload', options.onlineWithPreload]),
+      entrypoint,
+      ...flags,
+      ...(options.args ?? []),
+    ],
     env,
     cwd,
     agentDir,

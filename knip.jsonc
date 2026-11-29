@@ -4,6 +4,9 @@
   // Report helpers only when unused everywhere, not merely exported from their own file.
   "ignoreExportsUsedInFile": true,
 
+  // The real push test runs this system tool, not an npm binary.
+  "ignoreBinaries": ["ssh-keygen"],
+
   // Production scans omit the build script that references these external runtime packages.
   "ignoreDependencies": [
     "@earendil-works/pi-ai!",

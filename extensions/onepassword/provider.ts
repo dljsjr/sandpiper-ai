@@ -11,7 +11,6 @@ import type { LoadedOnePasswordEnvironment } from './backend.js';
 export function registerSecretProvider(
   pi: Pick<ExtensionAPI, 'events' | 'on'>,
   getStartup: () => Promise<LoadedOnePasswordEnvironment> | undefined,
-  reportError: (message: string) => void,
 ): (name: string, value: string) => void {
   const masks = new Map<string, string>();
   let pattern: RegExp | undefined;
@@ -35,9 +34,7 @@ export function registerSecretProvider(
     try {
       value = await environment.resolveSecret(request.reference);
     } catch {
-      const error = new Error('Could not resolve a 1Password secret.');
-      request.reject(error);
-      reportError(error.message);
+      request.reject(new Error('Could not resolve a 1Password secret.'));
       return;
     }
 

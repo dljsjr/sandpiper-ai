@@ -1,5 +1,6 @@
 import type { ExtensionFactory, InlineExtension } from '@earendil-works/pi-coding-agent';
 import autotoonExtension from '../../extensions/autotoon/autotoon.js';
+import { createGitHubExtension } from '../../extensions/github/index.js';
 import { createOnePasswordExtension } from '../../extensions/onepassword/index.js';
 import {
   createBackgroundProcessExtension,
@@ -31,6 +32,7 @@ export function createNeutralCapabilityExtensionFactories(
 ): readonly InlineExtension[] {
   return [
     inlineExtension('onepassword', createOnePasswordExtension(options)),
+    inlineExtension('github', createGitHubExtension(options)),
     inlineExtension('skill-loading', createSkillLoadingExtension()),
     inlineExtension('turn-control', createTurnControlExtension()),
     inlineExtension('context-management', createContextManagementExtension()),

@@ -21,9 +21,9 @@ This means:
 
 ## Inherited secret exports
 
-Each Sandpiper entrypoint removes inherited extension exports before mirroring or loading Pi. `SANDPIPER_ONEPASSWORD_EXPORTS` and `SANDPIPER_GITHUB_EXPORTS` hold comma-separated variable names, not values. Sandpiper removes the listed names, their mirror aliases, and the markers. Other programs inherit the environment as usual.
+Each Sandpiper entrypoint removes inherited extension exports before mirroring or loading Pi. `SANDPIPER_ONEPASSWORD_EXPORTS` and `SANDPIPER_GITHUB_EXPORTS` hold comma-separated variable names, not values. Sandpiper removes the listed names, their mirror aliases, and the markers. If 1Password owns either half of a numbered Git config entry, Sandpiper removes the whole pair and renumbers the remaining entries. Other programs inherit the environment as usual.
 
-`SANDPIPER_GITHUB_ORIGINALS` holds the previous `GIT_CONFIG_COUNT` and `JJ_CONFIG` values, or `null` for absent variables. Sandpiper restores them and removes the Git configuration that GitHub appended. These markers are never mirrored. Sandpiper does not record old values overwritten by 1Password because those values can contain secrets.
+`SANDPIPER_GITHUB_ORIGINALS` holds only the previous `GIT_CONFIG_GLOBAL` and `JJ_CONFIG` values, if set. After removing the inherited exports, Sandpiper restores those paths. It does not restore the exported GitHub tokens or record any variables owned by 1Password. These markers are never mirrored.
 
 ## Journal directory
 

@@ -17,16 +17,14 @@ every spawn:
   `PI_CODING_AGENT_DIR`. This is the actual fix for the incident described below — see the
   postmortem for why only one of these two names being set is a real, previously-hit failure
   mode, not theoretical.
-- `HOME` points at the temporary agent directory, so external user skills cannot load from the real home directory.
+- `HOME` points at the temporary agent directory, so external user skills cannot load from the real home directory. `TMPDIR`, `TMP`, and `TEMP` point at a separate private directory.
 - `XDG_RUNTIME_DIR` points at a fresh directory under `/tmp`, so a spawned Sandpiper's Tattler socket and identity file stay out of the user's real Tattler network. It sits directly under `/tmp` because macOS caps Unix socket paths near 104 bytes and its `tmpdir()` is already long. `cleanup` removes it.
 - `GIT_CONFIG_GLOBAL`/`GIT_CONFIG_SYSTEM` neutralized and `JJ_CONFIG` pointed at
   `devtools/test-fixtures/jj-test-config.toml`. Each spawn sets these paths directly so the
   isolation also holds when a caller runs outside the root Vitest command.
-- `--offline` passed unconditionally, so isolated runs don't make incidental startup network
-  calls (verified: a pinned-but-unused provider was triggering repeated model-catalog fetches
-  at startup independent of whether a turn was ever attempted; `--offline` suppresses that).
-  This is a determinism measure, not a safety mechanism — see the postmortem below for why this
-  harness doesn't rely on network interception for safety.
+- `--offline` is the default, so isolated runs do not make incidental startup network calls.
+  When a test needs loopback HTTP, `onlineWithPreload` replaces `--offline` with a Bun preload
+  that rejects external requests. The GitHub identity test uses this for its local API fixture.
 - The bundled [`mock-provider.ts`](./mock-provider.ts) extension always loaded, and
   `--provider`/`--model` pinned to it by default (overridable — the config-isolation canary
   deliberately omits the pin to reproduce the incident's exact shape).
