@@ -45,7 +45,7 @@ Sandpiper picks the Environment from the directory and agent profile that it sta
 
 Sandpiper skips 1Password when the section is absent or when you use `--offline`, `--help`, or `--version`.
 
-While you work, Sandpiper checks the Environment again before a turn starts, at most once every five minutes. When you add, change, or remove a variable in 1Password, the running session applies the change at the next check. Pi's next model request and commands that start after that use the new values. Commands that are already running keep the values they started with. If a check fails, Sandpiper shows a warning and keeps the current values.
+While you work, Sandpiper checks the Environment again before a turn starts, at most once every five minutes. When you add, change, or remove a variable in 1Password, the running session applies the change at the next check. Pi's next model request and commands that start after that use the new values. Commands that are already running keep the values they started with. MCP servers are running programs too: after a change, run `/mcp reconnect <server>` for a server that needs the new value. If a check fails, Sandpiper shows a warning and keeps the current values.
 
 If Sandpiper cannot authenticate or load the Environment, it tries once more. If that fails too, it shows the error and starts without the Environment values. Until you restart, `op://` references fail with the same error.
 
