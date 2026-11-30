@@ -1,6 +1,13 @@
 import { resolve } from 'node:path';
 import type { ExtensionAPI, ExtensionContext, ExtensionFactory } from '@earendil-works/pi-coding-agent';
 import { emitSecretMask, type SecretEventBus } from '../../packages/core/src/secret-channel.js';
+import {
+  SANDPIPER_SYSTEM_NOTIFICATION_CUSTOM_TYPE,
+  SystemNotificationSourceType,
+  sendSystemNotification,
+} from '../../packages/core/src/system-notification.js';
+import { isRecord } from '../../packages/core/src/utils.js';
+import type { CredentialPromptSources } from '../system/startup-hooks.js';
 import { exchangeInstallationToken, parseAppKey } from './app.js';
 import {
   type GitHubIdentity,
@@ -15,6 +22,7 @@ import { activateVersionControl, checkVersionControlRequirements, publishToken, 
 
 const FLAG = 'github-identity';
 const ENTRY_TYPE = 'sandpiper:github-identity';
+const NOTICE_SOURCE_ID = 'github-identity';
 const APP_KEY_MASK = 'GITHUB_APP_PRIVATE_KEY';
 const SIGNING_KEY_MASK = 'GITHUB_SIGNING_KEY';
 const REFRESH_WINDOW = 5 * 60_000;
@@ -30,12 +38,32 @@ interface CachedIdentity {
 }
 
 interface ActiveIdentity {
-  readonly checkExpiry: () => void;
+  readonly botName: string;
+  readonly checkExpiry: () => boolean;
   readonly dispose: () => string | undefined;
 }
 
 const identities = new Map<string, CachedIdentity>();
 const notLoaded = Symbol('not yet loaded');
+
+function latestVisibleBotName(ctx: ExtensionContext): string | null | undefined {
+  const { messages } = ctx.sessionManager.buildSessionProjection();
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (message?.role !== 'custom' || message.customType !== SANDPIPER_SYSTEM_NOTIFICATION_CUSTOM_TYPE) continue;
+    const { details } = message;
+    if (
+      !isRecord(details) ||
+      details.sourceType !== SystemNotificationSourceType.Harness ||
+      details.sourceId !== NOTICE_SOURCE_ID ||
+      !isRecord(details.data)
+    )
+      continue;
+    const { credential } = details.data;
+    if (!isRecord(credential) || credential.version !== 1) continue;
+    if (credential.botName === null || typeof credential.botName === 'string') return credential.botName;
+  }
+}
 
 function isOffline(): boolean {
   return /^(1|true|yes)$/i.test(process.env.PI_OFFLINE ?? '');
@@ -96,7 +124,9 @@ async function activateIdentity(
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   let expiryTimer: ReturnType<typeof setTimeout> | undefined;
   const checkExpiry = () => {
-    if (!signal.aborted && token.expiresAt <= Date.now()) onExpired();
+    if (signal.aborted || token.expiresAt > Date.now()) return false;
+    onExpired();
+    return true;
   };
   const scheduleRefresh = (delay: number) => {
     if (isOffline()) return;
@@ -126,6 +156,7 @@ async function activateIdentity(
   };
   scheduleTokenTimers();
   return {
+    botName: identity.botName,
     checkExpiry,
     dispose() {
       controller.abort();
@@ -138,8 +169,10 @@ async function activateIdentity(
 
 export function createGitHubExtension({
   diagnostic = false,
+  credentialPromptSources,
 }: {
   readonly diagnostic?: boolean;
+  readonly credentialPromptSources?: CredentialPromptSources;
 } = {}): ExtensionFactory {
   let firstSessionId: string | undefined;
   const appliedSessions = new Set<string>();
@@ -151,6 +184,8 @@ export function createGitHubExtension({
     const lifetime = new AbortController();
     let loadedPath: string | undefined | typeof notLoaded = notLoaded;
     let active: ActiveIdentity | undefined;
+    let frozenBotName: string | null | typeof notLoaded = notLoaded;
+    let queuedNotice: { readonly leafId: string | null; readonly botName: string | null } | undefined;
     let transition: Promise<void> | undefined;
     let started = false;
     let failed = false;
@@ -164,6 +199,25 @@ export function createGitHubExtension({
       if (warnings.size === 0) return;
       ctx.ui.notify([...warnings].join(' '), 'warning');
       warnings.clear();
+    };
+    const reconcileVisibleIdentity = (ctx: ExtensionContext) => {
+      const { sessionManager } = ctx;
+      const leafId = sessionManager.getLeafId();
+      const notice = queuedNotice?.leafId === leafId ? queuedNotice.botName : latestVisibleBotName(ctx);
+      const visible = notice === undefined ? frozenBotName : notice;
+      const botName = active?.botName ?? null;
+      if (visible === notLoaded || visible === botName) return;
+      sendSystemNotification(pi, {
+        sourceType: SystemNotificationSourceType.Harness,
+        sourceId: NOTICE_SOURCE_ID,
+        instructions:
+          botName === null
+            ? 'The GitHub identity ended. Git and gh now use their normal credentials.'
+            : `Git and gh now use the GitHub App identity ${botName}. Write only to repositories this installation token is authorized to modify. Do not change Git or jj identity, signing, or credential settings.`,
+        data: { credential: { version: 1, botName } },
+      });
+      // A notice steered into an active run has not reached the selected branch yet.
+      queuedNotice = sessionManager.getLeafId() === leafId ? { leafId, botName } : undefined;
     };
     const fail = (
       ctx: ExtensionContext,
@@ -185,7 +239,7 @@ export function createGitHubExtension({
         transition = undefined;
       });
     };
-    const reconcile = async (ctx: ExtensionContext) => {
+    const reconcile = async (ctx: ExtensionContext, checkVisibleIdentity: boolean) => {
       let identity: GitHubIdentity | undefined;
       try {
         const { cwd, sessionManager } = ctx;
@@ -220,6 +274,7 @@ export function createGitHubExtension({
           identity = parsed;
           active = await activateIdentity(pi, ctx, parsed, lifetime.signal, () => {
             fail(ctx, parsed.appSlug, 'stopped', 'The GitHub App token expired.');
+            reconcileVisibleIdentity(ctx);
           });
         }
         loadedPath = path;
@@ -228,14 +283,29 @@ export function createGitHubExtension({
         if (lifetime.signal.aborted) return;
         const reason = error instanceof GitHubIdentityError ? error.message : 'Could not prepare the GitHub identity.';
         fail(ctx, identity?.appSlug, 'could not start', reason);
+      } finally {
+        if (checkVisibleIdentity && !lifetime.signal.aborted) reconcileVisibleIdentity(ctx);
       }
     };
 
-    const gate = (ctx: ExtensionContext) => {
-      active?.checkExpiry();
-      if (!transition && !failed && !lifetime.signal.aborted) beginTransition(() => reconcile(ctx));
+    const gate = (ctx: ExtensionContext, checkVisibleIdentity = false) => {
+      if (lifetime.signal.aborted || active?.checkExpiry()) return transition;
+      if (!transition) {
+        if (!failed) beginTransition(() => reconcile(ctx, checkVisibleIdentity));
+        else if (checkVisibleIdentity) reconcileVisibleIdentity(ctx);
+      }
       return transition;
     };
+
+    if (credentialPromptSources) {
+      credentialPromptSources.githubBotName = async (ctx) => {
+        await gate(ctx);
+        active?.checkExpiry();
+        const botName = active?.botName;
+        frozenBotName = botName ?? null;
+        return botName;
+      };
+    }
 
     pi.on('session_start', (_event, ctx) => {
       if (started && failed) {
@@ -243,10 +313,14 @@ export function createGitHubExtension({
         loadedPath = notLoaded;
       }
       started = true;
-      return gate(ctx);
+      return gate(ctx, true);
     });
-    pi.on('session_tree', (_event, ctx) => gate(ctx));
-    pi.on('before_agent_start', (_event, ctx) => gate(ctx));
+    pi.on('session_tree', (_event, ctx) => gate(ctx, true));
+    pi.on('session_compact', (_event, ctx) => gate(ctx, true));
+    pi.on('before_agent_start', (_event, ctx) => gate(ctx, true));
+    pi.on('agent_settled', () => {
+      queuedNotice = undefined;
+    });
     pi.on('input', (_event, ctx) => gate(ctx));
     pi.on('tool_call', (_event, ctx) => gate(ctx));
     pi.on('user_bash', (_event, ctx) => gate(ctx));

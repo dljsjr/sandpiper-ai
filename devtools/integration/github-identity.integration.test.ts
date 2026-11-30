@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { contentText, getCurrentSystemMessage, type Message } from '@earendil-works/pi-ai';
 import { SessionManager } from '@earendil-works/pi-coding-agent';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { prepareIsolatedSpawn } from './harness.js';
@@ -294,10 +295,19 @@ async function proveSignedPush(
 const privateKeyRef = 'op://fixture/agent/app-private-key';
 const signingKeyRef = 'op://fixture/agent/ssh-signing-key';
 const exportedKey = 'fixture_environment_secret';
+const secondExportedKey = 'fixture_other_environment_secret';
 const ambientToken = 'ghp_ambient_maintainer';
 const secretSentinel = 'SECRET-API-RESPONSE-SENTINEL';
 
-async function makeFixture({ gitConfig, defaultJj = false }: { gitConfig?: string; defaultJj?: boolean } = {}) {
+async function makeFixture({
+  gitConfig,
+  defaultJj = false,
+  onePassword = true,
+}: {
+  gitConfig?: string;
+  defaultJj?: boolean;
+  onePassword?: boolean;
+} = {}) {
   const calls: string[] = [];
   const expired = join(root, 'expire-token');
   const tokenLifetime = 3_600_000;
@@ -328,7 +338,9 @@ async function makeFixture({ gitConfig, defaultJj = false }: { gitConfig?: strin
   const secretCalls = join(root, 'secret-requests');
   const sessionDir = join(root, 'sessions');
   const record = join(root, 'model-record');
-  const settingsJson = { onepassword: { keychainService: 'fixture', environmentId: 'environment-fixture' } };
+  const settingsJson = onePassword
+    ? { onepassword: { keychainService: 'fixture', environmentId: 'environment-fixture' } }
+    : {};
   const identity = {
     appId: 123,
     botUserId: 42,
@@ -373,7 +385,11 @@ mock.module(${JSON.stringify(import.meta.resolve('@1password/sdk'))}, () => ({
     return {
       environments: { async getVariables(id) {
         if (id !== 'environment-fixture') throw Error('Unexpected Environment');
-        return { variables: [{ name: 'FIXTURE_ENV_KEY', value: ${JSON.stringify(exportedKey)}, masked: true }] };
+        if (process.env.GITHUB_FIXTURE_ENVIRONMENT_FAILURE === '1') throw Error('ENVIRONMENT-SDK-SENTINEL');
+        return { variables: [
+          { name: 'FIXTURE_ENV_KEY', value: ${JSON.stringify(exportedKey)}, masked: true },
+          { name: 'FIXTURE_OTHER_KEY', value: ${JSON.stringify(secondExportedKey)}, masked: true },
+        ] };
       } },
       secrets: { async resolve(reference) {
         if (process.env.GITHUB_FIXTURE_SECRET_FAILURE === '1') throw Error('SECRET-PROVIDER-SDK-SENTINEL');
@@ -414,15 +430,23 @@ export default (pi) => {
   };
   if (process.env.GITHUB_FIXTURE_FACTORY) capture(process.env.GITHUB_FIXTURE_FACTORY);
   if (process.env.GITHUB_FIXTURE_NEW_TOKEN) process.env.GH_TOKEN = process.env.GITHUB_FIXTURE_NEW_TOKEN;
-  pi.on('session_start', async (event) => {
+  const startEarlyTurn = () => {
+    const settled = new Promise((resolve) => {
+      const off = pi.on('agent_settled', () => { off(); resolve(); });
+    });
+    pi.sendMessage({ customType: 'github-fixture:wake', content: 'Early turn', display: false }, { triggerTurn: true });
+    if (process.env.GITHUB_FIXTURE_DETACH_TURN !== '1') return settled;
+  };
+  pi.on('session_start', (event) => {
     if (process.env.GITHUB_FIXTURE_START) capture(process.env.GITHUB_FIXTURE_START);
     const earlyTurn = process.env.GITHUB_FIXTURE_EARLY_TURN;
-    if (earlyTurn === '1' || earlyTurn === event.reason) {
-      await new Promise((resolve) => {
-        const off = pi.on('agent_settled', () => { off(); resolve(); });
-        pi.sendMessage({ customType: 'github-fixture:wake', content: 'Early turn', display: false }, { triggerTurn: true });
-      });
-    }
+    if (earlyTurn === '1' || earlyTurn === event.reason) return startEarlyTurn();
+  });
+  pi.on('session_tree', () => {
+    if (process.env.GITHUB_FIXTURE_EARLY_TURN === 'tree') return startEarlyTurn();
+  });
+  pi.on('session_compact', () => {
+    if (process.env.GITHUB_FIXTURE_EARLY_TURN === 'compact') return startEarlyTurn();
   });
   let firstContext = true;
   pi.on('context', () => {
@@ -489,16 +513,42 @@ const cliEnv = () => ({
   GITHUB_TOKEN: ambientToken,
 });
 
-async function readSnapshot(fixture: Fixture, session: RpcSession) {
+async function requestModelTurn(session: RpcSession, message = 'GitHub identity fixture'): Promise<void> {
   const settled = () => session.events.filter((event) => event.type === 'agent_settled').length;
   const prior = settled();
-  expect((await session.sendCommand({ type: 'prompt', message: 'GitHub identity fixture' })).success).toBe(true);
+  expect((await session.sendCommand({ type: 'prompt', message })).success).toBe(true);
   await session.waitForEvent((event) => event.type === 'agent_settled' && settled() > prior);
+}
+
+async function readSnapshot(fixture: Fixture, session: RpcSession) {
+  await requestModelTurn(session);
   const env: NodeJS.ProcessEnv = JSON.parse(readFileSync(fixture.snapshot, 'utf8'));
   if (!env.GIT_CONFIG_GLOBAL) throw new Error('Expected a session-private Git configuration');
   const key = join(dirname(env.GIT_CONFIG_GLOBAL), 'signing-key');
   expect(existsSync(key)).toBe(true);
   return { env, key };
+}
+
+function readProviderRequests(fixture: Fixture): Message[][] {
+  return readFileSync(fixture.record, 'utf8')
+    .trimEnd()
+    .split('\n')
+    .map((record) => {
+      const { messages }: { messages: Message[] } = JSON.parse(record);
+      return messages;
+    });
+}
+
+function readFirstPrompt(fixture: Fixture): string {
+  const [first] = readProviderRequests(fixture);
+  if (!first) throw new Error('Expected the provider to receive a prompt');
+  return readPreamble(first);
+}
+
+function readPreamble(messages: Message[]): string {
+  const preamble = getCurrentSystemMessage(messages)?.sections?.preamble;
+  if (!preamble) throw new Error('Expected a Sandpiper preamble');
+  return preamble;
 }
 
 function isolatedSettings(fixture: Fixture, cwd = root) {
@@ -657,7 +707,110 @@ it('exercises real 1Password secrets, HTTPS signed jj push, same-process cache a
   }
 }, 30_000);
 
-it('activates before a model turn from an earlier session_start hook, and switches to a saved branch', async () => {
+it.each(['ready', 'github-fallback', 'onepassword-fallback', 'unconfigured'] as const)(
+  'describes only active GitHub and 1Password capabilities in the first prompt (%s)',
+  async (state) => {
+    const fixture = await makeFixture({ onePassword: state !== 'unconfigured' });
+    try {
+      const args =
+        state === 'ready'
+          ? ['--github-identity', fixture.configFile]
+          : state === 'github-fallback'
+            ? ['--github-identity', join(root, 'missing.json')]
+            : [];
+      const result = await runCli(fixture, [...args, 'Record the first prompt'], {
+        [MOCK_RECORD_ENV_VAR]: fixture.record,
+        GITHUB_FIXTURE_ENVIRONMENT_FAILURE: state === 'onepassword-fallback' ? '1' : undefined,
+      });
+      expect(result.status, result.stderr).toBe(0);
+      const systemPrompt = readFirstPrompt(fixture);
+      if (state === 'ready') {
+        expect(systemPrompt).toContain('This session acts on GitHub as test-app[bot]');
+        expect(systemPrompt).toContain('Git and gh use this GitHub App identity');
+        expect(systemPrompt).toContain('the bot as author, the maintainer as committer, and a signature');
+        expect(systemPrompt).toContain('The bot is the default author for new jj changes');
+        expect(systemPrompt).toContain("The user's explicit jj scopes can override this default");
+        expect(systemPrompt).toContain('An existing working-copy change keeps its author');
+        expect(systemPrompt).toContain('jj signs unsigned bot-authored commits on push');
+        expect(systemPrompt).toContain('Write only to repositories this installation token is authorized to modify');
+        expect(systemPrompt).toContain('Public repositories may be readable even without write access');
+        expect(systemPrompt).not.toContain('Other GitHub repositories are read-only');
+        expect(systemPrompt).toContain('Do not change Git or jj identity, signing, or credential settings');
+      } else {
+        expect(systemPrompt).not.toContain('This session acts on GitHub as');
+      }
+      if (state === 'ready' || state === 'github-fallback') {
+        expect(systemPrompt).toContain('The configured 1Password Environment is loaded');
+        expect(systemPrompt).toContain('Its values are available to commands as environment variables');
+        expect(systemPrompt).toContain('masked in tool output');
+        expect(systemPrompt).toContain('Do not print the values or write them to files');
+      } else {
+        expect(systemPrompt).not.toContain('The configured 1Password Environment is loaded');
+      }
+      expect(systemPrompt).not.toContain('FIXTURE_ENV_KEY');
+      expect(systemPrompt).not.toContain('FIXTURE_OTHER_KEY');
+      expect(systemPrompt).not.toContain(exportedKey);
+      expect(systemPrompt).not.toContain(secondExportedKey);
+      expect(systemPrompt).not.toContain(fakeToken);
+    } finally {
+      fixture.close();
+    }
+  },
+  20_000,
+);
+
+it('omits the GitHub contribution if the token expires before the first prompt', async () => {
+  const fixture = await makeFixture();
+  const rpc = startRpcSession({
+    ...isolatedSettings(fixture),
+    extraArgs: ['--github-identity', fixture.configFile],
+    env: { ...cliEnv(), [MOCK_RECORD_ENV_VAR]: fixture.record },
+  });
+  try {
+    expect((await rpc.sendCommand({ type: 'get_state' })).success).toBe(true);
+    expect(fixture.calls).toHaveLength(1);
+    fixture.expireToken();
+    expect((await rpc.sendCommand({ type: 'prompt', message: 'Record the first prompt' })).success).toBe(true);
+    await rpc.waitForEvent((event) => event.type === 'agent_settled');
+    const systemPrompt = readFirstPrompt(fixture);
+    expect(systemPrompt).not.toContain('This session acts on GitHub as');
+    expect(systemPrompt).toContain('The configured 1Password Environment is loaded');
+  } finally {
+    await rpc.close();
+    fixture.close();
+  }
+}, 20_000);
+
+it('keeps both capabilities on the first two provider requests when an earlier session_start hook starts a turn', async () => {
+  const fixture = await makeFixture();
+  const rpc = startRpcSession({
+    ...isolatedSettings(fixture),
+    extraArgs: ['--github-identity', fixture.configFile],
+    env: { ...cliEnv(), [MOCK_RECORD_ENV_VAR]: fixture.record, GITHUB_FIXTURE_EARLY_TURN: '1' },
+  });
+  try {
+    await rpc.waitForEvent((event) => event.type === 'agent_settled');
+    expect((await rpc.sendCommand({ type: 'prompt', message: 'Check the second prompt' })).success).toBe(true);
+    await rpc.waitForEvent(
+      (event) =>
+        event.type === 'agent_settled' && rpc.events.filter((item) => item.type === 'agent_settled').length === 2,
+    );
+    const [first, second] = readProviderRequests(fixture);
+    if (!first || !second) throw new Error('Expected two provider requests');
+    const original = readPreamble(first);
+    expect(original).toContain('This session acts on GitHub as test-app[bot]');
+    expect(original).toContain('The configured 1Password Environment is loaded');
+    expect(readPreamble(second)).toBe(original);
+    expect(rpc.events).not.toContainEqual(
+      expect.objectContaining({ message: expect.stringContaining('unexpected system prompt change!') }),
+    );
+  } finally {
+    await rpc.close();
+    fixture.close();
+  }
+}, 20_000);
+
+it('reports a GitHub App identity change when switching to a saved branch without changing the preamble', async () => {
   const fixture = await makeFixture();
   try {
     const early = join(root, 'early-turn.json');
@@ -677,20 +830,32 @@ it('activates before a model turn from an earlier session_start hook, and switch
     const alternate = join(root, 'alternate.json');
     writeFileSync(alternate, JSON.stringify({ ...fixture.identity, appSlug: 'alternate' }));
 
-    const b = await runCli(fixture, ['--session', sessionId, '--github-identity', alternate, 'seed B']);
-    expect(b.status, b.stderr).toBe(0);
-    expect(readFileSync(fixture.identitySnapshot, 'utf8')).toContain('42+alternate[bot]');
     const before = fixture.calls.length;
     const afterTree = join(root, 'after-tree.json');
-    const back = await runCli(
-      fixture,
-      ['--session', sessionId, `/github-fixture-tree ${branchA}`, 'reply in branch A'],
-      { GITHUB_FIXTURE_AFTER_TREE: afterTree },
-    );
-    expect(back.status, back.stderr).toBe(0);
-    expect(JSON.parse(readFileSync(afterTree, 'utf8'))).toMatchObject({ GH_TOKEN: fakeToken });
-    expect(readFileSync(fixture.identitySnapshot, 'utf8')).toContain(botEmail);
-    expect(fixture.calls).toHaveLength(before + 2);
+    const rpc = startRpcSession({
+      ...isolatedSettings(fixture),
+      extraArgs: ['--session-dir', fixture.sessionDir, '--session', sessionId, '--github-identity', alternate],
+      env: { ...cliEnv(), [MOCK_RECORD_ENV_VAR]: fixture.record, GITHUB_FIXTURE_AFTER_TREE: afterTree },
+    });
+    try {
+      await readSnapshot(fixture, rpc);
+      const firstPrompt = readFirstPrompt(fixture);
+      expect(firstPrompt).toContain('This session acts on GitHub as alternate[bot]');
+      expect(readFileSync(fixture.identitySnapshot, 'utf8')).toContain('42+alternate[bot]');
+      expect((await rpc.sendCommand({ type: 'prompt', message: `/github-fixture-tree ${branchA}` })).success).toBe(
+        true,
+      );
+      expect(JSON.parse(readFileSync(afterTree, 'utf8'))).toMatchObject({ GH_TOKEN: fakeToken });
+      await readSnapshot(fixture, rpc);
+      expect(readFileSync(fixture.identitySnapshot, 'utf8')).toContain(botEmail);
+      const [, second] = readProviderRequests(fixture);
+      if (!second) throw new Error('Expected the provider to receive a second request');
+      expect(readPreamble(second)).toBe(firstPrompt);
+      expect(JSON.stringify(second)).toContain('Git and gh now use the GitHub App identity test-app[bot].');
+      expect(fixture.calls).toHaveLength(before + 2);
+    } finally {
+      await rpc.close();
+    }
   } finally {
     fixture.close();
   }
@@ -918,10 +1083,12 @@ it('restores the stock environment and removes the directory when a token expire
   const rpc = startRpcSession({
     ...isolatedSettings(fixture),
     extraArgs: ['--github-identity', fixture.configFile],
-    env: cliEnv(),
+    env: { ...cliEnv(), [MOCK_RECORD_ENV_VAR]: fixture.record },
   });
   try {
     const { env, key } = await readSnapshot(fixture, rpc);
+    const firstPrompt = readFirstPrompt(fixture);
+    expect(firstPrompt).toContain('This session acts on GitHub as test-app[bot]');
     const originals = JSON.parse(env.SANDPIPER_GITHUB_ORIGINALS ?? '{}');
     fixture.expireToken();
     expect((await rpc.sendCommand({ type: 'prompt', message: 'Check token expiry' })).success).toBe(true);
@@ -942,6 +1109,13 @@ it('restores the stock environment and removes the directory when a token expire
       GITHUB_TOKEN: ambientToken,
       FIXTURE_ENV_KEY: exportedKey,
     });
+    const [, lastRequest] = readProviderRequests(fixture);
+    if (!lastRequest) throw new Error('Expected the second provider request');
+    expect(readPreamble(lastRequest)).toBe(firstPrompt);
+    const request = JSON.stringify(lastRequest);
+    expect(request).toContain('sandpiper_system_notification');
+    expect(request).toContain('The GitHub identity ended. Git and gh now use their normal credentials.');
+    expect(request).not.toContain(fakeToken);
     expect(rpc.events.filter(isError)).toHaveLength(1);
     expect(fixture.calls).toHaveLength(1);
   } finally {
@@ -949,6 +1123,118 @@ it('restores the stock environment and removes the directory when a token expire
     fixture.close();
   }
 }, 20_000);
+
+it.each([
+  { boundary: 'tree', turn: 'normal' },
+  { boundary: 'resume', turn: 'normal' },
+  { boundary: 'compact', turn: 'normal' },
+  { boundary: 'tree', turn: 'early' },
+  { boundary: 'compact', turn: 'early' },
+  { boundary: 'resume', turn: 'early' },
+  { boundary: 'tree', turn: 'detached' },
+  { boundary: 'compact', turn: 'detached' },
+] as const)(
+  'corrects the latest model-visible GitHub identity on $boundary ($turn turn)',
+  async ({ boundary, turn }) => {
+    const early = turn !== 'normal';
+    const fixture = await makeFixture();
+    const sessions: RpcSession[] = [];
+    const start = (args: string[], earlyTurn?: '1' | 'tree' | 'compact') => {
+      const session = startRpcSession({
+        ...isolatedSettings(fixture),
+        settingsJson: { ...fixture.settingsJson, compaction: { keepRecentTokens: 10 } },
+        extraArgs: ['--session-dir', fixture.sessionDir, ...args],
+        env: {
+          ...cliEnv(),
+          [MOCK_RECORD_ENV_VAR]: fixture.record,
+          GITHUB_FIXTURE_EARLY_TURN: earlyTurn,
+          GITHUB_FIXTURE_DETACH_TURN: turn === 'detached' ? '1' : undefined,
+        },
+      });
+      sessions.push(session);
+      return session;
+    };
+    const latestRequest = () => {
+      const request = readProviderRequests(fixture).at(-1);
+      if (!request) throw new Error('Expected a provider request');
+      return request;
+    };
+    const identityNotices = (messages: Message[]) =>
+      messages.flatMap((message) => {
+        if (message.role !== 'user') return [];
+        const content = contentText(message.content);
+        return content.startsWith('<sandpiper_system_notification source_type="harness" source_id="github-identity">')
+          ? [content]
+          : [];
+      });
+    const ended = 'The GitHub identity ended. Git and gh now use their normal credentials.';
+    const resumed = 'Git and gh now use the GitHub App identity test-app[bot].';
+    let rpc = start(['--github-identity', fixture.configFile], early && boundary !== 'resume' ? boundary : undefined);
+    try {
+      await readSnapshot(fixture, rpc);
+      const firstPrompt = readPreamble(latestRequest());
+      expect(firstPrompt).toContain('This session acts on GitHub as test-app[bot]');
+      const beforeExpiry = await rpc.sendCommand({ type: 'get_entries' });
+      expect(beforeExpiry.success).toBe(true);
+      const { leafId } = beforeExpiry.data as { leafId: string };
+
+      fixture.expireToken();
+      await requestModelTurn(rpc, 'Check expired credentials');
+      expect(identityNotices(latestRequest())).toEqual([expect.stringContaining(ended)]);
+      const settled = () => rpc.events.filter((event) => event.type === 'agent_settled').length;
+      let beforeBoundary = settled();
+      if (boundary === 'tree') {
+        expect((await rpc.sendCommand({ type: 'prompt', message: `/github-fixture-tree ${leafId}` })).success).toBe(
+          true,
+        );
+      } else if (boundary === 'resume') {
+        const state = await rpc.sendCommand({ type: 'get_state' });
+        expect(state.success).toBe(true);
+        const { sessionId } = state.data as { sessionId: string };
+        await rpc.close();
+        rpc = start(['--session', sessionId], early ? '1' : undefined);
+        beforeBoundary = 0;
+      } else {
+        await requestModelTurn(rpc, `Fill the kept context ${'x'.repeat(500)}`);
+        beforeBoundary = settled();
+        expect((await rpc.sendCommand({ type: 'compact' })).success).toBe(true);
+      }
+      const notices =
+        boundary === 'resume'
+          ? [expect.stringContaining(ended), expect.stringContaining(resumed)]
+          : [expect.stringContaining(ended)];
+      if (early) {
+        await rpc.waitForEvent((event) => event.type === 'agent_settled' && settled() > beforeBoundary);
+        const request = readProviderRequests(fixture).find((messages) =>
+          messages.some((message) => message.role === 'user' && contentText(message.content) === 'Early turn'),
+        );
+        if (!request) throw new Error('Expected the early turn provider request');
+        expect(identityNotices(request)).toEqual(notices);
+        expect(readPreamble(request)).toBe(firstPrompt);
+      }
+      await requestModelTurn(rpc, 'Check credentials on the selected history');
+      expect(identityNotices(latestRequest())).toEqual(notices);
+      expect(readPreamble(latestRequest())).toBe(firstPrompt);
+      expect(JSON.parse(readFileSync(fixture.snapshot, 'utf8'))).toMatchObject({
+        GH_TOKEN: boundary === 'resume' ? fakeToken : ambientToken,
+      });
+      const expiryErrors = sessions
+        .flatMap((session) => session.events)
+        .filter(
+          (event) =>
+            event.type === 'extension_ui_request' &&
+            event.notifyType === 'error' &&
+            typeof event.message === 'string' &&
+            event.message.includes('The GitHub App token expired.'),
+        );
+      expect(expiryErrors).toHaveLength(1);
+    } finally {
+      for (const session of sessions) await session.close();
+      fixture.close();
+    }
+  },
+  20_000,
+);
 
 it('does not scan the outer temp directory for stale signing keys', async () => {
   const fixture = await makeFixture();

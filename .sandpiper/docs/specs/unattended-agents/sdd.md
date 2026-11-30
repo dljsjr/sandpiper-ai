@@ -52,6 +52,7 @@ These facts bound the design. They are correct as of 2026-11-29.
 6. At the first session, input, tool, or other action gate, `github` reads its identity config and checks for `gh` on `PATH` and conflicting Git and jj environment variables. It requests the App private key and the signing key over the event bus.
 7. It exchanges an App JWT for an installation token. It writes the signing key and configs to a private temporary directory, then exports `GIT_CONFIG_GLOBAL`, `JJ_CONFIG`, `GH_TOKEN`, and `GITHUB_TOKEN`.
 8. The `onepassword` extension masks the keys, JWT, and installation token in tool results, using masks registered by the `github` extension.
+9. Before the first model request, the prompt builder waits for GitHub activation and takes a snapshot of the active bot name and whether 1Password loaded its Environment. It renders [built-in credential sections](../../../../docs/dev/prompt-contributions.md#built-in-credential-sections) only for active capabilities, without variable names or values.
 
 The Environment loads once per process. A session switch or `/reload` creates new extension instances, which reuse the loaded state. The `github` extension keeps its keys and its installation token in a module-level cache keyed by the identity configuration, so a session switch does not mint a new token.
 
@@ -61,6 +62,7 @@ The Environment loads once per process. A session switch or `/reload` creates ne
 - Git includes the user config and applies the generated rules. Plain Git signs commits at creation when the repository has a matching GitHub remote. Git obtains credentials for GitHub HTTPS from `gh auth git-credential`, which reads `GH_TOKEN`.
 - The `github` extension gets a new installation token before the current one expires. Refresh replaces only `GH_TOKEN` and `GITHUB_TOKEN`. It does not rewrite config files.
 - The masking filter replaces registered values in each tool result with `[masked:<NAME>]`.
+- The system prompt keeps its first credential snapshot. The extension compares the active GitHub identity with the latest notice visible on the selected branch, or with the snapshot if there is no notice. It sends a hidden correction when they differ, including on resume, after `/tree`, and if compaction drops a notice. The correction identifies the active bot or says that Git and gh now use their normal credentials.
 
 ### Push
 
@@ -242,6 +244,7 @@ jj uses the same Git transport but has no condition based on remotes. An overlay
 - Masking gaps. The live output of a running command in the TUI is not masked. Only the final tool result is masked. Output of `!` commands that the user types is not covered by `tool_result`.
 - Sign-on-push range. The overlay signs only bot commits. If an agent pushes a range that also contains unsigned commits of the maintainer, those commits go up unsigned.
 - Credential helpers. The generated Git config resets earlier helpers for GitHub HTTPS, but Git settings that load later can still override it. This config is not a security boundary.
+- Credential notice timing. If another extension queues a steer during `before_agent_start` as the GitHub token expires, the correction can reach the model one request late. Git and gh already use the normal credentials, and Sandpiper reports the expiry to the user. This limit is accepted.
 - Temporary signing key. A kill that prevents cleanup leaves the key in the private directory until a later activation can reclaim it. A process running as the same user can read it.
 - Keychain locking. If the login Keychain is set to lock on sleep or after inactivity, the token read fails.
 - Open secret requests. Any extension in the process can request any secret that the service account can read. This adds no access, because every extension runs as the user and can read the Keychain.

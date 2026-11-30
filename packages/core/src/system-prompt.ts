@@ -22,6 +22,8 @@ const TEMPLATE_NAMES = [
   'role',
   'user_profile',
   'harness_docs',
+  'github_identity',
+  'onepassword_environment',
   'skills',
   'skill_load_instruction_skill_tool',
   'skill_load_instruction_tool_search',
@@ -63,6 +65,11 @@ export interface SandpiperAppendSystemPromptPart {
   readonly path?: string;
 }
 
+export interface CredentialPromptCapabilities {
+  readonly githubBotName?: string;
+  readonly onePasswordEnvironmentLoaded?: boolean;
+}
+
 export interface SandpiperSystemPromptOptions {
   readonly piCodingAgentPackage?: string;
   readonly piCodingAgentVersion?: string;
@@ -80,6 +87,7 @@ export interface SandpiperSystemPromptOptions {
   /** The registered `skill` tool's exposure, which Pi's prompt options do not carry. */
   readonly skillToolExposure?: string;
   readonly sessionStartDate?: string;
+  readonly credentials?: CredentialPromptCapabilities;
   readonly dumpSystemPrompt?: boolean;
   /** Defaults to the templates shipped in packages/core/system-prompt/, read on each call. */
   readonly templates?: SystemPromptTemplates;
@@ -175,18 +183,22 @@ type TemplateData = Readonly<Record<string, TemplateValue>>;
 
 interface PromptSection {
   readonly template: SystemPromptTemplateName;
-  readonly condition: (input: SystemPromptInput) => boolean;
-  readonly data: (input: SystemPromptInput) => TemplateData;
+  readonly data: (input: SystemPromptInput) => TemplateData | undefined;
 }
 
 // The optional sections of the prompt, in order. system_prompt.md places them between the
 // identity and the notification protocol; each included section gets a newline before and after.
 const SECTIONS: readonly PromptSection[] = [
-  { template: 'user_profile', condition: hasUserProfile, data: userProfileData },
-  { template: 'harness_docs', condition: hasPackageRoots, data: harnessDocsData },
-  { template: 'skills', condition: hasReachableSkills, data: skillsData },
-  { template: 'injected_context', condition: hasContextFiles, data: injectedContextData },
-  { template: 'user_appended_prompt', condition: hasAppendedPrompt, data: appendedPromptData },
+  { template: 'user_profile', data: userProfileData },
+  { template: 'harness_docs', data: harnessDocsData },
+  { template: 'github_identity', data: githubIdentityData },
+  {
+    template: 'onepassword_environment',
+    data: ({ options }) => (options.credentials?.onePasswordEnvironmentLoaded === true ? {} : undefined),
+  },
+  { template: 'skills', data: skillsData },
+  { template: 'injected_context', data: injectedContextData },
+  { template: 'user_appended_prompt', data: appendedPromptData },
 ];
 
 const DEFAULT_IDENTITY: readonly SystemPromptTemplateName[] = ['identity', 'interaction_style', 'role'];
@@ -201,25 +213,24 @@ function identity({ options, templates }: SystemPromptInput): TemplateValue {
   return options.identityPath ? sourcedText(options.identityOverride, options.identityPath) : options.identityOverride;
 }
 
-function hasUserProfile({ options }: SystemPromptInput): boolean {
-  return (options.userProfile ?? '').trim().length > 0;
-}
-
-function userProfileData({ options }: SystemPromptInput): TemplateData {
-  const profile = options.userProfile ?? '';
+function userProfileData({ options }: SystemPromptInput): TemplateData | undefined {
+  const profile = options.userProfile;
+  if (!profile?.trim()) return;
   return { content: options.userProfilePath ? sourcedText(profile, options.userProfilePath) : profile };
 }
 
-function hasPackageRoots({ options }: SystemPromptInput): boolean {
-  return Boolean(options.piCodingAgentPackage || options.sandpiperCodingAgentPackage);
-}
-
-function harnessDocsData({ options }: SystemPromptInput): TemplateData {
+function harnessDocsData({ options }: SystemPromptInput): TemplateData | undefined {
+  if (!options.piCodingAgentPackage && !options.sandpiperCodingAgentPackage) return;
   return {
     piRoot: options.piCodingAgentPackage ?? 'PI_CODING_AGENT_PACKAGE',
     sandpiperRoot: options.sandpiperCodingAgentPackage ?? 'SANDPIPER_CODING_AGENT_PACKAGE',
     piVersion: options.piCodingAgentVersion ?? '<unknown>',
   };
+}
+
+function githubIdentityData({ options }: SystemPromptInput): TemplateData | undefined {
+  const botName = options.credentials?.githubBotName;
+  return botName === undefined ? undefined : { botName };
 }
 
 function visibleSkills({ promptOptions }: SystemPromptInput): readonly SandpiperPromptSkill[] {
@@ -235,16 +246,16 @@ function skillTool({ options, promptOptions }: SystemPromptInput) {
 }
 
 // Without a reachable skill tool, the section is Pi's: it names a file reader the model has, or is left out.
-function hasReachableSkills(input: SystemPromptInput): boolean {
-  return skillTool(input) !== undefined && visibleSkills(input).length > 0;
-}
-
-function skillsData(input: SystemPromptInput): TemplateData {
+function skillsData(input: SystemPromptInput): TemplateData | undefined {
+  const exposure = skillTool(input);
+  if (exposure === undefined) return;
+  const skills = visibleSkills(input);
+  if (!skills.length) return;
   const loadInstruction =
-    skillTool(input) === 'deferred'
+    exposure === 'deferred'
       ? input.templates.skill_load_instruction_tool_search
       : input.templates.skill_load_instruction_skill_tool;
-  const skillEntries = visibleSkills(input)
+  const skillEntries = skills
     .map((skill) => element('skill', { name: skill.name, location: skill.filePath }, skill.description, '  ').text)
     .map((entry) => `${entry}\n`)
     .join('');
@@ -255,23 +266,18 @@ function skillsData(input: SystemPromptInput): TemplateData {
   };
 }
 
-function hasContextFiles({ promptOptions }: SystemPromptInput): boolean {
-  return (promptOptions.contextFiles ?? []).length > 0;
-}
-
-function injectedContextData({ promptOptions }: SystemPromptInput): TemplateData {
-  const contextFiles = (promptOptions.contextFiles ?? []).map(({ path, content }) =>
+function injectedContextData({ promptOptions }: SystemPromptInput): TemplateData | undefined {
+  const context = promptOptions.contextFiles;
+  if (!context?.length) return;
+  const contextFiles = context.map(({ path, content }) =>
     element('context_file', { path }, sourcedText(content, path)),
   );
   return { contextFiles: joinRendered(contextFiles, '\n\n') };
 }
 
-function hasAppendedPrompt({ promptOptions }: SystemPromptInput): boolean {
-  return Boolean(promptOptions.appendSystemPrompt);
-}
-
-function appendedPromptData({ options, promptOptions }: SystemPromptInput): TemplateData {
-  const content = promptOptions.appendSystemPrompt ?? '';
+function appendedPromptData({ options, promptOptions }: SystemPromptInput): TemplateData | undefined {
+  const content = promptOptions.appendSystemPrompt;
+  if (!content) return;
   const parts = options.appendSystemPromptParts ?? [];
   if (parts.map((part) => part.content).join('\n\n') !== content) return { content };
   return {
@@ -305,10 +311,10 @@ export async function buildSandpiperSystemPrompt(
     promptOptions,
     templates: options.templates ?? loadSystemPromptTemplates(),
   };
-  const sections = SECTIONS.filter((section) => section.condition(input)).map(
-    (section) =>
-      [section.template, renderPromptTemplate(input.templates[section.template], section.data(input))] as const,
-  );
+  const sections = SECTIONS.flatMap(({ template, data }) => {
+    const values = data(input);
+    return values === undefined ? [] : [[template, renderPromptTemplate(input.templates[template], values)] as const];
+  });
   const parts = {
     identity: identity(input),
     sections: joinRendered(sections.map(([, section]) => joinRendered(['\n', section, '\n']))),

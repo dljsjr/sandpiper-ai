@@ -14,6 +14,7 @@ import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import {
+  buildSessionProjection,
   createEventBus,
   type ExtensionAPI,
   type ExtensionContext,
@@ -188,7 +189,12 @@ function session({
   const notify = vi.fn();
   const ctx = {
     cwd: root,
-    sessionManager: { getBranch: () => entries, getSessionId: () => 'fixture-session' },
+    sessionManager: {
+      getBranch: () => entries,
+      getLeafId: () => entries.at(-1)?.id ?? null,
+      getSessionId: () => 'fixture-session',
+      buildSessionProjection: () => buildSessionProjection(entries),
+    },
     hasUI: true,
     ui: { notify },
   } as unknown as ExtensionContext;

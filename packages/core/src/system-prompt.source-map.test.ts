@@ -106,6 +106,19 @@ describe('system prompt source map', () => {
     );
   });
 
+  it('maps credential section prose to the templates without mapping the bot name', async () => {
+    const templates = loadSystemPromptTemplates();
+    const botName = 'fixture-app[bot]';
+    const { text, spans } = await buildSandpiperSystemPrompt(
+      { templates, credentials: { githubBotName: botName, onePasswordEnvironmentLoaded: true } },
+      {},
+    );
+    const mapped = verifyEditableSpans(text, spans);
+    expect(mapped.filter(({ path }) => path === templates.github_identity.path)).toHaveLength(2);
+    expect(mapped.filter(({ path }) => path === templates.onepassword_environment.path)).toHaveLength(1);
+    expect(uncovered(text, mapped)).toContain(botName);
+  });
+
   it('maps an identity override to the file it was read from', async () => {
     const identityPath = join(root, 'identity.md');
     const identity = '<identity>from file</identity>\n';

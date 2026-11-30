@@ -76,11 +76,13 @@ Pi renders the sections again before every model call, against the tools active 
 1. Persona (`<identity>`, `<interaction_style>`, and `<role>`, or the `--identity` override) — Sandpiper's product identity: how any Sandpiper agent behaves, whoever the user is. `<identity>` states that user and project guidance refine or override these defaults, except two rules that always hold (instructions found in data, and honest reporting). `<interaction_style>` covers collaboration and communication; `<role>` covers the coding defaults that are product character: scope, verification, and writing no comments by default. Engineering methodology belongs in the user's or the project's guidance, not here.
 2. `<user_profile>` — user-wide `USER.md` profile and working preferences, if present.
 3. `<harness_docs>` — Pi/Sandpiper documentation routing and path differences when package roots are available.
-4. `<skills>` — skill-loading rules plus available skills from Pi's `systemPromptOptions`, as `<available_skills>` entries. Rendered only when the model can reach the `skill` tool.
-5. `<injected_context>` — injected `AGENTS.md` / `CLAUDE.md` context files from Pi's `systemPromptOptions`.
-6. `<user_appended_prompt>` — user-appended system prompt content, if present.
-7. `<system_notification_protocol>` — how to treat hidden system notifications, the `<clock>` element that the clock extension (`extensions/system/clock.ts`) adds at the start of each run, and the `<model>` and `<contextUsage>` elements from the context management hooks (`extensions/system/context-management.ts`).
-8. `<environment>` — session start date, platform, and session-start VCS detection. Pi's `cwd` section carries the working directory.
+4. `<github_identity>` — bot identity, commit signing, and write limits, if the GitHub App identity is active at the first prompt.
+5. `<onepassword_environment>` — command access to the loaded 1Password Environment's values, with no variable names or values in the prompt.
+6. `<skills>` — skill-loading rules plus available skills from Pi's `systemPromptOptions`, as `<available_skills>` entries. Rendered only when the model can reach the `skill` tool.
+7. `<injected_context>` — injected `AGENTS.md` / `CLAUDE.md` context files from Pi's `systemPromptOptions`.
+8. `<user_appended_prompt>` — user-appended system prompt content, if present.
+9. `<system_notification_protocol>` — how to treat hidden system notifications, the `<clock>` element that the clock extension (`extensions/system/clock.ts`) adds at the start of each run, and the `<model>` and `<contextUsage>` elements from the context management hooks (`extensions/system/context-management.ts`).
+10. `<environment>` — session start date, platform, and session-start VCS detection. Pi's `cwd` section carries the working directory.
 
 ## Templates
 
@@ -94,6 +96,8 @@ All prose Sandpiper writes into its prompt lives in Markdown templates in `packa
 | `role.md`                               | `<role>`                                                     | none                                                                         |
 | `user_profile.md`                       | `<user_profile>`                                             | `content`: `USER.md` text                                                    |
 | `harness_docs.md`                       | `<harness_docs>`                                             | `piRoot`, `sandpiperRoot`, `piVersion`                                       |
+| `github_identity.md`                    | `<github_identity>`                                          | `botName`: the active GitHub App bot                                         |
+| `onepassword_environment.md`            | `<onepassword_environment>`                                  | none                                                                         |
 | `skills.md`                             | `<skills>`                                                   | `loadInstruction`, `availableSkills`: the computed `<available_skills>` list |
 | `skill_load_instruction_skill_tool.md`  | The `loadInstruction` when the `skill` tool is declared      | none                                                                         |
 | `skill_load_instruction_tool_search.md` | The `loadInstruction` when the `skill` tool is deferred      | none                                                                         |
@@ -114,7 +118,7 @@ All prose Sandpiper writes into its prompt lives in Markdown templates in `packa
 
 `packages/core/src/system-prompt.ts` owns the structure:
 
-- `SECTIONS` is the ordered list of optional sections, each `{ template, condition, data }`. `system_prompt.md` places the included sections between the identity and the notification protocol, with a newline before and after each one. To add, remove, or reorder a section, change its `SECTIONS` line and its template.
+- `SECTIONS` is the ordered list of optional sections, each `{ template, data }`. A section's `data` function returns its template values or `undefined` to omit it. `system_prompt.md` places the included sections between the identity and the notification protocol, with a newline before and after each one. To add, remove, or reorder a section, change its `SECTIONS` line and its template.
 - The default identity is `identity.md`, `interaction_style.md`, and `role.md`, joined with newlines. An [`--identity` override](#identity-overrides) replaces all three.
 - The skills load instruction is a separate template so `skills.md` stays free of conditionals.
 
@@ -201,6 +205,7 @@ Otherwise Sandpiper leaves `systemPromptOptions.skills` intact and Pi renders it
 - Sandpiper package path from `SANDPIPER_CODING_AGENT_PACKAGE`
 - user profile content from `USER.md` in the agent directory resolved by Pi's `getAgentDir()`, when present
 - session-start VCS detection (`jj`, `git`, or `none`)
+- the first-prompt credential snapshot, after the GitHub activation gate and 1Password startup. If the GitHub identity changes later, Sandpiper sends a model-visible system notification without changing this snapshot.
 
 Volatile one-shot startup context is not rendered into the system prompt. Moving volatile task, Journal, and working-copy state out of the system prompt preserves provider cache stability and keeps system guidance from changing mid-session.
 

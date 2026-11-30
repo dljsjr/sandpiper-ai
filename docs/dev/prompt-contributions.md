@@ -95,6 +95,12 @@ pi.on("resources_discover", async (_event, _ctx) => {
 });
 ```
 
+## Built-in credential sections
+
+The built-in GitHub and 1Password extensions supply typed credential state to `sandpiper-core` through inline factory wiring, not through the text contribution channel. The first `before_agent_start` waits for GitHub activation and snapshots the active bot name and whether 1Password loaded its Environment. This also works when a file-backed extension starts a turn before the bundled `session_start` handlers run.
+
+The prompt builder renders the shipped credential templates from that snapshot for the life of the runtime. The GitHub extension sends a hidden system notification if the active identity differs from the latest notice visible on the selected branch, or from the preamble's snapshot when there is no notice. It checks after expiry, at runtime startup, after branch navigation or compaction, and before every model turn. The turn-boundary check covers turns that another extension starts before the navigation or compaction handlers finish. It does not change the preamble.
+
 ## Event bus constraints
 
 The event bus (`pi.events`) is a thin wrapper over Node's `EventEmitter`. It is **not durable** — messages emitted with no listener are dropped silently. This is fine for the coordination pattern above because the listener is registered in `session_start` before emitters fire in `resources_discover`.

@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import type { RenderedText } from './prompt-template.js';
 import {
   buildSandpiperSystemPrompt,
+  type CredentialPromptCapabilities,
   type SandpiperAppendSystemPromptPart,
   type SystemPromptTemplates,
 } from './system-prompt.js';
@@ -33,6 +34,7 @@ export interface StartupPromptInput {
   readonly cwd: string;
   readonly systemPromptOptions: Parameters<BuildSystemPrompt>[1];
   readonly sessionStartDate?: string;
+  readonly credentials?: CredentialPromptCapabilities;
   readonly dumpSystemPrompt?: boolean;
 }
 
@@ -85,6 +87,7 @@ export async function buildSandpiperStartupPrompt(
       skillToolExposure: input.skillToolExposure,
       templates: input.templates,
       sessionStartDate: input.sessionStartDate,
+      credentials: input.credentials,
       dumpSystemPrompt: input.dumpSystemPrompt,
     },
     input.systemPromptOptions,

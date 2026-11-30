@@ -17,6 +17,7 @@ import { setSandpiperSessionEnv } from '../../packages/core/src/session-continui
 import { SKILL_TOOL_NAME, skillToolReachability } from '../../packages/core/src/skill-tool-reachability.js';
 import { buildSandpiperStartupPrompt } from '../../packages/core/src/startup-prompt.js';
 import {
+  type CredentialPromptCapabilities,
   formatLocalDate,
   loadSystemPromptTemplates,
   type SandpiperAppendSystemPromptPart,
@@ -136,11 +137,17 @@ export interface IdentityFlagApplications {
   readonly bySession: Map<string, string | null>;
 }
 
+export interface CredentialPromptSources {
+  githubBotName?: (ctx: ExtensionContext) => Promise<string | undefined>;
+  onePasswordEnvironmentLoaded?: () => boolean;
+}
+
 export function registerStartupPromptHooks(
   pi: ExtensionAPI,
   dumpSystemPrompt?: boolean,
   diagnosticCommand?: StartupPromptDiagnosticCommand,
   applications: IdentityFlagApplications = { bySession: new Map() },
+  credentialSources?: CredentialPromptSources,
 ): void {
   // First-turn-only: contributions are collected during session_start and folded into the
   // cached prompt once at before_agent_start. They never re-apply per turn, so this does not
@@ -151,6 +158,7 @@ export function registerStartupPromptHooks(
   let versionControl: SandpiperVersionControlContext | undefined;
   let userProfile: string | undefined;
   let flagApplication: Promise<void> | undefined;
+  let initialCredentials: Promise<CredentialPromptCapabilities> | undefined;
   let templates: SystemPromptTemplates | undefined;
   let lastKnownSystemPrompt: string | undefined;
   let lastIdentityEntryId: string | undefined;
@@ -256,6 +264,12 @@ export function registerStartupPromptHooks(
     const skillToolExposure = pi.getAllTools().find((tool) => tool.name === SKILL_TOOL_NAME)?.exposure;
     const { cwd } = ctx;
     if (!systemPromptOptions.customPrompt) {
+      if (credentialSources) {
+        initialCredentials ??= (async () => ({
+          githubBotName: await credentialSources.githubBotName?.(ctx),
+          onePasswordEnvironmentLoaded: credentialSources.onePasswordEnvironmentLoaded?.(),
+        }))();
+      }
       versionControl ??= detectVersionControl(cwd);
       userProfile ??= readSandpiperUserProfile({ agentDir: getAgentDir() });
       templates ??= loadSystemPromptTemplates();
@@ -272,6 +286,7 @@ export function registerStartupPromptHooks(
       skillToolExposure,
       templates,
       sessionStartDate,
+      credentials: await initialCredentials,
       dumpSystemPrompt,
     });
     return {
