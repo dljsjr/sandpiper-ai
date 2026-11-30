@@ -47,7 +47,7 @@
     "check:knip:production": "knip --production"
   },
   "dependencies": {
-    "@1password/sdk": "0.5.0",
+    "@1password/sdk": "0.6.0",
     "@earendil-works/pi-ai": "1.7.0",
     "@earendil-works/pi-coding-agent": "1.7.0",
     "@earendil-works/pi-mcp": "1.7.0",

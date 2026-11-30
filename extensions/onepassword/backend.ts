@@ -20,7 +20,7 @@ export interface OnePasswordConfig {
 interface OnePasswordDependencies {
   readonly readToken: (service: string) => Promise<string>;
   readonly createClient: (token: string) => Promise<{
-    readonly environments: Pick<Client['environments'], 'getVariables'>;
+    readonly environments: Pick<Client['environments'], 'listSecrets'>;
     readonly secrets: Pick<Client['secrets'], 'resolve'>;
   }>;
 }
@@ -73,18 +73,16 @@ async function connect(config: OnePasswordConfig, token: string, dependencies: O
     sdkTimeoutMs,
     '1Password service account authentication timed out.',
   );
-  const readVariables = async () => {
-    const { variables } = await withTimeout(
+  const readVariables = () =>
+    withTimeout(
       withRedactedCause(
-        () => client.environments.getVariables(config.environmentId),
+        () => client.environments.listSecrets(config.environmentId, true),
         'Could not load the 1Password Environment. Check its ID and the service account permissions.',
         token,
       ),
       sdkTimeoutMs,
       'The 1Password Environment request timed out.',
     );
-    return variables;
-  };
   return { client, readVariables, variables: await readVariables() };
 }
 

@@ -56,7 +56,7 @@ describe('root Sandpiper product', () => {
   it('ships all pinned external runtime dependencies and keeps bundled source dependencies build-only', () => {
     const product = manifest();
     expect(product.dependencies).toEqual({
-      '@1password/sdk': '0.5.0',
+      '@1password/sdk': '0.6.0',
       '@earendil-works/pi-ai': '1.7.0',
       '@earendil-works/pi-coding-agent': '1.7.0',
       '@earendil-works/pi-mcp': '1.7.0',

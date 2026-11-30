@@ -174,7 +174,7 @@ console.log(JSON.stringify(jiti.options.fsCache));`,
       ) as { dependencies: Record<string, string>; bundledDependencies: string[] };
       expect(packagedManifest).not.toHaveProperty('workspaces');
       expect(packagedManifest.dependencies).toEqual({
-        '@1password/sdk': '0.5.0',
+        '@1password/sdk': '0.6.0',
         '@earendil-works/pi-ai': '1.7.0',
         '@earendil-works/pi-coding-agent': '1.7.0',
         '@earendil-works/pi-mcp': '1.7.0',

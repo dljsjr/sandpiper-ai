@@ -138,9 +138,9 @@ mock.module(${JSON.stringify(import.meta.resolve('@1password/sdk'))}, () => {
   return { async createClient({ auth }) {
     if (auth !== 'fake-keychain-token') throw Error('Unexpected token');
     return {
-      environments: { async getVariables(id) {
-        if (id !== '${projectConfig.environmentId}') throw Error('Unexpected Environment');
-        return { variables: [{ name: '${envName}', value: 'fake-model-key', masked: true }] };
+      environments: { async listSecrets(id, reveal) {
+        if (id !== '${projectConfig.environmentId}' || reveal !== true) throw Error('Unexpected Environment request');
+        return [{ name: '${envName}', value: 'fake-model-key', concealed: true }];
       } },
       secrets: { async resolve() { return 'fake-secret-value'; } },
     };

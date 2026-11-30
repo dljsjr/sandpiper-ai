@@ -69,6 +69,6 @@ Use a service account with no more access than the session needs. A program that
 
 ## 1Password request limits
 
-Sandpiper loads the Environment at startup, and checks it again at most once every five minutes while a session is active. Each load or check is one request. A provider that uses `$NAME` does not make a 1Password request for every model call. A `!op read ...` command in `models.json` runs on every model call and can use up the request limit quickly.
+Sandpiper loads the Environment at startup, and checks it again at most once every five minutes while a session is active. The startup load costs two requests, each check costs one, and each `op://` reference that another feature resolves, such as a GitHub identity key, costs one. A provider that uses `$NAME` does not make a 1Password request for every model call. A `!op read ...` command in `models.json` runs on every model call and can use up the request limit quickly.
 
 The daily limit is 1,000 requests for Individual and Families and 5,000 for Teams. Service accounts in the same 1Password account share that limit. Each token also has a limit of 1,000 reads per hour. See the [1Password rate limits](https://developer.1password.com/docs/service-accounts/rate-limits/) for details.

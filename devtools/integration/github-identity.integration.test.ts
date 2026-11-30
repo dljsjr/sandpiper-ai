@@ -383,13 +383,13 @@ mock.module(${JSON.stringify(import.meta.resolve('@1password/sdk'))}, () => ({
   async createClient({ auth }) {
     if (auth !== 'fixture-keychain-token') throw Error('Unexpected Keychain token');
     return {
-      environments: { async getVariables(id) {
-        if (id !== 'environment-fixture') throw Error('Unexpected Environment');
+      environments: { async listSecrets(id, reveal) {
+        if (id !== 'environment-fixture' || reveal !== true) throw Error('Unexpected Environment request');
         if (process.env.GITHUB_FIXTURE_ENVIRONMENT_FAILURE === '1') throw Error('ENVIRONMENT-SDK-SENTINEL');
-        return { variables: [
-          { name: 'FIXTURE_ENV_KEY', value: ${JSON.stringify(exportedKey)}, masked: true },
-          { name: 'FIXTURE_OTHER_KEY', value: ${JSON.stringify(secondExportedKey)}, masked: true },
-        ] };
+        return [
+          { name: 'FIXTURE_ENV_KEY', value: ${JSON.stringify(exportedKey)}, concealed: true },
+          { name: 'FIXTURE_OTHER_KEY', value: ${JSON.stringify(secondExportedKey)}, concealed: true },
+        ];
       } },
       secrets: { async resolve(reference) {
         if (process.env.GITHUB_FIXTURE_SECRET_FAILURE === '1') throw Error('SECRET-PROVIDER-SDK-SENTINEL');
