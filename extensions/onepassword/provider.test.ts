@@ -69,7 +69,7 @@ describe('1Password secret channels', () => {
     expect(resolveSecret).not.toHaveBeenCalled();
   });
 
-  it('does not claim when there is no configured or successful startup', () => {
+  it('does not claim when 1Password is not configured', () => {
     const { events } = setup(() => undefined);
     expect(requestSecret(events, reference)).toEqual({ claimed: false });
   });

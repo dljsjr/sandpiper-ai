@@ -5,10 +5,11 @@ import { promisify } from 'node:util';
 import type { Client } from '@1password/sdk';
 import { version } from '../../package.json';
 import type { SandpiperSecretMask } from '../../packages/core/src/secret-channel.js';
-import { withTimeout } from '../../packages/core/src/utils.js';
+import { errorMessage, withTimeout } from '../../packages/core/src/utils.js';
 
 const keychainTimeoutMs = 5_000;
 const sdkTimeoutMs = 10_000;
+const retryDelayMs = 1_000;
 const execute = promisify(execFile);
 
 export interface OnePasswordConfig {
@@ -53,6 +54,36 @@ async function withoutSensitiveError<T>(operation: () => Promise<T>, message: st
   }
 }
 
+async function withRedactedCause<T>(operation: () => Promise<T>, message: string, token: string): Promise<T> {
+  try {
+    return await operation();
+  } catch (error) {
+    throw new Error(`${message} ${errorMessage(error).replaceAll(token, '[masked]')}`);
+  }
+}
+
+async function connect(config: OnePasswordConfig, token: string, dependencies: OnePasswordDependencies) {
+  const client = await withTimeout(
+    withRedactedCause(
+      () => dependencies.createClient(token),
+      'Could not authenticate the 1Password service account.',
+      token,
+    ),
+    sdkTimeoutMs,
+    '1Password service account authentication timed out.',
+  );
+  const { variables } = await withTimeout(
+    withRedactedCause(
+      () => client.environments.getVariables(config.environmentId),
+      'Could not load the 1Password Environment. Check its ID and the service account permissions.',
+      token,
+    ),
+    sdkTimeoutMs,
+    'The 1Password Environment request timed out.',
+  );
+  return { client, variables };
+}
+
 export async function loadOnePasswordEnvironment(
   config: OnePasswordConfig,
   dependencies: OnePasswordDependencies = defaultDependencies,
@@ -62,22 +93,10 @@ export async function loadOnePasswordEnvironment(
     'Could not read the 1Password service account token. Check the Keychain service and unlock the login Keychain.',
   );
   if (!token) throw new Error('The 1Password service account token in the login Keychain is empty.');
-  const client = await withTimeout(
-    withoutSensitiveError(
-      () => dependencies.createClient(token),
-      'Could not authenticate the 1Password service account.',
-    ),
-    sdkTimeoutMs,
-    '1Password service account authentication timed out.',
-  );
-  const { variables } = await withTimeout(
-    withoutSensitiveError(
-      () => client.environments.getVariables(config.environmentId),
-      'Could not load the 1Password Environment. Check its ID and the service account permissions.',
-    ),
-    sdkTimeoutMs,
-    'The 1Password Environment request timed out.',
-  );
+  const { client, variables } = await connect(config, token, dependencies).catch(async () => {
+    await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+    return connect(config, token, dependencies);
+  });
   return {
     variables,
     resolveSecret: (reference) =>

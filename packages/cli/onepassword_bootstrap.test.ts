@@ -307,7 +307,7 @@ export default function (pi) {
     expect(load).toHaveBeenCalledExactlyOnceWith(globalConfig);
   });
 
-  it('reports one startup error in the UI and does not claim or export after failure', async () => {
+  it('reports one startup error in the UI, rejects op:// requests with it, and does not export', async () => {
     globalSettings(globalConfig);
     const { startup, load } = fakeStartup();
     load.mockRejectedValue(new Error('The 1Password Environment request timed out.'));
@@ -318,7 +318,11 @@ export default function (pi) {
 
     expect(first.notify).toHaveBeenCalledExactlyOnceWith('The 1Password Environment request timed out.', 'error');
     expect(replacement.notify).not.toHaveBeenCalled();
-    expect(requestSecret(first.events, reference)).toEqual({ claimed: false });
+    for (const { events } of [first, replacement]) {
+      const request = requestSecret(events, reference);
+      if (!request.claimed) throw new Error('The request was not claimed');
+      await expect(request.value).rejects.toThrow('The 1Password Environment request timed out.');
+    }
     expect(process.env[envName]).toBe('old-value');
   });
 

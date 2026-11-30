@@ -45,6 +45,8 @@ Sandpiper picks the Environment from the directory and agent profile that it sta
 
 Sandpiper skips 1Password when the section is absent or when you use `--offline`, `--help`, or `--version`.
 
+If Sandpiper cannot authenticate or load the Environment, it tries once more. If that fails too, it shows the error and starts without the Environment values. Until you restart, `op://` references fail with the same error.
+
 ## Use the exported variables
 
 Sandpiper exports each Environment value to the process under its original name. These values replace any existing variables with the same names. Child processes such as `git` and `gh` inherit them. A new Sandpiper process discards the parent's exports and loads its own configuration. Your own shell remains unchanged.

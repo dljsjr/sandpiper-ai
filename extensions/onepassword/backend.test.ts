@@ -36,16 +36,38 @@ describe('1Password backend', () => {
     expect(fake.resolve).toHaveBeenCalledExactlyOnceWith('op://vault/item/password');
   });
 
-  it('does not propagate raw errors that could include sensitive data', async () => {
+  it.each([
+    { step: 'createClient', summary: /authenticate the 1Password service account\. .*connection reset/ },
+    { step: 'getVariables', summary: /load the 1Password Environment\. .*connection reset/ },
+  ] as const)('reports why $step failed twice without the service account token', async ({ step, summary }) => {
+    vi.useFakeTimers();
     const fake = createFakeBackend();
-    fake.createClient.mockRejectedValue(new Error(token));
+    fake[step].mockRejectedValue(new Error(`invalid token ${token}: connection reset`));
 
-    await expect(loadOnePasswordEnvironment(config, fake)).rejects.toThrow(/authenticate.*service account/i);
-    await expect(loadOnePasswordEnvironment(config, fake)).rejects.not.toThrow(token);
-    expect(fake.getVariables).not.toHaveBeenCalled();
+    const loading = loadOnePasswordEnvironment(config, fake).catch((reason: unknown) => reason);
+    await vi.runAllTimersAsync();
+    const error = await loading;
+
+    expect(fake[step]).toHaveBeenCalledTimes(2);
+    expect(error).toBeInstanceOf(Error);
+    expect(String(error)).toMatch(summary);
+    expect(String(error)).not.toContain(token);
   });
 
-  it('stops waiting if the Environment request never returns', async () => {
+  it.each(['createClient', 'getVariables'] as const)('retries once when %s fails', async (step) => {
+    vi.useFakeTimers();
+    const fake = createFakeBackend();
+    fake[step].mockRejectedValueOnce(new Error('connection reset'));
+
+    const loading = loadOnePasswordEnvironment(config, fake);
+    await vi.runAllTimersAsync();
+
+    await expect(loading).resolves.toMatchObject({ variables });
+    expect(fake.createClient).toHaveBeenCalledTimes(2);
+    expect(fake.getVariables).toHaveBeenCalledTimes(step === 'createClient' ? 1 : 2);
+  });
+
+  it('stops waiting if the Environment request never returns, even on retry', async () => {
     vi.useFakeTimers();
     const fake = createFakeBackend();
     fake.getVariables.mockImplementation(() => new Promise(() => {}));
@@ -53,6 +75,6 @@ describe('1Password backend', () => {
     const result = expect(loadOnePasswordEnvironment(config, fake)).rejects.toThrow(/Environment.*timed out/i);
     await vi.runAllTimersAsync();
     await result;
-    expect(fake.getVariables).toHaveBeenCalledOnce();
+    expect(fake.getVariables).toHaveBeenCalledTimes(2);
   });
 });

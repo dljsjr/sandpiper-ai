@@ -80,14 +80,14 @@ Location: `extensions/onepassword/`, with the startup code in `packages/cli/onep
 Responsibilities:
 
 - Token source. It reads the token from the login Keychain with the `security` command. The Keychain item is created by `security`, so `security` can read it without a prompt while the user is logged in. The service name of the item is configurable.
-- Environment export. Before `main()`, it loads one Environment and writes each variable into `process.env`. If a variable is already set, the Environment value replaces it. The Keychain read has a 5-second limit, and each SDK step has a 10-second limit, because SDK 0.5.0 cannot cancel a call.
+- Environment export. Before `main()`, it loads one Environment and writes each variable into `process.env`. If a variable is already set, the Environment value replaces it. The Keychain read has a 5-second limit, and each SDK step has a 10-second limit, because SDK 0.5.0 cannot cancel a call. If authentication or the Environment request fails or times out, the extension waits one second and repeats both steps once with a new client. Errors from these steps keep the SDK's message, with the service account token replaced by `[masked]`.
 - Secret resolution. It resolves secret references for any extension over the event bus (see "Contract between the extensions"). Resolved values do not go into the environment.
 - Masking. It keeps a list of secret values and their names. A `tool_result` handler replaces each value in text content with `[masked:<NAME>]`. Values shorter than 8 characters are not masked, because short values produce false matches.
 - Resume. It has no flag. Its configuration comes from the settings of the launch directory, and a resumed session starts in the same directory and profile.
 
 Behavior without configuration: the extension does nothing. It makes no request and changes no environment variable.
 
-Behavior on failure: if the token or the Environment cannot be read, the extension shows one error in the TUI, or on stderr when no session starts, and continues without secrets. Pi then reports missing provider keys as usual. The extension does not claim secret requests after a startup failure.
+Behavior on failure: if the token or the Environment cannot be read, the extension shows one error in the TUI, or on stderr when no session starts, and continues without secrets. Pi then reports missing provider keys as usual. After a startup failure, the extension still claims `op://` requests and rejects them with the startup error, so a requester reports a failed provider instead of a missing one.
 
 The `sandpiper-system-prompt` diagnostic never runs the startup code, and the inline factory is inert there.
 
@@ -153,7 +153,7 @@ Rules for a secret request:
 1. Pi's event bus calls handlers synchronously. A provider calls `claim()` before its first `await`.
 2. After `emit()` returns, the requester looks at the claim. If no provider claimed the request, the requester uses its fallback. The fallback reads `$NAME` values from the environment and `file:` paths from disk.
 3. The `onepassword` extension registers its handler in its factory. File-backed factories run before inline factories, so a file-backed extension must send requests at `session_start` or later. The `github` extension sends its requests on first activation.
-4. A provider that is still loading claims the request, waits for its own startup, and then resolves or rejects the request. The requester reports a rejected request. The provider does not issue a second error for that request.
+4. A provider that is still loading claims the request, waits for its own startup, and then resolves or rejects the request. A provider whose startup failed claims the request and rejects it. The requester reports a rejected request. The provider does not issue a second error for that request.
 
 Rules for a mask: any extension can emit a mask payload, and the `onepassword` extension adds the value to its masking filter. Without the `onepassword` extension, nothing is masked.
 
