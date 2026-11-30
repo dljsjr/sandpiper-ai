@@ -67,6 +67,17 @@ describe('1Password backend', () => {
     expect(fake.getVariables).toHaveBeenCalledTimes(step === 'createClient' ? 1 : 2);
   });
 
+  it('reads the Environment again with the client it already authenticated', async () => {
+    const fake = createFakeBackend();
+    const loaded = await loadOnePasswordEnvironment(config, fake);
+    const updated = [{ name: 'TEST_KEY', value: 'rotated-value', masked: true }];
+    fake.getVariables.mockResolvedValue({ variables: updated });
+
+    await expect(loaded.readVariables()).resolves.toEqual(updated);
+    expect(fake.createClient).toHaveBeenCalledOnce();
+    expect(fake.getVariables).toHaveBeenLastCalledWith('test-environment');
+  });
+
   it('stops waiting if the Environment request never returns, even on retry', async () => {
     vi.useFakeTimers();
     const fake = createFakeBackend();

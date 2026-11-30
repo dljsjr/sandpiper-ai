@@ -28,5 +28,16 @@ export function createOnePasswordExtension(
         else console.error(startupError);
       }
     });
+    pi.on('before_agent_start', async (_event, ctx) => {
+      const outcome = await startup.refresh();
+      if (outcome.kind === 'synced') {
+        for (const { name, value } of outcome.changed) addMask(name, value);
+      } else if (outcome.kind === 'failed') {
+        ctx.ui.notify(
+          `Could not refresh the 1Password Environment; keeping the current values. ${outcome.message}`,
+          'warning',
+        );
+      }
+    });
   };
 }

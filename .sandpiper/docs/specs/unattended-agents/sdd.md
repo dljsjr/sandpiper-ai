@@ -6,7 +6,7 @@ Status: sprint 1 built, in review, 2026-11-30. Task: AGENT-343. Requirements: [p
 
 Two new inline extensions give Sandpiper unattended secrets and per-identity GitHub identities:
 
-- The `onepassword` extension reads a 1Password service account token from the macOS login Keychain. Sandpiper's startup code loads one 1Password Environment into the process environment before Pi starts. The extension resolves secret references for other extensions and masks secret values in tool output.
+- The `onepassword` extension reads a 1Password service account token from the macOS login Keychain. Sandpiper's startup code loads one 1Password Environment into the process environment before Pi starts. The extension reads the Environment again before agent turns and applies changes. The extension resolves secret references for other extensions and masks secret values in tool output.
 - The `github` extension acts as one GitHub App for each agent identity. It exports a short-lived App token and points Git and jj at temporary configuration files that set up transport, authorship, and signing.
 
 Programs started by Sandpiper inherit the configuration paths and token. Nothing in the active identity asks for a 1Password approval.
@@ -54,11 +54,12 @@ These facts bound the design. They are correct as of 2026-11-29.
 8. The `onepassword` extension masks the keys, JWT, and installation token in tool results, using masks registered by the `github` extension.
 9. Before the first model request, the prompt builder waits for GitHub activation and takes a snapshot of the active bot name and whether 1Password loaded its Environment. It renders [built-in credential sections](../../../../docs/dev/prompt-contributions.md#built-in-credential-sections) only for active capabilities, without variable names or values.
 
-The Environment loads once per process. A session switch or `/reload` creates new extension instances, which reuse the loaded state. The `github` extension keeps its keys and its installation token in a module-level cache keyed by the identity configuration, so a session switch does not mint a new token.
+The Environment loads once per process, and the extension reads it again before agent turns (see the `onepassword` component). A session switch or `/reload` creates new extension instances, which reuse the loaded state. The `github` extension keeps its keys and its installation token in a module-level cache keyed by the identity configuration, so a session switch does not mint a new token.
 
 ### During the session
 
 - Pi resolves `"apiKey": "$VULTR_INFERENCE_API_KEY"` from `process.env` at each request. This makes no 1Password request.
+- Before an agent turn, at most once every five minutes, the `onepassword` extension reads the Environment again. It applies added, changed, and removed variables to `process.env`. The next model request and commands that start later use the new values.
 - Git includes the user config and applies the generated rules. Plain Git signs commits at creation when the repository has a matching GitHub remote. Git obtains credentials for GitHub HTTPS from `gh auth git-credential`, which reads `GH_TOKEN`.
 - The `github` extension gets a new installation token before the current one expires. Refresh replaces only `GH_TOKEN` and `GITHUB_TOKEN`. It does not rewrite config files.
 - The masking filter replaces registered values in each tool result with `[masked:<NAME>]`.
@@ -81,6 +82,7 @@ Responsibilities:
 
 - Token source. It reads the token from the login Keychain with the `security` command. The Keychain item is created by `security`, so `security` can read it without a prompt while the user is logged in. The service name of the item is configurable.
 - Environment export. Before `main()`, it loads one Environment and writes each variable into `process.env`. If a variable is already set, the Environment value replaces it. The Keychain read has a 5-second limit, and each SDK step has a 10-second limit, because SDK 0.5.0 cannot cancel a call. If authentication or the Environment request fails or times out, the extension waits one second and repeats both steps once with a new client. Errors from these steps keep the SDK's message, with the service account token replaced by `[masked]`.
+- Live refresh. In `before_agent_start`, the extension reads the Environment again with the same client, at most once every five minutes. It keeps a snapshot of the variable names and the SHA-256 hashes of their values. It sets each variable that is new or whose hash changed, deletes each variable that is gone, updates `SANDPIPER_ONEPASSWORD_EXPORTS`, and masks the new values. A deleted variable is not restored to a value that the Environment replaced at startup. If the read fails or contains a variable that Sandpiper cannot export, nothing changes and the extension shows a warning. The next read waits a full interval. The same comparison does the first export at startup, with an empty snapshot.
 - Secret resolution. It resolves secret references for any extension over the event bus (see "Contract between the extensions"). Resolved values do not go into the environment.
 - Masking. It keeps a list of secret values and their names. A `tool_result` handler replaces each value in text content with `[masked:<NAME>]`. Values shorter than 8 characters are not masked, because short values produce false matches.
 - Resume. It has no flag. Its configuration comes from the settings of the launch directory, and a resumed session starts in the same directory and profile.
@@ -225,6 +227,10 @@ The generated global Git config keeps the user's dotfiles in place and confines 
 
 jj uses the same Git transport but has no condition based on remotes. An overlay is simpler than a jj wrapper or rewriting the working copy. Place it before the user's first config directory so work scopes in `conf.d` can win. An upstream `--when.remotes` condition could let jj scope the identity to GitHub repositories too.
 
+### D12. Refresh before agent turns
+
+The maintainer wants changes in the Environment to reach a running session. The SDK has no change feed, so the extension must read the Environment again, and each read is one request against the service account limits. The account allows 1,000 requests a day for all sessions together. A read before an agent turn, at most once every five minutes, costs nothing while a session is idle and at most twelve requests an hour while it is active. A timer was rejected because it costs requests in idle sessions: a five-minute timer in four sessions uses more than the daily limit. Locally mounted `.env` files were rejected by the maintainer: they need the 1Password desktop app, show an approval prompt after 1Password locks, and are not safe for concurrent readers. A refresh only on `/reload` was rejected because the user must remember to do it.
+
 ## Trade-offs
 
 - Exported secrets are visible to every child process. In exchange, no consumer needs a wrapper.
@@ -234,7 +240,7 @@ jj uses the same Git transport but has no condition based on remotes. An overlay
 ## Risks and unknowns
 
 - SDK version. The documentation deprecates `environments.getVariables()` on 2026-11-17 and removes it on 2027-01-20. Its replacement is `listSecrets()`. `@1password/sdk` 0.5.0, the newest version on 2026-11-29, has only `getVariables()`.
-- Request cost of the SDK. The number of requests for `getVariables()` and `secrets.resolve()` is not documented. Tests with fakes show one Environment call per process. The first live run must measure the charge with `op service-account ratelimit`.
+- Request cost of the SDK. The number of requests for `getVariables()` and `secrets.resolve()` is not documented. Each process makes one Environment call at startup and at most one more every five minutes while it is active (D12). The first live run must measure the charge with `op service-account ratelimit`.
 - Bundling. Sandpiper ships `@1password/sdk` 0.5.0 as an external, bundled dependency. Its `@1password/sdk-core` contains a WebAssembly file of about 14 MB. The packed CLI test proves that it installs offline.
 - Start order. File-backed extensions see the exported variables, because the export happens before `main()`. They cannot request other secrets before the inline provider registers, so they must request at `session_start` or later.
 - Dynamic trust veto. Pi runs `project_trust` extension handlers before it reads a saved trust decision. A handler that later vetoes a saved allow cannot stop the export before `main()`. Exact parity needs a Pi hook after Pi's own trust resolution. This limit is accepted.

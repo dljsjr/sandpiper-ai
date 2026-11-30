@@ -1,12 +1,7 @@
-import {
-  ONEPASSWORD_EXPORTS_ENV,
-  SECRET_EXPORT_MARKER_ALIASES,
-  SECRET_EXPORT_MARKERS,
-} from '../../packages/core/src/secret-exports.js';
+import type { SandpiperSecretMask } from '../../packages/core/src/secret-channel.js';
 import { errorMessage, isRecord } from '../../packages/core/src/utils.js';
 import { type LoadedOnePasswordEnvironment, loadOnePasswordEnvironment, type OnePasswordConfig } from './backend.js';
-
-const reservedNames = new Set<string>([...SECRET_EXPORT_MARKERS, ...SECRET_EXPORT_MARKER_ALIASES]);
+import { EMPTY_SNAPSHOT, type EnvironmentSnapshot, syncEnvironment } from './environment-sync.js';
 
 type StartupState =
   | { readonly kind: 'idle' }
@@ -32,10 +27,36 @@ function parseConfig(value: unknown): OnePasswordConfig | undefined {
   return { keychainService: value.keychainService, environmentId: value.environmentId };
 }
 
+export const REFRESH_INTERVAL_MS = 5 * 60_000;
+
+export type RefreshOutcome =
+  | { readonly kind: 'skipped' }
+  | { readonly kind: 'synced'; readonly changed: readonly SandpiperSecretMask[] }
+  | { readonly kind: 'failed'; readonly message: string };
+
+interface OnePasswordStartupOptions {
+  readonly loadEnvironment?: typeof loadOnePasswordEnvironment;
+  readonly now?: () => number;
+  readonly env?: NodeJS.ProcessEnv;
+}
+
 export class OnePasswordStartup {
   #state: StartupState = { kind: 'idle' };
+  #snapshot: EnvironmentSnapshot = EMPTY_SNAPSHOT;
+  #lastRead = 0;
+  readonly #loadEnvironment: typeof loadOnePasswordEnvironment;
+  readonly #now: () => number;
+  readonly #env: NodeJS.ProcessEnv;
 
-  constructor(private readonly loadEnvironment: typeof loadOnePasswordEnvironment = loadOnePasswordEnvironment) {}
+  constructor({
+    loadEnvironment = loadOnePasswordEnvironment,
+    now = Date.now,
+    env = process.env,
+  }: OnePasswordStartupOptions = {}) {
+    this.#loadEnvironment = loadEnvironment;
+    this.#now = now;
+    this.#env = env;
+  }
 
   get result(): Promise<LoadedOnePasswordEnvironment> | undefined {
     return this.#state.kind === 'idle' ? undefined : this.#state.result;
@@ -69,21 +90,25 @@ export class OnePasswordStartup {
   }
 
   async #export(config: OnePasswordConfig): Promise<LoadedOnePasswordEnvironment> {
-    const environment = await this.loadEnvironment(config);
-    const variables = environment.variables;
-    if (
-      variables.some(
-        ({ name, value }) =>
-          !name || /[,=]/.test(name) || name.includes('\u0000') || reservedNames.has(name) || value.includes('\u0000'),
-      )
-    ) {
-      throw new Error('The 1Password Environment contains a variable that Sandpiper cannot export.');
-    }
-    if (variables.length > 0) {
-      for (const { name, value } of variables) process.env[name] = value;
-      process.env[ONEPASSWORD_EXPORTS_ENV] = variables.map(({ name }) => name).join(',');
-    }
+    const environment = await this.#loadEnvironment(config);
+    this.#snapshot = syncEnvironment(this.#snapshot, environment.variables, this.#env).snapshot;
+    this.#lastRead = this.#now();
     return environment;
+  }
+
+  async refresh(): Promise<RefreshOutcome> {
+    if (this.#state.kind !== 'configured' || this.#now() - this.#lastRead < REFRESH_INTERVAL_MS) {
+      return { kind: 'skipped' };
+    }
+    this.#lastRead = this.#now();
+    const environment = await this.#state.result;
+    try {
+      const { snapshot, changed } = syncEnvironment(this.#snapshot, await environment.readVariables(), this.#env);
+      this.#snapshot = snapshot;
+      return { kind: 'synced', changed };
+    } catch (error) {
+      return { kind: 'failed', message: errorMessage(error) };
+    }
   }
 }
 

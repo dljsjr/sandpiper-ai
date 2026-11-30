@@ -40,6 +40,7 @@ function setup(getStartup: () => Promise<LoadedOnePasswordEnvironment> | undefin
 
 const loaded: LoadedOnePasswordEnvironment = {
   variables: [],
+  readVariables: async () => [],
   resolveSecret: async () => 'resolved-secret',
 };
 

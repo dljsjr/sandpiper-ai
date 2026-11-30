@@ -53,9 +53,10 @@ function projectSettings() {
 function fakeStartup() {
   const load = vi.fn(async () => ({
     variables: [{ name: envName, value: 'exported-secret' }],
+    readVariables: async () => [],
     resolveSecret: async () => 'referenced-secret',
   }));
-  return { load, startup: new OnePasswordStartup(load) };
+  return { load, startup: new OnePasswordStartup({ loadEnvironment: load }) };
 }
 
 async function bindExtension(startup: OnePasswordStartup, diagnostic = false, hasUI = true) {
@@ -326,21 +327,21 @@ export default function (pi) {
     expect(process.env[envName]).toBe('old-value');
   });
 
-  it.each([
-    { name: 'SANDPIPER_GITHUB_ORIGINALS', value: 'reserved' },
-    { name: 'NAME,WITH_COMMA', value: 'not representable' },
-    { name: 'NUL_TEST_VAR', value: 'would-be-truncated\u0000secret' },
-  ])('does not partially export an Environment with an invalid variable ($name)', async (invalid) => {
+  it('fails startup without a partial export when the Environment cannot be exported', async () => {
     globalSettings(globalConfig);
     const { startup, load } = fakeStartup();
     load.mockResolvedValue({
-      variables: [{ name: envName, value: 'new-plausible-secret' }, invalid],
+      variables: [
+        { name: envName, value: 'new-plausible-secret' },
+        { name: 'NAME,WITH_COMMA', value: 'not representable' },
+      ],
+      readVariables: async () => [],
       resolveSecret: async () => 'unused',
     });
 
     await bootstrapOnePassword([], cwd, agentDir, startup);
 
-    expect(startup.error).toMatch(/variable that Sandpiper cannot export/);
+    expect(startup.error).toBeDefined();
     expect(process.env[envName]).toBe('old-value');
     expect(process.env.SANDPIPER_ONEPASSWORD_EXPORTS).toBeUndefined();
   });

@@ -45,6 +45,8 @@ Sandpiper picks the Environment from the directory and agent profile that it sta
 
 Sandpiper skips 1Password when the section is absent or when you use `--offline`, `--help`, or `--version`.
 
+While you work, Sandpiper checks the Environment again before a turn starts, at most once every five minutes. When you add, change, or remove a variable in 1Password, the running session applies the change at the next check. Pi's next model request and commands that start after that use the new values. Commands that are already running keep the values they started with. If a check fails, Sandpiper shows a warning and keeps the current values.
+
 If Sandpiper cannot authenticate or load the Environment, it tries once more. If that fails too, it shows the error and starts without the Environment values. Until you restart, `op://` references fail with the same error.
 
 ## Use the exported variables
@@ -67,6 +69,6 @@ Use a service account with no more access than the session needs. A program that
 
 ## 1Password request limits
 
-Sandpiper loads the Environment at startup. A provider that uses `$NAME` does not make a 1Password request for every model call. A `!op read ...` command in `models.json` runs on every model call and can use up the request limit quickly.
+Sandpiper loads the Environment at startup, and checks it again at most once every five minutes while a session is active. Each load or check is one request. A provider that uses `$NAME` does not make a 1Password request for every model call. A `!op read ...` command in `models.json` runs on every model call and can use up the request limit quickly.
 
 The daily limit is 1,000 requests for Individual and Families and 5,000 for Teams. Service accounts in the same 1Password account share that limit. Each token also has a limit of 1,000 reads per hour. See the [1Password rate limits](https://developer.1password.com/docs/service-accounts/rate-limits/) for details.

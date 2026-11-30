@@ -27,6 +27,7 @@ interface OnePasswordDependencies {
 
 export interface LoadedOnePasswordEnvironment {
   readonly variables: readonly SandpiperSecretMask[];
+  readonly readVariables: () => Promise<readonly SandpiperSecretMask[]>;
   readonly resolveSecret: (reference: string) => Promise<string>;
 }
 
@@ -72,16 +73,19 @@ async function connect(config: OnePasswordConfig, token: string, dependencies: O
     sdkTimeoutMs,
     '1Password service account authentication timed out.',
   );
-  const { variables } = await withTimeout(
-    withRedactedCause(
-      () => client.environments.getVariables(config.environmentId),
-      'Could not load the 1Password Environment. Check its ID and the service account permissions.',
-      token,
-    ),
-    sdkTimeoutMs,
-    'The 1Password Environment request timed out.',
-  );
-  return { client, variables };
+  const readVariables = async () => {
+    const { variables } = await withTimeout(
+      withRedactedCause(
+        () => client.environments.getVariables(config.environmentId),
+        'Could not load the 1Password Environment. Check its ID and the service account permissions.',
+        token,
+      ),
+      sdkTimeoutMs,
+      'The 1Password Environment request timed out.',
+    );
+    return variables;
+  };
+  return { client, readVariables, variables: await readVariables() };
 }
 
 export async function loadOnePasswordEnvironment(
@@ -93,12 +97,13 @@ export async function loadOnePasswordEnvironment(
     'Could not read the 1Password service account token. Check the Keychain service and unlock the login Keychain.',
   );
   if (!token) throw new Error('The 1Password service account token in the login Keychain is empty.');
-  const { client, variables } = await connect(config, token, dependencies).catch(async () => {
+  const { client, readVariables, variables } = await connect(config, token, dependencies).catch(async () => {
     await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
     return connect(config, token, dependencies);
   });
   return {
     variables,
+    readVariables,
     resolveSecret: (reference) =>
       withTimeout(client.secrets.resolve(reference), sdkTimeoutMs, 'The 1Password secret request timed out.'),
   };
