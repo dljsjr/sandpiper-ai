@@ -408,3 +408,11 @@ The four remaining end-to-end assertions are in `config-isolation-canary.e2e.tes
 `bun check` passed without warnings. The unit marker check found no new, removed, or changed paths among 9,147 entries at the top level of `$HOME` or in the two real agent directories. It excluded `sessions/` and `fling/` within the agent directories.
 
 The built CLI ran with a mock model and separate home, agent, and runtime directories. In print mode, a missing GitHub identity file produced one startup error on stderr and one model reply on stdout. In RPC mode, the same failure produced one error notice. All 25 stdout frames parsed as JSON, and stderr was empty. Both invocations exited with status 0.
+
+#### Review fixes
+
+`xsxwytws` shares the dispatch and reply step between Tattler's socket server and its test transport. The session test checks the sender's tool error and the receiver's outcome. Removing the receiver's report makes that test fail. If the receiver's reporter throws, the sender still gets one correlated error frame. It says the report failed without sharing the private cause. The server accepts the next message. The socket test checks both results.
+
+`mzoumzss` tests failing signing-key cleanup on quit and on token expiry. `tzokkpwn` lets editor tests distinguish stale state, locked tags, and other failures without comparing messages. It also gives the option and template errors typed fields. `zqqtyqwv` does the same for browser failures. The process manager's `spawn error` assertion stays: it checks buffered tool output that the model can read, not a separate user notice.
+
+After the review fixes, `bun check` passed with no warnings. `bun run test` passed 130 files and 1,089 tests on Bun in 28.13 s, including four expected failures. Node passed 11 files and 90 contract tests in 1.52 s. The final marker run passed 106 unit files and 966 tests in 4.75 s. It found no new, removed, or changed paths among 9,147 entries. The wording count did not change.
