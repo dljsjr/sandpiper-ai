@@ -1,6 +1,6 @@
 # Test-suite overhaul: work plan
 
-Status: agreed by the maintainer on 2026-12-02. Phases 1, 2 and 3 complete on 2026-12-03. Phase 4 in progress. Task: AGENT-347. Requirements: [prd.md](prd.md). Design: [sdd.md](sdd.md).
+Status: agreed by the maintainer on 2026-12-02. Phases 1, 2 and 3 complete on 2026-12-03. Phase 4 implemented and verified on 2026-12-03. Task: AGENT-347. Requirements: [prd.md](prd.md). Design: [sdd.md](sdd.md).
 
 ## Baseline
 
@@ -342,3 +342,29 @@ Only the parked Chorus test and the Phase 4 file `onepassword_bootstrap.test.ts`
 The fake Host fails tests for unscripted calls, even when the caller catches the error. The CLI entry points explicitly pass Tattler's production transport. The Keychain loader test injects SDK creation, and the prompt editor macro and its contract test live in the CLI package.
 
 `bun check` passed with no warnings. `bun run test` passed 116 files and 1,042 tests on Bun in 34.79 s, then 10 files and 86 contract tests on Node in 0.92 s. The unit lane passed 93 files and 900 tests in 9.58 s. Four of the Bun tests are expected failures that prove the fake detects unscripted calls. The before/after marker compared 9,430 paths and found no changes. Both built CLI entry points also passed a smoke run on Bun and Node with isolated directories.
+
+### Phase 4 (AGENT-351 and AGENT-356)
+
+`nnnmupsv` moves Sandpiper startup into `main(deps)`. `topqwtlx` does the same for the diagnostic and adds `--blocks`. It also removes the CLI and runtime spawns from the startup unit tests. `rkyklxzu` splits GitHub identity tests across the three lanes. No test uses a preload to replace a module. The two bundle shims still use `process`. Their main functions do not.
+
+`bun check` passed with no warnings. `bun run test` passed in 29.22 s on Bun and 1.46 s for the Node contract lane. Four of the Bun tests are expected failures that prove the fake detects unscripted calls. File times come from a separate Vitest JSON run. The wall time for the unit lane comes from `bun run test:unit`.
+
+| Measure                                         | After Phase 4               |
+| ----------------------------------------------- | --------------------------- |
+| Test files / tests on Bun                       | 120 / 1,059                 |
+| Summed file time / wall time (JSON run)         | 77.18 s / 37.04 s           |
+| Unit lane: files, tests, wall time              | 96 files, 938 tests, 4.73 s |
+| Contract lane: files and tests on both runtimes | 11 files, 88 tests          |
+| End-to-end lane: files, tests, summed time      | 13 files, 33 tests, 58.94 s |
+| Unit-lane process exceptions                    | 0                           |
+| Module replacement preloads                     | 0                           |
+
+The 13 prompt diagnostic tests took 0.48 s of file time. The 25 GitHub lifecycle tests took 0.84 s. The signed push and default profile cases took 1.96 s in the contract lane. The two child environment cases took 3.39 s in the end-to-end lane.
+
+The unit run compared 9,146 paths before and after. It found no new or changed files at the top level of `$HOME` or under either real agent directory. The check excluded `sessions/` and `fling/` within the agent directories.
+
+An offline install of the packed CLI passed on Bun 1.4.5 and Node 26.14.0, with isolated home, agent, runtime, and session directories. Bun used the installed launchers. Node ran the same bundles directly. The mock provider answered a print turn. `--version` printed Sandpiper 0.0.1 and Pi 1.7.0. The text after the block list matched the 5,585-character prompt from `--json`.
+
+RPC exercised session behavior in place of the terminal UI. On both runtimes, a prompt saved the first session. `new_session`, the RPC equivalent of `/new`, returned a new session ID and an empty transcript. A new process opened the old file with `--session`, recovered its ID and transcript, and answered another prompt.
+
+The session sandbox now stubs only `HOME`, for Pi's automatic `~/.agents/skills` scan. It restores the previous value on disposal. SDD D13 records this boundary and the upstream limitation. Sandpiper code still takes filesystem paths as parameters.
