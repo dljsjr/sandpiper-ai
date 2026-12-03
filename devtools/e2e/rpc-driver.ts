@@ -1,5 +1,5 @@
 // RPC-mode (`--mode rpc`) driver for multi-turn/stateful/streaming assertions. See
-// devtools/integration/README.md; the RPC grounding this driver was built against is archived in
+// devtools/e2e/README.md; the RPC grounding this driver was built against is archived in
 // .sandpiper/archive/agent-249-headless-cli-integration-harness-design.md.
 //
 // Framing note (docs/rpc.md): RPC mode uses strict JSONL with LF as the only record

@@ -4,7 +4,7 @@
 // VCS config neutralization, mock-provider pinning) is guaranteed by construction, not by
 // per-test discipline.
 //
-// See devtools/integration/README.md for the isolation rules and the postmortem on why an
+// See devtools/e2e/README.md for the isolation rules and the postmortem on why an
 // earlier, more elaborate network-interception layer was built, then torn down. The full design
 // record is .sandpiper/archive/agent-249-headless-cli-integration-harness-design.md. In short:
 // agent-dir isolation (below) was always the actual fix for the incident that motivated it, and
@@ -45,7 +45,7 @@ export interface IsolatedSpawnOptions {
    * incident this harness's dual-agent-dir-name isolation exists to contain (see the design
    * doc's "Incident log" section): no explicit pin, resolution left to pi's own defaults.
    * Used by the config-isolation containment canary
-   * (`config-isolation-canary.integration.test.ts`) -- that test's whole claim is that
+   * (`config-isolation-canary.e2e.test.ts`) -- that test's whole claim is that
    * correct isolation prevents a real completion even in this unpinned shape, not just when
    * a provider is explicitly pinned to the mock. `provider`/`model` are ignored when this is
    * true. */

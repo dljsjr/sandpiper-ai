@@ -1,5 +1,5 @@
 // Print-mode (`-p`) driver for one-shot prompt/stdout assertions. See
-// devtools/integration/README.md and AGENT-248 for the print-mode landmines this driver exists to
+// devtools/e2e/README.md and AGENT-248 for the print-mode landmines this driver exists to
 // handle by construction rather than per-test.
 
 import { spawnSync } from 'node:child_process';

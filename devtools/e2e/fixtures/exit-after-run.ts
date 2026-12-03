@@ -1,6 +1,6 @@
 // Ends the process with process.exit once the first run settles, skipping session_shutdown, the way
 // Pi's emergencyTerminalExit and uncaughtCrash do. Loaded via -e by
-// tattler-endpoint-cleanup.integration.test.ts.
+// tattler-endpoint-cleanup.e2e.test.ts.
 
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 

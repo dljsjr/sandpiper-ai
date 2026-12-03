@@ -17,7 +17,7 @@ import { startRpcSession } from './rpc-driver.js';
 
 const SMOKE_TIMEOUT_MS = 60_000;
 const repoRoot = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
-const SKILL_FIXTURE_DIR = join(repoRoot, 'devtools', 'integration', 'fixtures', 'rpc-skill-fixture');
+const SKILL_FIXTURE_DIR = join(repoRoot, 'devtools', 'e2e', 'fixtures', 'rpc-skill-fixture');
 
 describe('wave 1: workspace skill tool (AGENT-253)', () => {
   it(

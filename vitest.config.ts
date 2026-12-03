@@ -1,5 +1,7 @@
 import { configDefaults, defineConfig } from 'vitest/config';
 
+const laneSuffixes = ['contract', 'e2e'];
+
 export default defineConfig({
   test: {
     globals: false,
@@ -7,35 +9,24 @@ export default defineConfig({
     projects: [
       {
         test: {
-          name: 'legacy-root',
+          name: 'unit',
           include: ['**/*.test.ts'],
-          exclude: [
-            ...configDefaults.exclude,
-            'extensions/web-fetch/**',
-            'extensions/web-search/**',
-            'packages/core/**',
-          ],
+          exclude: [...configDefaults.exclude, ...laneSuffixes.map((suffix) => `**/*.${suffix}.test.ts`)],
+          testTimeout: 5_000,
         },
       },
       {
         test: {
-          name: 'web-fetch',
-          include: ['extensions/web-fetch/**/*.test.ts'],
+          name: 'contract',
+          include: ['**/*.contract.test.ts'],
           testTimeout: 15_000,
         },
       },
       {
         test: {
-          name: 'web-search',
-          include: ['extensions/web-search/**/*.test.ts'],
-          testTimeout: 15_000,
-        },
-      },
-      {
-        test: {
-          name: 'core',
-          include: ['packages/core/**/*.test.ts'],
-          testTimeout: 10_000,
+          name: 'e2e',
+          include: ['**/*.e2e.test.ts'],
+          testTimeout: 30_000,
         },
       },
     ],

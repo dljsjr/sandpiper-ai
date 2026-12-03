@@ -1,6 +1,6 @@
 // Two web_fetch renderers that need no browser: each returns a fixed page that names itself and
 // the URL it was asked for. Two, so the tool always offers a choice of renderer, whatever
-// browsers the machine has. Loaded via -e by web-fetch-render.integration.test.ts.
+// browsers the machine has. Loaded via -e by web-fetch-render.e2e.test.ts.
 
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 

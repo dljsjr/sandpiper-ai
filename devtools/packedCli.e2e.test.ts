@@ -277,9 +277,9 @@ export default function runtimeImportProbe(pi) {
       const proofPath = join(root, 'native-mcp-proof.json');
       writeFileSync(
         transportProbe,
-        readFileSync(join(repoRoot, 'devtools/integration/fixtures/native-mcp/transport-probe.ts')),
+        readFileSync(join(repoRoot, 'devtools/e2e/fixtures/native-mcp/transport-probe.ts')),
       );
-      writeFileSync(mockProvider, readFileSync(join(repoRoot, 'devtools/integration/mock-provider.ts')));
+      writeFileSync(mockProvider, readFileSync(join(repoRoot, 'devtools/e2e/mock-provider.ts')));
       mkdirSync(join(root, 'agent'), { recursive: true });
       writeFileSync(join(root, 'agent', 'settings.json'), JSON.stringify({ 'web-search': {} }));
       writeFileSync(join(root, 'agent', 'auth.json'), '{}');

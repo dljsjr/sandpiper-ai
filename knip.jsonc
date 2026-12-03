@@ -22,11 +22,11 @@
         "packages/cli/sandpiper_standalone.ts!",
         "packages/cli/sandpiper_system_prompt.ts!",
         // Test extensions are loaded by path in subprocesses rather than imported.
-        "devtools/integration/mock-provider.ts",
-        "devtools/integration/probe-tool.ts",
-        "devtools/integration/fixtures/native-mcp/transport-probe.ts",
-        "devtools/integration/fixtures/renderer-fixture.ts",
-        "devtools/integration/fixtures/exit-after-run.ts"
+        "devtools/e2e/mock-provider.ts",
+        "devtools/e2e/probe-tool.ts",
+        "devtools/e2e/fixtures/native-mcp/transport-probe.ts",
+        "devtools/e2e/fixtures/renderer-fixture.ts",
+        "devtools/e2e/fixtures/exit-after-run.ts"
       ],
       "project": ["packages/**/*.ts!", "extensions/**/*.ts!", "devtools/**/*.ts"]
     }

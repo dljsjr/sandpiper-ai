@@ -1,7 +1,8 @@
-# Headless CLI/RPC Integration Tests
+# Headless CLI and RPC End-to-End Tests
 
-The second validation lane alongside the unit suite (AGENT-249): tests driven through real
-`pi`/`sandpiper` process spawns instead of mocked extension APIs. Read the
+The end-to-end lane: tests that start real `pi` or `sandpiper` processes. Use this lane only for behavior that a real process alone shows, such as flag parsing, exit status, environment inheritance, and cleanup at process exit. Test everything else in the unit lane, through fakes and real Pi sessions in the test process. [Testing](../../docs/dev/testing.md) describes the lanes, and the test-suite overhaul plan (`.sandpiper/docs/specs/test-suite-overhaul/`) moves most of these files to the unit lane.
+
+Read the
 [postmortem](#postmortem-the-incident-and-the-network-deny-guard-that-was-built-then-torn-down)
 below before touching isolation code here. The original design record, with its grounding
 against Pi 0.84.0, is archived at
@@ -83,7 +84,7 @@ resolution ambiguity an explicit error, not a silent fallback. The guard was sca
 threat model that doesn't describe how pi actually behaves. What replaced it:
 
 - **Config isolation** (dual agent-dir names, always set) is the actual fix, proven directly by
-  [`config-isolation-canary.integration.test.ts`](./config-isolation-canary.integration.test.ts):
+  [`config-isolation-canary.e2e.test.ts`](./config-isolation-canary.e2e.test.ts):
   isolated, keyless, deliberately unpinned (the incident's exact shape) — hard error, no
   completion, confirmed.
 - **Explicit provider/model pinning**, relying on pi's own hard-error behavior for anything
@@ -98,16 +99,16 @@ against a threat that isn't real.
 
 ## Wave 1 coverage (AGENT-253)
 
-- [`wave1-skill.integration.test.ts`](./wave1-skill.integration.test.ts) — the `skill` tool,
+- [`wave1-skill.e2e.test.ts`](./wave1-skill.e2e.test.ts) — the `skill` tool,
   isolated. Real filesystem skill load from a self-contained fixture and a real
   not-found error case, both through a real spawned RPC session.
-- [`wave1-autotoon.integration.test.ts`](./wave1-autotoon.integration.test.ts) — autotoon,
+- [`wave1-autotoon.e2e.test.ts`](./wave1-autotoon.e2e.test.ts) — autotoon,
   isolated (a padded bash-tool JSON result) and combinatoric (autotoon transforming
   [`probe-tool.ts`](./probe-tool.ts)'s JSON result — the real cross-extension seam, since
   autotoon has no knowledge of what produced the JSON it's converting), plus a below-threshold
   case proving the `MIN_JSON_BYTES` cutoff (256 characters, despite the name) is real, not
   cosmetic.
-- [`wave1-compaction.integration.test.ts`](./wave1-compaction.integration.test.ts) — the
+- [`wave1-compaction.e2e.test.ts`](./wave1-compaction.e2e.test.ts) — the
   AGENT-237(e) payoff hypothesis: manual compaction and steer-message delivery driven headlessly
   against the mock provider, through Pi's real compaction and turn machinery. Building it found
   two things. Pi's default `compaction.keepRecentTokens` leaves a short scripted conversation
@@ -127,7 +128,7 @@ against a threat that isn't real.
 
 ## Renderer coverage (WEB-10)
 
-- [`web-fetch-render.integration.test.ts`](./web-fetch-render.integration.test.ts) — two renderers that
+- [`web-fetch-render.e2e.test.ts`](./web-fetch-render.e2e.test.ts) — two renderers that
   [`fixtures/renderer-fixture.ts`](./fixtures/renderer-fixture.ts) registers on the event bus reach
   `web_fetch` in a real session, and a call that names one is served by it. It also checks what the
   model is sent: the first request declares `web_fetch` with its `renderer` parameter,
@@ -155,7 +156,7 @@ asserts that every request holds the same single system message.
   not in source execution. AGENT-253 deferred a compiled-binary smoke test at that time.
   Compiled executable delivery is now retired. Test the current JavaScript bundles and packed
   installation through the [build workflows](../../docs/dev/build-workflows.md) and
-  [`packedCli.test.ts`](../packedCli.test.ts), rather than adding a compiled-binary lane.
+  [`packedCli.e2e.test.ts`](../packedCli.e2e.test.ts), rather than adding a compiled-binary lane.
 - **Not covered**: background processes and Tattler between two processes. Both were left out
   of wave 1. Background-process tests need real waits or a fake-timer design, and Tattler tests
   need the harness to run and correlate two isolated processes with distinct identities.

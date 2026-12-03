@@ -42,7 +42,7 @@ function assistantMessageEndCount(session: RpcSession): number {
   return session.events.filter(isAssistantMessageEnd).length;
 }
 
-/** Waits for the (0-indexed) Nth assistant message_end -- see mock-provider-scripting.test.ts
+/** Waits for the (0-indexed) Nth assistant message_end -- see mock-provider-scripting.e2e.test.ts
  * for why a bare predicate re-matches an already-seen event instead of advancing. */
 async function waitForAssistantMessageEnd(session: RpcSession, index: number, timeoutMs: number): Promise<RpcEvent> {
   await session.waitForEvent(() => assistantMessageEndCount(session) > index, timeoutMs);
