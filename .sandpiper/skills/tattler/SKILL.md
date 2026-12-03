@@ -63,7 +63,8 @@ Treat v0 as a same-host, live-session validation slice:
   pending inbox. Send ACK only after this step succeeds. If dispatch throws,
   send one `tattler.error.v0` frame with `error.code: "protocol-error"` and the
   incoming ID in `error.correlatedMessageId`. Report the cause in the receiving
-  session, not in the wire reply.
+  session, not in the wire reply. If the receiver cannot report the cause,
+  the reply tells the sender that the report also failed.
 - Use `socket.write(frame)` for client sends. v0 is newline-framed, not
   EOF-framed; `socket.end(frame)` can cause manual peers such as `nc` to close
   before they can reply.

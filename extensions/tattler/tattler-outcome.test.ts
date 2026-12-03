@@ -29,6 +29,10 @@ it('renders the tattler outcomes', () => {
       'Tattler socket error while dispatching message: delivery failed',
     ],
     [
+      { domain: 'tattler', kind: 'dispatch-report-failed', level: 'error' },
+      'Tattler could not dispatch the message or report the failure to the receiving session.',
+    ],
+    [
       {
         domain: 'tattler',
         kind: 'identity-file-skipped',

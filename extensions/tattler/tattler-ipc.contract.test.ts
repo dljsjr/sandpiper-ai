@@ -11,7 +11,9 @@ import {
   sendAgentMessage,
   sendPayloadFrame,
   shutdownTattlerServer,
+  type TattlerIpcRuntime,
 } from './tattler-ipc';
+import { renderTattlerOutcome } from './tattler-outcome.js';
 import { onChorusRoomDelivery, onChorusRoomPostReceived } from './tattler-pi-events';
 import {
   buildMessage,
@@ -56,7 +58,7 @@ function fakeRuntime(
 
 const openServers: Array<{ readonly server: net.Server; readonly socketPath: string }> = [];
 
-async function listen(runtime: ReturnType<typeof fakeRuntime>) {
+async function listen(runtime: TattlerIpcRuntime) {
   const socketPath = join(tmpdir(), `tattler-ipc-${crypto.randomUUID()}.sock`);
   const server = createServerWithNotificationSender(runtime);
   openServers.push({ server, socketPath });
@@ -177,6 +179,35 @@ describe('Tattler IPC payload frames', () => {
       messageId: message.id,
       cause: 'fixture dispatch failure',
     });
+  });
+
+  test('gives the sender a correlated ERR when the receiver cannot report the dispatch failure', async () => {
+    const reportDispatchFailure = vi.fn(() => {
+      throw new Error('fixture stale receiver context');
+    });
+    const dispatch = vi.fn().mockImplementationOnce(() => {
+      throw new Error('fixture dispatch failure');
+    });
+    const { socketPath, peer } = await listen({ ...fakeRuntime(), sendMessage: dispatch, reportDispatchFailure });
+    const dropped: TattlerAgentMessageV0 = buildMessage('tattler.agent-message.v0', {
+      from: 'Piper',
+      message: 'hello',
+    });
+    const rawReply = await sendRawLine(socketPath, serializeToJsonl(dropped).trimEnd());
+    expect(JSON.parse(rawReply)).toMatchObject({
+      format: 'tattler.error.v0',
+      error: {
+        code: 'protocol-error',
+        correlatedMessageId: dropped.id,
+        message: renderTattlerOutcome({ domain: 'tattler', kind: 'dispatch-report-failed', level: 'error' }),
+      },
+    });
+    expect(reportDispatchFailure).toHaveBeenCalledOnce();
+    const next: TattlerAgentMessageV0 = buildMessage('tattler.agent-message.v0', {
+      from: 'Piper',
+      message: 'still listening?',
+    });
+    await expect(sendAgentMessage(peer, next)).resolves.toEqual({ messageIdAck: next.id });
   });
 
   test('ACKs agent messages while busy and keeps them in the pending inbox instead of steering Pi', async () => {

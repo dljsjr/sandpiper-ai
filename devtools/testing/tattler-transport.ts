@@ -1,11 +1,16 @@
 import { writeFile } from 'node:fs/promises';
 import {
-  dispatchIncomingPayloadFrame,
+  dispatchAndReply,
   type SocketProbeResult,
   type TattlerIpcRuntime,
   type TattlerTransport,
 } from '../../extensions/tattler/tattler-ipc.js';
-import type { TattlerAgentMessageV0, TattlerIdentityV0 } from '../../extensions/tattler/tattler-protocol.js';
+import {
+  parseSendReplyLine,
+  serializeToJsonl,
+  type TattlerAgentMessageV0,
+  type TattlerIdentityV0,
+} from '../../extensions/tattler/tattler-protocol.js';
 
 /** Keeps protocol dispatch in-process and uses ordinary sandbox files for endpoint watches. */
 export function createTestTattlerTransport() {
@@ -35,8 +40,8 @@ export function createTestTattlerTransport() {
       sent.push({ peer, message });
       const runtime = endpoints.get(peer.socketPath);
       if (!runtime) throw new Error(`Unscripted Tattler endpoint: ${peer.socketPath}`);
-      dispatchIncomingPayloadFrame(runtime, message);
-      return { messageIdAck: message.id };
+      const reply = dispatchAndReply(runtime, message);
+      return parseSendReplyLine(message.id, serializeToJsonl(reply));
     },
   };
   return { transport, starts, closes, probes, probeResults, sent };

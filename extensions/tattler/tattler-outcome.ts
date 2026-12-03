@@ -13,6 +13,7 @@ export type TattlerOutcome = { readonly domain: 'tattler' } & (
     }
   | { readonly kind: 'endpoint-restore-failed'; readonly level: 'warning'; readonly cause: string }
   | { readonly kind: 'dispatch-failed'; readonly level: 'error'; readonly messageId: string; readonly cause: string }
+  | { readonly kind: 'dispatch-report-failed'; readonly level: 'error' }
   | {
       readonly kind: 'identity-file-skipped';
       readonly level: 'warning';
@@ -47,6 +48,8 @@ export function renderTattlerOutcome(outcome: TattlerOutcome): string {
       return `Tattler could not restore its endpoint: ${outcome.cause}`;
     case 'dispatch-failed':
       return `Tattler socket error while dispatching message: ${outcome.cause}`;
+    case 'dispatch-report-failed':
+      return 'Tattler could not dispatch the message or report the failure to the receiving session.';
     case 'identity-file-skipped':
       return `error processing identity file ${outcome.path} (skipping file): ${outcome.cause}`;
     case 'empty-message':

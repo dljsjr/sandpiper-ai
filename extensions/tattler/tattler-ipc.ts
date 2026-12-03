@@ -7,7 +7,7 @@ import {
   type TattlerPendingBatchCustomMessage,
   type TattlerPendingInbox,
 } from './tattler-inbox';
-import type { TattlerOutcome } from './tattler-outcome.js';
+import { renderTattlerOutcome, type TattlerOutcome } from './tattler-outcome.js';
 import { emitChorusRoomDelivery, emitChorusRoomPostReceived, type HasPiEventBus } from './tattler-pi-events';
 import {
   type ChorusRoomDeliveryV0,
@@ -24,7 +24,9 @@ import {
   SEND_ACK_TIMEOUT_MS,
   type SendAgentMessageResult,
   serializeToJsonl,
+  type TattlerAckV0,
   type TattlerAgentMessageV0,
+  type TattlerErrorV0,
   type TattlerIdentityV0,
   type TattlerIncomingPayloadFrame,
   type TattlerMessageId,
@@ -124,7 +126,7 @@ function sendAgentMessageBatch(sender: TattlerMessageSender, message: TattlerAge
   });
 }
 
-export function dispatchIncomingPayloadFrame(runtime: TattlerIpcRuntime, message: TattlerIncomingPayloadFrame): void {
+function dispatchIncomingPayloadFrame(runtime: TattlerIpcRuntime, message: TattlerIncomingPayloadFrame): void {
   switch (protocolFormat(message)) {
     case 'tattler.agent-message.v0': {
       const agentMessage = message as TattlerAgentMessageV0;
@@ -154,6 +156,30 @@ export function dispatchIncomingPayloadFrame(runtime: TattlerIpcRuntime, message
   }
 }
 
+export function dispatchAndReply(
+  runtime: TattlerIpcRuntime,
+  message: TattlerIncomingPayloadFrame,
+): TattlerAckV0 | TattlerErrorV0 {
+  try {
+    dispatchIncomingPayloadFrame(runtime, message);
+  } catch (error) {
+    try {
+      runtime.reportDispatchFailure?.({
+        domain: 'tattler',
+        kind: 'dispatch-failed',
+        level: 'error',
+        messageId: message.id,
+        cause: errorMessage(error),
+      });
+    } catch {
+      const reason = renderTattlerOutcome({ domain: 'tattler', kind: 'dispatch-report-failed', level: 'error' });
+      return createProtocolError(reason, message.id);
+    }
+    return createProtocolError('Tattler could not dispatch the message.', message.id);
+  }
+  return createAck(message.id);
+}
+
 async function serverHandler(socket: net.Socket, runtime: TattlerIpcRuntime): Promise<void> {
   socket.setEncoding('utf8');
   socket.on('error', () => {});
@@ -178,20 +204,7 @@ async function serverHandler(socket: net.Socket, runtime: TattlerIpcRuntime): Pr
       writeProtocolFrame(socket, createProtocolError(errorMessage(protocolErr), extractMessageId(frame)));
       return;
     }
-    try {
-      dispatchIncomingPayloadFrame(runtime, message);
-    } catch (dispatchErr) {
-      writeProtocolFrame(socket, createProtocolError('Tattler could not dispatch the message.', message.id));
-      runtime.reportDispatchFailure?.({
-        domain: 'tattler',
-        kind: 'dispatch-failed',
-        level: 'error',
-        messageId: message.id,
-        cause: errorMessage(dispatchErr),
-      });
-      return;
-    }
-    writeProtocolFrame(socket, createAck(message.id));
+    writeProtocolFrame(socket, dispatchAndReply(runtime, message));
   } finally {
     if (!socket.destroyed) {
       socket.end();

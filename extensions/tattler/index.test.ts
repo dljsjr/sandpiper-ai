@@ -103,6 +103,58 @@ it('lists another live peer, delivers to it by name and refuses a send to itself
   expect(peerModel.requests).toHaveLength(1);
 });
 
+it('reports a dispatch failure to the receiver and returns a tool error to the sender', async () => {
+  const box = await testSandbox();
+  const fixture = createTestTattlerTransport();
+  const failure = new Error('fixture could not deliver');
+  const receiver = await startTattler({
+    box,
+    fixture,
+    name: 'receiver',
+    transport: {
+      ...fixture.transport,
+      listen(path, runtime) {
+        return fixture.transport.listen(path, {
+          ...runtime,
+          sendMessage() {
+            throw failure;
+          },
+        });
+      },
+    },
+  });
+  const sender = await startTattler({
+    box,
+    fixture,
+    tools: ['send_peer_message'],
+    model: createModelScript(
+      { toolCall: 'send_peer_message', arguments: { id: 'receiver', message: 'hello' } },
+      { text: 'done' },
+    ),
+  });
+
+  await sender.proc.prompt('contact the receiver');
+
+  const messageId = fixture.sent[0]?.message.id;
+  expect(typeof messageId).toBe('string');
+  expect(sender.proc.toolResults()).toMatchObject([
+    {
+      toolName: 'send_peer_message',
+      isError: true,
+      result: { details: { domain: 'tattler', kind: 'send-failed', messageId } },
+    },
+  ]);
+  expect(receiver.outcomes).toEqual([
+    {
+      domain: 'tattler',
+      kind: 'dispatch-failed',
+      level: 'error',
+      messageId,
+      cause: failure.message,
+    },
+  ]);
+});
+
 it('refuses invalid messages without probing any peers', async () => {
   const model = createModelScript(
     { toolCall: 'send_peer_message', arguments: { id: 'peer', message: '   ' } },

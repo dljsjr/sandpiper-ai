@@ -103,6 +103,7 @@ These notes are the curated active summary for the Tattler v0 validation spike.
 - Acknowledgements (TAT-89). Tattler sends an ACK only after local dispatch.
   If dispatch throws, the sender receives a correlated ERR. The receiving
   session gets the cause as a notice, or on stderr in print and JSON modes.
+  If reporting fails, the sender's ERR says so without exposing the cause.
   Peer socket and close errors do not produce notices.
 - Ownership (TAT-87). Startup reuses its socket path only when the old socket
   refuses connections; otherwise it grows the short id. A name whose identity
