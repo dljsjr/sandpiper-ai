@@ -1,0 +1,5 @@
+language js
+
+or { `vi.mock($...)`, `vi.doMock($...)`, `mock.module($...)` } where {
+  register_diagnostic(span=$match, message="Tests do not replace modules. Pass a fake through an injected dependency.")
+}

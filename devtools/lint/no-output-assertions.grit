@@ -1,0 +1,5 @@
+language js
+
+or { `expect($subject.stdout)`, `expect($subject.stderr)` } where {
+  register_diagnostic(span=$match, message="Unit tests assert on outcomes, not on process output.")
+}

@@ -1,0 +1,5 @@
+language js
+
+`vi.spyOn(console, $method)` where {
+  register_diagnostic(span=$match, message="Tests do not spy on the console. Assert on the reported outcome.")
+}
