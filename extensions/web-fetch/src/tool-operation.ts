@@ -1,3 +1,4 @@
+import { errorMessage } from '../../../packages/core/src/utils.js';
 import type { createFetchPipeline } from './pipeline.js';
 import { NO_RENDERER } from './render.js';
 import type {
@@ -8,6 +9,7 @@ import type {
   WebFetchFilterSpec,
   WebFetchResult,
 } from './types.js';
+import { renderWebFetchOutcome, type WebFetchOutcome } from './web-fetch-outcome.js';
 
 export interface WebFetchToolInput {
   readonly url: string;
@@ -25,17 +27,19 @@ interface TextContent {
   readonly text: string;
 }
 
-export interface WebFetchToolDetails extends Record<string, unknown> {
+interface FetchedPageDetails {
   readonly url: string;
   readonly title?: string;
   readonly llmsTxt?: LlmsTxtProbeResult;
   readonly filter?: WebFetchFilterDetails;
-  readonly error?: string;
 }
+
+export type WebFetchToolDetails = FetchedPageDetails | WebFetchOutcome;
 
 export interface WebFetchToolResult {
   readonly content: TextContent[];
   readonly details: WebFetchToolDetails;
+  readonly isError?: true;
 }
 
 export interface WebFetchToolDependencies {
@@ -115,10 +119,6 @@ function namedRenderer(input: WebFetchToolInput): string | undefined {
   return input.renderer === undefined || input.renderer === NO_RENDERER ? undefined : input.renderer;
 }
 
-function wantsRendering(input: WebFetchToolInput): boolean {
-  return input.render === true || namedRenderer(input) !== undefined;
-}
-
 /**
  * The adapter for a call. Nothing is chosen on the caller's behalf: the render switch means the
  * only renderer, and with several loaded the call has to name one.
@@ -126,24 +126,25 @@ function wantsRendering(input: WebFetchToolInput): boolean {
 function selectAdapter(
   adapter: FetchAdapter,
   input: WebFetchToolInput,
-  dependencies: WebFetchToolDependencies,
-): FetchAdapter {
-  if (!wantsRendering(input)) return adapter;
-
-  const renderAdapters = dependencies.renderAdapters ?? new Map<string, FetchAdapter>();
-  const loaded = [...renderAdapters.keys()].join(', ');
-  if (renderAdapters.size === 0) throw new Error('rendering is not available because no renderer is loaded');
-
+  renderAdapters: WebFetchToolDependencies['renderAdapters'],
+): { readonly adapter: FetchAdapter; readonly render: boolean } | { readonly failure: WebFetchOutcome } {
   const named = namedRenderer(input);
+  if (input.render !== true && named === undefined) return { adapter, render: false };
+  const common = { domain: 'web-fetch', level: 'error', url: input.url } as const;
+  if (!renderAdapters?.size) return { failure: { ...common, kind: 'renderer-unavailable' } };
   if (named === undefined) {
     const [only, ...others] = renderAdapters.values();
-    if (only && others.length === 0) return only;
-    throw new Error(`several renderers are loaded. Set renderer to one of: ${loaded}`);
+    if (only && others.length === 0) return { adapter: only, render: true };
+    return { failure: { ...common, kind: 'renderer-ambiguous', loaded: [...renderAdapters.keys()] } };
   }
-
   const selected = renderAdapters.get(named);
-  if (!selected) throw new Error(`renderer "${named}" is not loaded. Loaded: ${loaded}`);
-  return selected;
+  if (!selected)
+    return { failure: { ...common, kind: 'renderer-unknown', renderer: named, loaded: [...renderAdapters.keys()] } };
+  return { adapter: selected, render: true };
+}
+
+function toolFailure(outcome: WebFetchOutcome): WebFetchToolResult {
+  return { content: [{ type: 'text', text: renderWebFetchOutcome(outcome) }], details: outcome, isError: true };
 }
 
 export async function executeWebFetchTool(
@@ -151,12 +152,14 @@ export async function executeWebFetchTool(
   input: WebFetchToolInput,
   dependencies: WebFetchToolDependencies,
 ): Promise<WebFetchToolResult> {
+  const selected = selectAdapter(adapter, input, dependencies.renderAdapters);
+  if ('failure' in selected) return toolFailure(selected.failure);
   try {
-    const result = await dependencies.fetchAndExtract(selectAdapter(adapter, input, dependencies), input.url, {
+    const result = await dependencies.fetchAndExtract(selected.adapter, input.url, {
       filter: input.filter,
       followLinks: input.followLinks,
       signal: dependencies.signal,
-      ...(wantsRendering(input) ? { render: true } : {}),
+      ...(selected.render ? { render: true } : {}),
     });
 
     return {
@@ -169,10 +172,12 @@ export async function executeWebFetchTool(
       },
     };
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    return {
-      content: [{ type: 'text', text: `Failed to fetch ${input.url}: ${message}` }],
-      details: { url: input.url, error: message },
-    };
+    return toolFailure({
+      domain: 'web-fetch',
+      kind: 'fetch-failed',
+      level: 'error',
+      url: input.url,
+      cause: errorMessage(error),
+    });
   }
 }

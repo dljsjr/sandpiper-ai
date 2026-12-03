@@ -7,6 +7,7 @@ import {
 import { Text } from '@earendil-works/pi-tui';
 import { NO_RENDERER } from './render.js';
 import type { WebFetchToolDetails, WebFetchToolInput } from './tool-operation.js';
+import { renderWebFetchOutcome } from './web-fetch-outcome.js';
 
 type WebFetchRenderColor = 'accent' | 'error' | 'muted' | 'success' | 'toolOutput' | 'toolTitle';
 
@@ -58,8 +59,8 @@ export function formatWebFetchRenderResult(
 ): string {
   const output = textOutput(result);
 
-  if (result.details.error) {
-    return `\n${theme.fg('error', output || result.details.error)}`;
+  if ('domain' in result.details) {
+    return `\n${theme.fg('error', output || renderWebFetchOutcome(result.details))}`;
   }
 
   if (options.isPartial) {

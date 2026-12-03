@@ -6,6 +6,39 @@ import init from './index.js';
 import type { executeWebSearchTool } from './tool-operation.js';
 import type { SearchAdapter } from './types.js';
 
+it('delivers a failed web_search result to the model with its error flag', async () => {
+  const box = await testSandbox();
+  const query = 'fixture query';
+  const model = createModelScript({ toolCall: 'web_search', arguments: { query } }, { text: 'done' });
+  const adapter: SearchAdapter = {
+    name: 'fixture',
+    search: async () => {
+      throw new Error('fixture search failure');
+    },
+  };
+  const { host } = createTestHost();
+  const proc = await testSession(box, model, {
+    tools: ['web_search'],
+    extensions: [(pi) => init(pi, { adapter, agentDir: box.agentDir, host })],
+  });
+  await proc.prompt('search');
+  expect(proc.toolResults()[0]).toMatchObject({
+    toolName: 'web_search',
+    isError: true,
+    result: {
+      details: {
+        domain: 'web-search',
+        kind: 'search-failed',
+        level: 'error',
+        query,
+        provider: 'fixture',
+        cause: 'fixture search failure',
+      },
+    },
+  });
+  expect(model.requests[1]?.messages.find(({ role }) => role === 'toolResult')).toMatchObject({ isError: true });
+});
+
 it.each([false, true])(
   'selects the adapter only on first use unless one is injected (injected: %s)',
   async (injected) => {

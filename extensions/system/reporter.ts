@@ -2,6 +2,8 @@ import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { type GitHubOutcome, renderGitHubOutcome } from '../github/github-outcome.js';
 import { type OnePasswordOutcome, renderOnePasswordOutcome } from '../onepassword/onepassword-outcome.js';
 import { renderTattlerOutcome, type TattlerOutcome } from '../tattler/tattler-outcome.js';
+import { renderWebFetchOutcome, type WebFetchOutcome } from '../web-fetch/src/web-fetch-outcome.js';
+import { renderWebSearchOutcome, type WebSearchOutcome } from '../web-search/src/web-search-outcome.js';
 import { type BackgroundProcessOutcome, renderBackgroundProcessOutcome } from './background-process-outcome.js';
 import { type DeferredToolOutcome, renderDeferredToolOutcome } from './deferred-tool-outcome.js';
 import { type IdentityOutcome, renderIdentityOutcome } from './identity-outcome.js';
@@ -14,7 +16,9 @@ export type Outcome =
   | TattlerOutcome
   | PromptOutcome
   | DeferredToolOutcome
-  | BackgroundProcessOutcome;
+  | BackgroundProcessOutcome
+  | WebFetchOutcome
+  | WebSearchOutcome;
 
 export interface Reporter {
   report(ctx: ExtensionContext | undefined, outcome: Outcome): void;
@@ -36,6 +40,10 @@ function renderOutcome(outcome: Outcome): string {
       return renderDeferredToolOutcome(outcome);
     case 'background-process':
       return renderBackgroundProcessOutcome(outcome);
+    case 'web-fetch':
+      return renderWebFetchOutcome(outcome);
+    case 'web-search':
+      return renderWebSearchOutcome(outcome);
   }
 }
 

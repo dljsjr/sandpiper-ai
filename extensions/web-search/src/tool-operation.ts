@@ -4,7 +4,9 @@
  * Mirrors web-fetch's tool-operation.ts shape.
  */
 
+import { errorMessage } from '../../../packages/core/src/utils.js';
 import type { SearchAdapter, SearchResultItem } from './types.js';
+import { renderWebSearchOutcome, type WebSearchOutcome } from './web-search-outcome.js';
 
 export interface WebSearchToolInput {
   readonly query: string;
@@ -17,16 +19,18 @@ interface TextContent {
   readonly text: string;
 }
 
-export interface WebSearchToolDetails extends Record<string, unknown> {
+interface SearchResultDetails {
   readonly query: string;
   readonly provider: string;
   readonly resultCount: number;
-  readonly error?: string;
 }
+
+export type WebSearchToolDetails = SearchResultDetails | WebSearchOutcome;
 
 export interface WebSearchToolResult {
   readonly content: TextContent[];
   readonly details: WebSearchToolDetails;
+  readonly isError?: true;
 }
 
 /** Render results as a compact, agent-friendly numbered list. */
@@ -64,10 +68,14 @@ export async function executeWebSearchTool(
       },
     };
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    return {
-      content: [{ type: 'text', text: `Search failed for "${input.query}": ${message}` }],
-      details: { query: input.query, provider: adapter.name, resultCount: 0, error: message },
+    const outcome: WebSearchOutcome = {
+      domain: 'web-search',
+      kind: 'search-failed',
+      level: 'error',
+      query: input.query,
+      provider: adapter.name,
+      cause: errorMessage(error),
     };
+    return { content: [{ type: 'text', text: renderWebSearchOutcome(outcome) }], details: outcome, isError: true };
   }
 }

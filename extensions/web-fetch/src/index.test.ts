@@ -44,6 +44,26 @@ async function open(renderers: readonly WebFetchRenderer[], ...script: ScriptSte
   return { proc, adapter, executeWebFetchTool };
 }
 
+it('delivers a failed web_fetch result to the model with its error flag', async () => {
+  const box = await testSandbox();
+  const model = createModelScript({ toolCall: tool, arguments: { url } }, { text: 'done' });
+  const fetchAndExtract = async () => {
+    throw new Error('fixture fetch failure');
+  };
+  const { host } = createTestHost();
+  const proc = await testSession(box, model, {
+    tools: [tool],
+    extensions: [(pi) => init(pi, { fetchAndExtract, host })],
+  });
+  await proc.prompt('fetch');
+  expect(proc.toolResults()[0]).toMatchObject({
+    toolName: tool,
+    isError: true,
+    result: { details: { domain: 'web-fetch', kind: 'fetch-failed', url } },
+  });
+  expect(model.requests[1]?.messages.find(({ role }) => role === 'toolResult')).toMatchObject({ isError: true });
+});
+
 const filters: readonly JsonObject[] = [
   { type: WebFetchFilterType.CssSelector, selector: '.article' },
   { type: WebFetchFilterType.MarkdownSection, heading: 'Usage', level: 2 },

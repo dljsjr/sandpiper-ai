@@ -270,7 +270,7 @@ describe('executeWebFetchTool', () => {
 
     expect(output.content[0]?.text).not.toContain('<additional_content>');
     expect(output.content[0]?.text).not.toContain('llms.txt');
-    expect(output.details.llmsTxt).toBe(llmsTxt);
+    expect(output.details).toMatchObject({ llmsTxt });
   });
 
   it('returns fetch failures as text results with error details', async () => {
@@ -280,9 +280,15 @@ describe('executeWebFetchTool', () => {
 
     const output = await executeWebFetchTool(createAdapter(), { url: 'https://example.com' }, { fetchAndExtract });
 
-    expect(output).toEqual({
-      content: [{ type: 'text', text: 'Failed to fetch https://example.com: network down' }],
-      details: { url: 'https://example.com', error: 'network down' },
+    expect(output).toMatchObject({
+      isError: true,
+      details: {
+        domain: 'web-fetch',
+        kind: 'fetch-failed',
+        level: 'error',
+        url: 'https://example.com',
+        cause: 'network down',
+      },
     });
   });
 
@@ -370,9 +376,10 @@ describe('executeWebFetchTool', () => {
     );
 
     expect(fetchAndExtract).not.toHaveBeenCalled();
-    expect(output.content[0]?.text).toBe(
-      'Failed to fetch https://example.com/app: several renderers are loaded. Set renderer to one of: lightpanda, obscura',
-    );
+    expect(output).toMatchObject({
+      isError: true,
+      details: { kind: 'renderer-ambiguous', loaded: ['lightpanda', 'obscura'] },
+    });
   });
 
   it('names the loaded renderers when the call names one that is not loaded', async () => {
@@ -385,9 +392,10 @@ describe('executeWebFetchTool', () => {
     );
 
     expect(fetchAndExtract).not.toHaveBeenCalled();
-    expect(output.content[0]?.text).toBe(
-      'Failed to fetch https://example.com/app: renderer "chrome" is not loaded. Loaded: lightpanda, obscura',
-    );
+    expect(output).toMatchObject({
+      isError: true,
+      details: { kind: 'renderer-unknown', renderer: 'chrome', loaded: ['lightpanda', 'obscura'] },
+    });
   });
 
   it('explains that no renderer is loaded when rendering is requested without one', async () => {
@@ -400,9 +408,6 @@ describe('executeWebFetchTool', () => {
     );
 
     expect(fetchAndExtract).not.toHaveBeenCalled();
-    expect(output.content[0]?.text).toBe(
-      'Failed to fetch https://example.com/app: rendering is not available because no renderer is loaded',
-    );
-    expect(output.details.error).toBeDefined();
+    expect(output).toMatchObject({ isError: true, details: { kind: 'renderer-unavailable' } });
   });
 });
