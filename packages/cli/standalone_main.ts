@@ -1,7 +1,8 @@
 import type { InlineExtension } from '@earendil-works/pi-coding-agent';
 import type { OnePasswordStartup } from '../../extensions/onepassword/startup.js';
-import { createReporter } from '../../extensions/system/reporter.js';
+import { createReporter, type Reporter } from '../../extensions/system/reporter.js';
 import type { TattlerTransport } from '../../extensions/tattler/tattler-ipc.js';
+import type { TattlerRuntimeDirWarning } from '../../extensions/tattler/tattler-outcome.js';
 import type { Host } from '../core/src/host.js';
 import type { OutputPort } from './cli_output.js';
 import { type CliStartupFailure, reportStartupFailure, startupFailure } from './cli_startup_failure.js';
@@ -32,7 +33,7 @@ export interface StandaloneDeps {
   readonly bootstrapOnePassword: typeof bootstrapOnePassword;
   readonly createExtensionFactories: (deps: SandpiperExtensionDeps) => Promise<InlineExtension[]>;
   readonly tattlerTransport: TattlerTransport;
-  readonly resolveTattlerRuntimeDir: (warn: (message: string) => void) => Promise<string | undefined>;
+  readonly resolveTattlerRuntimeDir: (warn: (outcome: TattlerRuntimeDirWarning) => void) => Promise<string | undefined>;
 }
 
 type Startup =
@@ -40,7 +41,7 @@ type Startup =
   | { readonly kind: 'version'; readonly sandpiper: string; readonly pi: string }
   | { readonly kind: 'ready'; readonly run: () => Promise<number> };
 
-function warnAtSessionStart(message: string, output: OutputPort): InlineExtension {
+function warnAtSessionStart(reporter: Reporter, outcome: TattlerRuntimeDirWarning): InlineExtension {
   let reported = false;
   return {
     name: 'sandpiper-startup-warning',
@@ -48,8 +49,7 @@ function warnAtSessionStart(message: string, output: OutputPort): InlineExtensio
       pi.on('session_start', (_event, ctx) => {
         if (reported) return;
         reported = true;
-        if (ctx.hasUI) ctx.ui.notify(message, 'warning');
-        else output.writeStderr(message);
+        reporter.report(ctx, outcome);
       });
     },
   };
@@ -87,9 +87,9 @@ async function prepare(deps: StandaloneDeps): Promise<Startup> {
     }
   }
 
-  let tattlerWarning: string | undefined;
-  const tattlerRuntimeDir = await deps.resolveTattlerRuntimeDir((message) => {
-    tattlerWarning = message;
+  let tattlerWarning: TattlerRuntimeDirWarning | undefined;
+  const tattlerRuntimeDir = await deps.resolveTattlerRuntimeDir((outcome) => {
+    tattlerWarning = outcome;
   });
   const extensionFactories = await deps.createExtensionFactories({
     host,
@@ -100,7 +100,7 @@ async function prepare(deps: StandaloneDeps): Promise<Startup> {
     promptChangeDiffDir: host.env.HOME,
     reporter,
   });
-  if (tattlerWarning !== undefined) extensionFactories.push(warnAtSessionStart(tattlerWarning, output));
+  if (tattlerWarning !== undefined) extensionFactories.push(warnAtSessionStart(reporter, tattlerWarning));
   return { kind: 'ready', run: () => pi.main(args, { extensionFactories }) };
 }
 

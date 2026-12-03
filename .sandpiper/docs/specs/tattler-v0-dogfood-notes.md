@@ -100,10 +100,14 @@ These notes are the curated active summary for the Tattler v0 validation spike.
   lookup. The server closes a connection that sends nothing for 10 seconds,
   and cuts error texts to 400 characters so replies fit the 2048-byte reply
   limit.
+- Acknowledgements (TAT-89). Tattler sends an ACK only after local dispatch.
+  If dispatch throws, the sender receives a correlated ERR. The receiving
+  session gets the cause as a notice, or on stderr in print and JSON modes.
+  Peer socket and close errors do not produce notices.
 - Ownership (TAT-87). Startup reuses its socket path only when the old socket
   refuses connections; otherwise it grows the short id. A name whose identity
   file names another live session's socket stays with that session: the new
-  session uses `session:<shortId>` and logs a warning, and the chosen name stays
+  session uses `session:<shortId>` and reports a warning. The chosen name stays
   stored for a later start. Names that sanitize to the same file name count as
   the same name, and a name that sanitizes to nothing (such as `..`) is not
   used. The identity file is written to a temporary file and renamed into

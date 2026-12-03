@@ -70,7 +70,10 @@ export function createNeutralCapabilityExtensionFactories(
   ];
   if (tattlerRuntimeDir !== undefined) {
     factories.push(
-      inlineExtension('tattler', createTattlerExtension(host, tattlerRuntimeDir, options.tattlerTransport)),
+      inlineExtension(
+        'tattler',
+        createTattlerExtension(host, tattlerRuntimeDir, options.tattlerTransport, options.reporter),
+      ),
     );
   }
   return factories;

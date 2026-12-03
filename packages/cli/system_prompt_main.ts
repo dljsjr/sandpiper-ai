@@ -1,5 +1,7 @@
 import type { OnePasswordStartup } from '../../extensions/onepassword/startup.js';
+import { createReporter } from '../../extensions/system/reporter.js';
 import type { TattlerTransport } from '../../extensions/tattler/tattler-ipc.js';
+import type { TattlerRuntimeDirWarning } from '../../extensions/tattler/tattler-outcome.js';
 import type { Host } from '../core/src/host.js';
 import type { OutputPort } from './cli_output.js';
 import { reportStartupFailure, startupFailure } from './cli_startup_failure.js';
@@ -19,7 +21,7 @@ export interface SystemPromptDeps {
   readonly loadPi: () => Promise<Pick<typeof import('@earendil-works/pi-coding-agent'), 'getAgentDir'>>;
   readonly onePassword: OnePasswordStartup;
   readonly tattlerTransport: TattlerTransport;
-  readonly resolveTattlerRuntimeDir: (warn: (message: string) => void) => Promise<string | undefined>;
+  readonly resolveTattlerRuntimeDir: (warn: (outcome: TattlerRuntimeDirWarning) => void) => Promise<string | undefined>;
   readonly renderSystemPrompt: (options: SystemPromptDiagnosticOptions) => Promise<SystemPromptDiagnosticResult>;
   readonly runPromptEditor: (command: Pick<PromptEditorCommand, 'args' | 'cwd' | 'agentDir'>) => Promise<void>;
 }
@@ -70,7 +72,8 @@ export async function main(deps: SystemPromptDeps): Promise<number> {
       await deps.runPromptEditor({ args, cwd: host.cwd, agentDir });
       return 0;
     }
-    const tattlerRuntimeDir = await deps.resolveTattlerRuntimeDir(output.writeStderr);
+    const reporter = createReporter(output.writeStderr);
+    const tattlerRuntimeDir = await deps.resolveTattlerRuntimeDir((outcome) => reporter.report(undefined, outcome));
     const result = await deps.renderSystemPrompt({
       args,
       cwd: host.cwd,

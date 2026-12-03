@@ -26,7 +26,8 @@ it('lists identity files only for peers with a confirmed live socket', async () 
         : ('refused' as const),
   );
 
-  const peers = await listPeerSockets(runtimeDir, own, probeSocket);
+  const { peers, warnings } = await listPeerSockets(runtimeDir, own, probeSocket);
+  expect(warnings).toEqual([]);
 
   expect(peers.map(({ name }) => name)).toEqual(['alive']);
   expect(probeSocket.mock.calls.map(([path]) => path).sort()).toEqual([...paths.values()].sort());

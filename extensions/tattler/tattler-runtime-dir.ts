@@ -3,6 +3,7 @@ import { basename, join } from 'node:path';
 import sanitize from 'sanitize-filename';
 import type { Host } from '../../packages/core/src/host.js';
 import { errorMessage, isRecord } from '../../packages/core/src/utils.js';
+import type { TattlerRuntimeDirWarning } from './tattler-outcome.js';
 
 // runtime directory constants
 const TATTLER_RUNTIME_NAMESPACE_ENV_KEY = 'TATTLER_RUNTIME_NAMESPACE';
@@ -121,7 +122,7 @@ async function existingDirectory(path: string | undefined): Promise<string> {
 export async function resolveTattlerRuntimeDir(
   host: Pick<Host, 'env' | 'platform' | 'tmpDir'>,
   paths: { readonly processTitle: string; readonly userRunDir: string | undefined; readonly fallbackTmpDir: string },
-  reportUnavailable: (message: string) => void,
+  reportUnavailable: (outcome: TattlerRuntimeDirWarning) => void,
 ): Promise<string | undefined> {
   try {
     const base = await firstDefined([
@@ -134,9 +135,12 @@ export async function resolveTattlerRuntimeDir(
     await mkdir(runtimeDir, { recursive: true, mode: 0o700 });
     return runtimeDir;
   } catch (error) {
-    reportUnavailable(
-      `couldn't obtain usable runtime directory, Tattler will be unavailable for this agent session: ${errorMessage(error)}`,
-    );
+    reportUnavailable({
+      domain: 'tattler',
+      kind: 'runtime-dir-unavailable',
+      level: 'warning',
+      cause: errorMessage(error),
+    });
   }
 }
 //#endregion

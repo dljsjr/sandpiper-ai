@@ -59,9 +59,11 @@ Treat v0 as a same-host, live-session validation slice:
 - Current agent-authored wire type: `tattler.agent-message.v0`.
 - Current protocol-generated wire types: `tattler.ack.v0` and
   `tattler.error.v0`.
-- ACK means the receiver parsed and accepted the inbound frame for local
-  delivery. Do not let post-ACK local notification behavior produce a second
-  protocol response for the same frame.
+- ACK means the receiver parsed the frame and handed it to the session or its
+  pending inbox. Send ACK only after this step succeeds. If dispatch throws,
+  send one `tattler.error.v0` frame with `error.code: "protocol-error"` and the
+  incoming ID in `error.correlatedMessageId`. Report the cause in the receiving
+  session, not in the wire reply.
 - Use `socket.write(frame)` for client sends. v0 is newline-framed, not
   EOF-framed; `socket.end(frame)` can cause manual peers such as `nc` to close
   before they can reply.
@@ -85,7 +87,8 @@ paths, or ACK/ERR framing independent of the tool layer.
 Useful cases to re-test after changes:
 
 - liveness probe: empty EOF should be a no-op;
-- valid `tattler.agent-message.v0` should return correlated ACK;
+- after local delivery or queueing, valid `tattler.agent-message.v0` returns a correlated ACK;
+- a dispatch failure returns a correlated ERR instead of an ACK;
 - malformed JSON or unsupported `format` should return correlated ERR when an
   id can be extracted;
 - silent-but-open peer should timeout rather than hanging;

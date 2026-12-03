@@ -91,9 +91,10 @@ async function sendRawLine(socketPath: string, line: string): Promise<string> {
   try {
     socket.connect(socketPath);
     await once(socket, 'connect');
-    const replyLine = readReplyLine(socket);
     socket.write(`${line}\n`);
-    return await replyLine;
+    let reply = '';
+    for await (const chunk of socket) reply += chunk;
+    return reply.trimEnd();
   } finally {
     socket.destroy();
   }
@@ -147,6 +148,32 @@ describe('Tattler IPC payload frames', () => {
     expect(runtime.notifications[0]?.message.content).toContain('<tattler_inbox pending="1" visibility="hidden">');
     expect(runtime.notifications[0]?.message.content).toContain('<message from="Piper"');
     expect(runtime.notifications[0]?.options).toEqual({ triggerTurn: true, deliverAs: 'steer' });
+  });
+
+  test('returns a correlated ERR and reports a failed dispatch instead of acknowledging it', async () => {
+    const reportDispatchFailure = vi.fn();
+    const runtime = {
+      ...fakeRuntime(),
+      reportDispatchFailure,
+      sendMessage() {
+        throw new Error('fixture dispatch failure');
+      },
+    };
+    const { socketPath } = await listen(runtime);
+    const message: TattlerAgentMessageV0 = buildMessage('tattler.agent-message.v0', { from: 'Piper', message: 'hello' });
+    const reply = await sendRawLine(socketPath, serializeToJsonl(message).trimEnd());
+
+    expect(JSON.parse(reply)).toMatchObject({
+      format: 'tattler.error.v0',
+      error: { code: 'protocol-error', correlatedMessageId: message.id, message: expect.any(String) },
+    });
+    expect(reportDispatchFailure).toHaveBeenCalledExactlyOnceWith({
+      domain: 'tattler',
+      kind: 'dispatch-failed',
+      level: 'error',
+      messageId: message.id,
+      cause: 'fixture dispatch failure',
+    });
   });
 
   test('ACKs agent messages while busy and keeps them in the pending inbox instead of steering Pi', async () => {

@@ -85,7 +85,7 @@ it('reports an invalid agent directory argument before resolving startup paths',
 it('reports an unavailable Tattler runtime once at first session start, not before a session', async () => {
   const { deps, run } = invocation([]);
   deps.resolveTattlerRuntimeDir.mockImplementation(async (warn) => {
-    warn('runtime directory unavailable');
+    warn({ domain: 'tattler', kind: 'runtime-dir-unavailable', level: 'warning', cause: 'fixture directory failure' });
     return undefined;
   });
   const box = await createSandbox();

@@ -7,6 +7,7 @@ import {
   type TattlerPendingBatchCustomMessage,
   type TattlerPendingInbox,
 } from './tattler-inbox';
+import type { TattlerOutcome } from './tattler-outcome.js';
 import { emitChorusRoomDelivery, emitChorusRoomPostReceived, type HasPiEventBus } from './tattler-pi-events';
 import {
   type ChorusRoomDeliveryV0,
@@ -77,6 +78,7 @@ export type TattlerIpcRuntime = TattlerMessageSender &
     isIdle?(): boolean;
     persistPendingInboxSnapshot?(): void;
     notifyPendingInbox?(): void;
+    reportDispatchFailure?(outcome: Extract<TattlerOutcome, { kind: 'dispatch-failed' }>): void;
     /** How long a connection may stay silent before the server closes it. Default 10 s. */
     readonly idleTimeoutMs?: number;
   };
@@ -122,73 +124,74 @@ function sendAgentMessageBatch(sender: TattlerMessageSender, message: TattlerAge
   });
 }
 
-export function dispatchIncomingPayloadFrame(
-  runtime: TattlerIpcRuntime | undefined,
-  message: TattlerIncomingPayloadFrame,
-): void {
-  if (!runtime) {
-    return;
-  }
-
-  try {
-    switch (protocolFormat(message)) {
-      case 'tattler.agent-message.v0': {
-        const agentMessage = message as TattlerAgentMessageV0;
-        if (runtime.pendingInbox && runtime.isIdle?.() === false) {
-          const wasEmpty = runtime.pendingInbox.counts().total === 0;
-          const enqueueResult = runtime.pendingInbox.enqueueAgentMessage(agentMessage);
-          if (enqueueResult.accepted) {
-            runtime.persistPendingInboxSnapshot?.();
-            if (wasEmpty) {
-              runtime.notifyPendingInbox?.();
-            }
+export function dispatchIncomingPayloadFrame(runtime: TattlerIpcRuntime, message: TattlerIncomingPayloadFrame): void {
+  switch (protocolFormat(message)) {
+    case 'tattler.agent-message.v0': {
+      const agentMessage = message as TattlerAgentMessageV0;
+      if (runtime.pendingInbox && runtime.isIdle?.() === false) {
+        const wasEmpty = runtime.pendingInbox.counts().total === 0;
+        const enqueueResult = runtime.pendingInbox.enqueueAgentMessage(agentMessage);
+        if (enqueueResult.accepted) {
+          runtime.persistPendingInboxSnapshot?.();
+          if (wasEmpty) {
+            runtime.notifyPendingInbox?.();
           }
-          return;
         }
-
-        sendAgentMessageBatch(runtime, agentMessage);
         return;
       }
 
-      case 'chorus.room-post.v0':
-        emitChorusRoomPostReceived(runtime, message as ChorusRoomPostV0);
-        return;
-
-      case 'chorus.room-delivery.v0':
-        emitChorusRoomDelivery(runtime, message as ChorusRoomDeliveryV0);
-        return;
-    }
-  } catch (dispatchErr) {
-    console.error('Tattler socket error while dispatching message: ', dispatchErr);
-  }
-}
-
-async function serverHandler(socket: net.Socket, runtime?: TattlerIpcRuntime): Promise<void> {
-  socket.setEncoding('utf8');
-  socket.on('error', (err) => {
-    console.error('Tattler socket error while receiving message: ', err);
-  });
-  // A client that connects and sends nothing would otherwise hold the connection forever.
-  socket.setTimeout(runtime?.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS, () => socket.destroy());
-
-  try {
-    const line = await readIncomingFrameLine(socket);
-    if (line === undefined) {
+      sendAgentMessageBatch(runtime, agentMessage);
       return;
     }
 
-    const frame = parseProtocolJsonLine(line);
-    const correlatedMessageId = extractMessageId(frame);
+    case 'chorus.room-post.v0':
+      emitChorusRoomPostReceived(runtime, message as ChorusRoomPostV0);
+      return;
 
+    case 'chorus.room-delivery.v0':
+      emitChorusRoomDelivery(runtime, message as ChorusRoomDeliveryV0);
+      return;
+  }
+}
+
+async function serverHandler(socket: net.Socket, runtime: TattlerIpcRuntime): Promise<void> {
+  socket.setEncoding('utf8');
+  socket.on('error', () => {});
+  // A client that connects and sends nothing would otherwise hold the connection forever.
+  socket.setTimeout(runtime.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS, () => socket.destroy());
+
+  try {
+    let frame: unknown;
     try {
-      const message = parseIncomingPayloadFrame(frame);
-      writeProtocolFrame(socket, createAck(message.id));
-      dispatchIncomingPayloadFrame(runtime, message);
-    } catch (protocolErr) {
-      writeProtocolFrame(socket, createProtocolError(errorMessage(protocolErr), correlatedMessageId));
+      const line = await readIncomingFrameLine(socket);
+      if (line === undefined) return;
+      frame = parseProtocolJsonLine(line);
+    } catch (receiveErr) {
+      writeProtocolFrame(socket, createProtocolError(errorMessage(receiveErr)));
+      return;
     }
-  } catch (receiveErr) {
-    writeProtocolFrame(socket, createProtocolError(errorMessage(receiveErr)));
+
+    let message: TattlerIncomingPayloadFrame;
+    try {
+      message = parseIncomingPayloadFrame(frame);
+    } catch (protocolErr) {
+      writeProtocolFrame(socket, createProtocolError(errorMessage(protocolErr), extractMessageId(frame)));
+      return;
+    }
+    try {
+      dispatchIncomingPayloadFrame(runtime, message);
+    } catch (dispatchErr) {
+      writeProtocolFrame(socket, createProtocolError('Tattler could not dispatch the message.', message.id));
+      runtime.reportDispatchFailure?.({
+        domain: 'tattler',
+        kind: 'dispatch-failed',
+        level: 'error',
+        messageId: message.id,
+        cause: errorMessage(dispatchErr),
+      });
+      return;
+    }
+    writeProtocolFrame(socket, createAck(message.id));
   } finally {
     if (!socket.destroyed) {
       socket.end();
@@ -218,8 +221,7 @@ const SERVER_CLOSE_TIMEOUT_MS = 2_000;
  * Close a Tattler server without letting a lingering peer connection stall
  * the caller forever: net.Server.close() only fires its callback once every
  * accepted connection has fully closed, so destroy tracked connections
- * first and timebox the close as a belt. Swallows a close timeout (logged)
- * — shutdown must proceed to socket-file cleanup regardless.
+ * first and bound the wait so shutdown can proceed to socket-file cleanup.
  */
 export async function shutdownTattlerServer(
   server: net.Server,
@@ -228,15 +230,11 @@ export async function shutdownTattlerServer(
   for (const socket of serverConnections.get(server) ?? []) {
     socket.destroy();
   }
-  try {
-    await withTimeout(
-      new Promise<void>((resolve) => server.close(() => resolve())),
-      timeoutMs,
-      'Timed out waiting for the Tattler server to close',
-    );
-  } catch (closeErr) {
-    console.error('Tattler server did not close cleanly during shutdown: ', closeErr);
-  }
+  await withTimeout(
+    new Promise<void>((resolve) => server.close(() => resolve())),
+    timeoutMs,
+    'Timed out waiting for the Tattler server to close',
+  ).catch(() => {});
 }
 
 async function readIncomingFrameLine(socket: net.Socket): Promise<string | undefined> {

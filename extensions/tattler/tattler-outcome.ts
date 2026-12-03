@@ -30,6 +30,8 @@ export type TattlerOutcome = { readonly domain: 'tattler' } & (
   | { readonly kind: 'send-failed'; readonly level: 'error'; readonly messageId: string; readonly cause: string }
 );
 
+export type TattlerRuntimeDirWarning = Extract<TattlerOutcome, { kind: 'runtime-dir-unavailable' }>;
+
 export function renderTattlerOutcome(outcome: TattlerOutcome): string {
   switch (outcome.kind) {
     case 'runtime-dir-unavailable':

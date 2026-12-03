@@ -75,7 +75,10 @@ async function promptWithPeerDelivery(
   const { transport } = createTestTattlerTransport();
   const { host } = createTestHost();
   const proc = await startProcess(box, model, {
-    extensions: [createTattlerExtension(host, box.runtimeDir, transport), probe(transport.sendAgentMessage)],
+    extensions: [
+      createTattlerExtension(host, box.runtimeDir, transport, { report: () => {} }),
+      probe(transport.sendAgentMessage),
+    ],
   });
   onTestFinished(() => proc.dispose());
   expect(await readdir(box.runtimeDir)).toContainEqual(expect.stringMatching(/\.sock$/));

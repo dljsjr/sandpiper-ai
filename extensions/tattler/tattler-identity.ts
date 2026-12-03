@@ -3,14 +3,18 @@ import { lstat, readdir, readFile, rename, stat, unlink, writeFile } from 'node:
 import { basename, extname, join, normalize } from 'node:path';
 import sanitize from 'sanitize-filename';
 import type { Host } from '../../packages/core/src/host.js';
+import { errorMessage, isRecord } from '../../packages/core/src/utils.js';
 import type { probeSocket as nodeProbeSocket } from './tattler-ipc';
-import { buildMessage, type MessageProps, serializeToJsonl, type TattlerIdentityV0 } from './tattler-protocol';
+import type { TattlerOutcome } from './tattler-outcome.js';
+import { buildMessage, serializeToJsonl, type TattlerIdentityV0 } from './tattler-protocol';
 import { checkRuntimeDir } from './tattler-runtime-dir';
+
+type SkippedIdentityFile = Extract<TattlerOutcome, { kind: 'identity-file-skipped' }>;
 
 async function identityFromIdFile(
   identityFile: string,
   probeSocket: typeof nodeProbeSocket,
-): Promise<TattlerIdentityV0 | undefined> {
+): Promise<TattlerIdentityV0 | SkippedIdentityFile | undefined> {
   const fileStat = await stat(identityFile, { throwIfNoEntry: false });
   if (!fileStat) {
     return;
@@ -20,19 +24,23 @@ async function identityFromIdFile(
     const fromJson: unknown = JSON.parse(await readFile(identityFile, { encoding: 'utf8' }));
 
     if (
-      fromJson &&
-      typeof fromJson === 'object' &&
-      Object.hasOwn(fromJson, 'name') &&
-      Object.hasOwn(fromJson, 'socketPath') &&
-      Object.hasOwn(fromJson, 'shortId')
-    ) {
-      const jsonMessageProps = fromJson as MessageProps<'tattler.identity.v0', TattlerIdentityV0>;
-      if ((await probeSocket(jsonMessageProps.socketPath)) === 'alive') {
-        return buildMessage('tattler.identity.v0', jsonMessageProps);
-      }
-    }
+      !isRecord(fromJson) ||
+      typeof fromJson.name !== 'string' ||
+      typeof fromJson.socketPath !== 'string' ||
+      typeof fromJson.shortId !== 'string'
+    )
+      throw new Error('Invalid Tattler identity file');
+    const { name, socketPath, shortId } = fromJson;
+    if ((await probeSocket(socketPath)) === 'alive')
+      return buildMessage('tattler.identity.v0', { name, socketPath, shortId });
   } catch (err) {
-    console.warn(`error processing identity file ${identityFile} (skipping file): `, err);
+    return {
+      domain: 'tattler',
+      kind: 'identity-file-skipped',
+      level: 'warning',
+      path: identityFile,
+      cause: errorMessage(err),
+    };
   }
 }
 
@@ -54,12 +62,10 @@ export async function listPeerSockets(
   tattlerRuntimeDir: string,
   ownIdentity: TattlerIdentityV0,
   probeSocket: typeof nodeProbeSocket,
-): Promise<TattlerIdentityV0[]> {
-  if (!(await checkRuntimeDir(tattlerRuntimeDir))) {
-    return [];
-  }
-
-  const livePeers: TattlerIdentityV0[] = [];
+): Promise<{ readonly peers: TattlerIdentityV0[]; readonly warnings: SkippedIdentityFile[] }> {
+  const peers: TattlerIdentityV0[] = [];
+  const warnings: SkippedIdentityFile[] = [];
+  if (!(await checkRuntimeDir(tattlerRuntimeDir))) return { peers, warnings };
 
   const socketFiles = new Set<string>();
   const identityFiles = new Set<string>();
@@ -76,20 +82,21 @@ export async function listPeerSockets(
 
   for (const idFile of identityFiles) {
     const id = await identityFromIdFile(idFile, probeSocket);
-    if (id && normalize(id.socketPath) !== ownIdentity.socketPath) {
+    if (!id) continue;
+    if ('kind' in id) {
+      warnings.push(id);
+    } else if (normalize(id.socketPath) !== ownIdentity.socketPath) {
       socketFiles.delete(id.socketPath);
-      livePeers.push(id);
+      peers.push(id);
     }
   }
 
   for (const socketPath of socketFiles) {
     const id = await identityFromSocket(socketPath, probeSocket);
-    if (id) {
-      livePeers.push(id);
-    }
+    if (id) peers.push(id);
   }
 
-  return livePeers;
+  return { peers, warnings };
 }
 
 export interface SweepDeadEndpointsOptions {

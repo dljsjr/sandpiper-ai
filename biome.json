@@ -156,10 +156,7 @@
         "!**/test-output-buffer.ts",
         "!extensions/chorus.ts",
         "!extensions/chorus/chorus-runtime.ts",
-        "!extensions/system/prompt-contributions.ts",
-        "!extensions/tattler/index.ts",
-        "!extensions/tattler/tattler-identity.ts",
-        "!extensions/tattler/tattler-ipc.ts"
+        "!extensions/system/prompt-contributions.ts"
       ],
       "plugins": ["./devtools/lint/no-console.grit"]
     },

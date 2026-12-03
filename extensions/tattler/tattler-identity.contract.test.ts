@@ -90,7 +90,7 @@ describe('listPeerSockets', () => {
       socketPath: own,
     });
 
-    const peers = await listPeerSockets(dir, ownIdentity, probeSocket);
+    const { peers } = await listPeerSockets(dir, ownIdentity, probeSocket);
 
     expect(peers.map((p) => p.name)).toEqual(['them']);
   });

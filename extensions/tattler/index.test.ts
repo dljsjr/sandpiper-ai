@@ -4,16 +4,19 @@ import { expect, it, vi } from 'vitest';
 import { createModelScript, type Sandbox } from '../../devtools/testing/session-harness.js';
 import { createTestTattlerTransport } from '../../devtools/testing/tattler-transport.js';
 import { createTestHost } from '../../devtools/testing/test-host.js';
+import { createTestReporter } from '../../devtools/testing/test-reporter.js';
 import { testSandbox, testSession } from '../../devtools/testing/test-session.js';
 import { createTattlerExtension } from './index.js';
+import type { TattlerTransport } from './tattler-ipc.js';
 import { type HasPiEventBus, requestOwnIdentity } from './tattler-pi-events.js';
-import { MAX_MESSAGE_BYTES, TATTLER_ID_ENTRY_KEY } from './tattler-protocol.js';
+import { MAX_MESSAGE_BYTES, MAX_PROTOCOL_REQUEST_BYTES, TATTLER_ID_ENTRY_KEY } from './tattler-protocol.js';
 
 async function startTattler(options: {
   box: Sandbox;
   fixture?: ReturnType<typeof createTestTattlerTransport>;
   fake?: ReturnType<typeof createTestHost>;
   model?: ReturnType<typeof createModelScript>;
+  transport?: TattlerTransport;
   name?: string;
   session?: 'new-file' | { open: string };
   tools?: string[];
@@ -26,13 +29,15 @@ async function startTattler(options: {
     model = createModelScript(),
     session,
     tools,
+    transport = fixture.transport,
   } = options;
+  const { reporter, outcomes } = createTestReporter();
   let bus: HasPiEventBus | undefined;
   const proc = await testSession(box, model, {
     session,
     flags: { 'tattler-id': name },
     extensions: [
-      createTattlerExtension(fake.host, box.runtimeDir, fixture.transport),
+      createTattlerExtension(fake.host, box.runtimeDir, transport, reporter),
       (pi) => {
         bus = { events: pi.events };
       },
@@ -43,7 +48,7 @@ async function startTattler(options: {
     if (!bus) throw new Error('Missing Tattler event bus');
     return requestOwnIdentity(bus);
   };
-  return { proc, fake, fixture, ownIdentity };
+  return { proc, fake, fixture, ownIdentity, outcomes };
 }
 
 it('registers its messaging tools as deferred', async () => {
@@ -56,6 +61,8 @@ it('registers its messaging tools as deferred', async () => {
 it('lists another live peer, delivers to it by name and refuses a send to itself', async () => {
   const box = await testSandbox();
   const fixture = createTestTattlerTransport();
+  const malformed = join(box.runtimeDir, 'broken.id');
+  writeFileSync(malformed, '!');
   const peerModel = createModelScript({ text: 'received' });
   const peer = await startTattler({ box, fixture, name: 'peer', model: peerModel });
   const sender = await startTattler({
@@ -75,6 +82,7 @@ it('lists another live peer, delivers to it by name and refuses a send to itself
   expect(sender.proc.toolResults().map(({ isError }) => isError)).toEqual([false, false, true]);
   expect(sender.proc.toolResults()[0]?.result.details).toMatchObject({
     peerSockets: [expect.objectContaining({ name: 'peer', socketPath: peerIdentity.socketPath })],
+    warnings: [{ domain: 'tattler', kind: 'identity-file-skipped', level: 'warning', path: malformed }],
   });
   expect(fixture.sent).toEqual([
     {
@@ -82,7 +90,16 @@ it('lists another live peer, delivers to it by name and refuses a send to itself
       message: expect.objectContaining({ message: 'fixture message', from: 'agent' }),
     },
   ]);
-  expect(sender.proc.toolResults()[1]?.result.details).toEqual({ messageIdAck: fixture.sent[0]?.message.id });
+  expect(sender.proc.toolResults()[1]?.result.details).toMatchObject({
+    messageIdAck: fixture.sent[0]?.message.id,
+    warnings: [{ kind: 'identity-file-skipped', path: malformed }],
+  });
+  expect(sender.proc.toolResults()[2]?.result.details).toMatchObject({
+    domain: 'tattler',
+    kind: 'peer-unavailable',
+    peerId: 'agent',
+    warnings: [{ kind: 'identity-file-skipped', path: malformed }],
+  });
   expect(peerModel.requests).toHaveLength(1);
 });
 
@@ -95,7 +112,14 @@ it('refuses invalid messages without probing any peers', async () => {
   );
   const { proc, fixture } = await startTattler({ box: await testSandbox(), model, tools: ['send_peer_message'] });
   await proc.prompt('try invalid sends');
-  expect(proc.toolResults().map(({ isError }) => isError)).toEqual([true, true, true]);
+  expect(proc.toolResults().map(({ isError, result }) => ({ isError, details: result.details }))).toMatchObject([
+    { isError: true, details: { domain: 'tattler', kind: 'empty-message' } },
+    {
+      isError: true,
+      details: { domain: 'tattler', kind: 'message-too-large', bytes: MAX_MESSAGE_BYTES + 1, limit: MAX_MESSAGE_BYTES },
+    },
+    { isError: true, details: { domain: 'tattler', kind: 'frame-too-large', limit: MAX_PROTOCOL_REQUEST_BYTES } },
+  ]);
   expect(fixture.probes).toEqual([]);
   expect(fixture.sent).toEqual([]);
 });
@@ -136,6 +160,9 @@ it('keeps both endpoints independent when two factories claim the same name in o
   const owner = await live.ownIdentity();
   const fallback = await other.ownIdentity();
   expect(fallback.name).toBe(`session:${fallback.shortId}`);
+  expect(other.outcomes).toEqual([
+    { domain: 'tattler', kind: 'name-fallback', level: 'warning', name: 'chosen', fallback: fallback.name },
+  ]);
   expect(JSON.parse(readFileSync(join(box.runtimeDir, 'chosen.id'), 'utf8'))).toMatchObject({
     socketPath: owner.socketPath,
   });
@@ -145,6 +172,49 @@ it('keeps both endpoints independent when two factories claim the same name in o
   expect(live.fixture.closes).toEqual([owner.socketPath]);
   await expect(live.fixture.transport.probeSocket(fallback.socketPath)).resolves.toBe('alive');
   expect(existsSync(fallback.socketPath)).toBe(true);
+});
+
+it('reports one unavailable outcome with all failed listen attempts', async () => {
+  const box = await testSandbox();
+  const fixture = createTestTattlerTransport();
+  const listen = vi.fn<TattlerTransport['listen']>().mockRejectedValue(new Error('fixture bind failure'));
+  const { proc, outcomes } = await startTattler({ box, fixture, transport: { ...fixture.transport, listen } });
+  expect(listen.mock.calls.length).toBeGreaterThan(1);
+  expect(outcomes).toEqual([
+    {
+      domain: 'tattler',
+      kind: 'unavailable',
+      level: 'error',
+      attempts: listen.mock.calls.map(([socketPath]) => ({ socketPath, cause: 'fixture bind failure' })),
+    },
+  ]);
+  expect(proc.session.getToolDefinition('send_peer_message')).toBeUndefined();
+});
+
+it('reports a failed endpoint repair through the active session context', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  try {
+    const box = await testSandbox();
+    const fixture = createTestTattlerTransport();
+    const listen = vi.fn(fixture.transport.listen);
+    const { proc, ownIdentity, outcomes } = await startTattler({
+      box,
+      fixture,
+      transport: { ...fixture.transport, listen },
+    });
+    const own = await ownIdentity();
+    listen.mockRejectedValueOnce(new Error('fixture repair failure'));
+    unlinkSync(own.socketPath);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.waitFor(() =>
+      expect(outcomes).toEqual([
+        { domain: 'tattler', kind: 'endpoint-restore-failed', level: 'warning', cause: 'fixture repair failure' },
+      ]),
+    );
+    await proc.dispose();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('replaces a stale identity file but never removes it after a peer took ownership', async () => {

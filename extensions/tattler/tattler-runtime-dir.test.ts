@@ -47,5 +47,10 @@ it('uses the provided fallback on Linux when the per-user directory is unavailab
   expect(await resolveTattlerRuntimeDir(host, paths, warn)).toBe(join(fallbackTmpDir, 'sandpiper-fixture'));
   expect(warn).not.toHaveBeenCalled();
   expect(await resolveTattlerRuntimeDir(host, { ...paths, fallbackTmpDir: paths.userRunDir }, warn)).toBeUndefined();
-  expect(warn).toHaveBeenCalledOnce();
+  expect(warn).toHaveBeenCalledExactlyOnceWith({
+    domain: 'tattler',
+    kind: 'runtime-dir-unavailable',
+    level: 'warning',
+    cause: expect.any(String),
+  });
 });

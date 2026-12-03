@@ -9,7 +9,8 @@ import { StringEnum } from '@earendil-works/pi-ai';
 import type { CustomEntry, ExtensionAPI, ExtensionContext, ExtensionFactory } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
 import type { Host } from '../../packages/core/src/host.js';
-import { sessionShortIdGenerator } from '../../packages/core/src/utils.js';
+import { errorMessage, sessionShortIdGenerator } from '../../packages/core/src/utils.js';
+import type { Reporter } from '../system/reporter.js';
 import {
   identityFilePathFor,
   isIdentityFileHeldByLivePeer,
@@ -23,6 +24,7 @@ import { registerTattlerPendingInboxHooks } from './tattler-inbox-hooks';
 import { createTattlerPendingInboxSnapshot, restoreTattlerPendingInboxFromSession } from './tattler-inbox-persistence';
 import { registerTattlerPendingBatchRenderer } from './tattler-inbox-renderer';
 import type { TattlerListener, TattlerTransport } from './tattler-ipc';
+import { renderTattlerOutcome, type TattlerOutcome } from './tattler-outcome.js';
 import { createTattlerPendingInboxNotifier, trackAgentRun } from './tattler-pending-cue';
 import { onListPeersRequest, onOwnIdentityRequest, onTattlerPendingMessageQueueRequest } from './tattler-pi-events';
 import {
@@ -75,24 +77,18 @@ function registerListPeersTool(
     description: 'List other agent peers with live sockets, which means they are candidates for receiving messages',
     parameters: Type.Object({}),
     async execute(_toolCallId, _params, _signal, _onUpdate, _ctx) {
-      const peerSockets = await listPeerSockets(tattlerRuntimeDir, ownIdentity, probeSocket);
+      const { peers: peerSockets, warnings } = await listPeerSockets(tattlerRuntimeDir, ownIdentity, probeSocket);
       const thisSession = `This session: ${ownIdentity.name} [shortId: ${ownIdentity.shortId}]`;
-      if (peerSockets.length === 0) {
-        return {
-          content: [{ type: 'text', text: `${thisSession}\nNo active peers available` }],
-          details: { peers: [] },
-        };
-      }
-
-      const lines = peerSockets.map((peer) => {
-        return `- ${peer.name}         [shortId: ${peer.shortId}]`;
-      });
-
-      const resultText = `${thisSession}\nPeers:\n${lines.join('\n')}`;
-
+      const list =
+        peerSockets.length === 0
+          ? 'No active peers available'
+          : `Peers:\n${peerSockets.map((peer) => `- ${peer.name}         [shortId: ${peer.shortId}]`).join('\n')}`;
       return {
-        content: [{ type: 'text', text: resultText }],
-        details: { peerSockets },
+        content: [{ type: 'text', text: [thisSession, list, ...warnings.map(renderTattlerOutcome)].join('\n') }],
+        details: {
+          ...(peerSockets.length === 0 ? { peers: [] } : { peerSockets }),
+          ...(warnings.length === 0 ? {} : { warnings }),
+        },
       };
     },
   });
@@ -137,19 +133,18 @@ function registerSendMessageTool(
       }),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, _ctx) {
-      const refuse = (errMessage: string) => ({
-        content: [{ type: 'text' as const, text: errMessage }],
-        isError: true,
-        details: { error: errMessage },
-      });
       if (params.message.trim() === '') {
-        return refuse('Message is empty');
+        return sendFailure({ domain: 'tattler', kind: 'empty-message', level: 'error' });
       }
       const messageLength = Buffer.byteLength(params.message, 'utf8');
       if (messageLength > MAX_MESSAGE_BYTES) {
-        return refuse(
-          `Message length ${messageLength} bytes > ${MAX_MESSAGE_BYTES} bytes (maximum allowed message size)`,
-        );
+        return sendFailure({
+          domain: 'tattler',
+          kind: 'message-too-large',
+          level: 'error',
+          bytes: messageLength,
+          limit: MAX_MESSAGE_BYTES,
+        });
       }
 
       // TODO(TAT-7) shortId is a local session locator, not a stable agent identity. Useful for v0, replace it
@@ -162,34 +157,53 @@ function registerSendMessageTool(
       // can still produce a frame the peer rejects with an uncorrelated error.
       const frameLength = Buffer.byteLength(serializeToJsonl(message), 'utf8');
       if (frameLength > MAX_PROTOCOL_REQUEST_BYTES) {
-        return refuse(
-          `Message frame ${frameLength} bytes > ${MAX_PROTOCOL_REQUEST_BYTES} bytes once encoded; quotes, backslashes, and line breaks count double. Shorten the message.`,
-        );
+        return sendFailure({
+          domain: 'tattler',
+          kind: 'frame-too-large',
+          level: 'error',
+          bytes: frameLength,
+          limit: MAX_PROTOCOL_REQUEST_BYTES,
+        });
       }
 
       const addressType = (params.addressType || 'name') as keyof TattlerIdentityV0;
       // TODO: don't probe for live sockets every single time we send a message; this could add significant latency.
       // fine for initial dogfooding though.
-      const peer = (await listPeerSockets(tattlerRuntimeDir, ownIdentity, probeSocket)).find(
-        (peer) => Object.hasOwn(peer, addressType) && peer[addressType] === params.id,
-      );
+      const { peers, warnings } = await listPeerSockets(tattlerRuntimeDir, ownIdentity, probeSocket);
+      const peer = peers.find((peer) => Object.hasOwn(peer, addressType) && peer[addressType] === params.id);
       if (!peer) {
-        return refuse(`No live peer with id ${params.id} to receive message`);
+        return sendFailure(
+          { domain: 'tattler', kind: 'peer-unavailable', level: 'error', peerId: params.id },
+          warnings,
+        );
       }
 
       try {
         const sendResult: SendAgentMessageResult = await sendAgentMessage(peer, message);
         const deliveredText = `Message ${sendResult.messageIdAck} delivered to ${peer.name}. This confirms delivery only; any reply from ${peer.name} arrives as a separate message.`;
         return {
-          content: [{ type: 'text', text: deliveredText }],
-          details: sendResult,
+          content: [{ type: 'text', text: [deliveredText, ...warnings.map(renderTattlerOutcome)].join('\n') }],
+          details: { ...sendResult, ...(warnings.length === 0 ? {} : { warnings }) },
         };
       } catch (sendErr) {
-        const errMessage = `Error sending message ${message.id}: ${sendErr}`;
-        return { content: [{ type: 'text', text: errMessage }], isError: true, details: { error: errMessage } };
+        return sendFailure(
+          { domain: 'tattler', kind: 'send-failed', level: 'error', messageId: message.id, cause: String(sendErr) },
+          warnings,
+        );
       }
     },
   });
+}
+
+function sendFailure(
+  outcome: Extract<TattlerOutcome, { level: 'error' }>,
+  warnings: readonly Extract<TattlerOutcome, { kind: 'identity-file-skipped' }>[] = [],
+) {
+  return {
+    content: [{ type: 'text' as const, text: [outcome, ...warnings].map(renderTattlerOutcome).join('\n') }],
+    details: { ...outcome, ...(warnings.length === 0 ? {} : { warnings }) },
+    isError: true,
+  };
 }
 //#endregion
 
@@ -201,6 +215,7 @@ export function createTattlerExtension(
   host: Pick<Host, 'onExit' | 'now' | 'pid'>,
   tattlerRuntimeDir: string,
   transport: TattlerTransport,
+  reporter: Reporter,
 ): ExtensionFactory {
   let server: TattlerListener | undefined;
   let ownEndpoint: OwnEndpoint | undefined;
@@ -226,7 +241,7 @@ export function createTattlerExtension(
 
   return function register(pi: ExtensionAPI) {
     const pendingInbox = createTattlerPendingInbox();
-    let activeContext: Pick<ExtensionContext, 'isIdle'> | undefined;
+    let activeContext: ExtensionContext | undefined;
     const pendingInboxNotifier = createTattlerPendingInboxNotifier(
       pi,
       () => pendingInbox.counts().total,
@@ -260,6 +275,9 @@ is used to resume an existing session.
         isIdle: () => activeContext?.isIdle() ?? true,
         persistPendingInboxSnapshot,
         notifyPendingInbox,
+        reportDispatchFailure(outcome) {
+          if (activeContext) reporter.report(activeContext, outcome);
+        },
       });
 
     // Restores the identity file if it is missing, and listens again if the socket file is gone. A
@@ -296,7 +314,14 @@ is used to resume an existing session.
             await writeIdentityFile(identityFile, ownIdentity, host);
           }
         } catch (watchErr) {
-          console.warn('Tattler could not restore its endpoint: ', watchErr);
+          if (activeContext && ownEndpoint === endpoint) {
+            reporter.report(activeContext, {
+              domain: 'tattler',
+              kind: 'endpoint-restore-failed',
+              level: 'warning',
+              cause: errorMessage(watchErr),
+            });
+          }
         } finally {
           checking = false;
         }
@@ -335,6 +360,7 @@ is used to resume an existing session.
           ? (existingTattlerId as CustomEntry<string>).data
           : flagTattlerId;
 
+      const attempts: Array<{ socketPath: string; cause: string }> = [];
       for (const shortId of sessionShortIdGenerator(sessionUuid)) {
         const socketPath = normalize(join(tattlerRuntimeDir, `${shortId}.sock`));
         // A socket file that refuses connections is dead: unlink it and reuse the path. Anything
@@ -360,12 +386,12 @@ is used to resume an existing session.
           }
           break;
         } catch (netErr) {
-          console.warn(`error creating UDS IPC server at ${socketPath}: `, netErr);
+          attempts.push({ socketPath, cause: errorMessage(netErr) });
         }
       }
 
       if (!server) {
-        console.error("Couldn't create IPC server, Tattler will be unavailable for this agent session");
+        reporter.report(ctx, { domain: 'tattler', kind: 'unavailable', level: 'error', attempts });
         return;
       }
       const endpoint: OwnEndpoint = { socketPath: ownIdentity.socketPath };
@@ -386,7 +412,13 @@ is used to resume an existing session.
         (await isIdentityFileHeldByLivePeer(identityFile, ownIdentity.socketPath, probeSocket))
       ) {
         const defaultName = `session:${ownIdentity.shortId}`;
-        console.warn(`Tattler name "${ownIdentity.name}" is in use or unusable; this session uses ${defaultName}`);
+        reporter.report(ctx, {
+          domain: 'tattler',
+          kind: 'name-fallback',
+          level: 'warning',
+          name: ownIdentity.name,
+          fallback: defaultName,
+        });
         ownIdentity = buildMessage('tattler.identity.v0', {
           name: defaultName,
           shortId: ownIdentity.shortId,
@@ -400,7 +432,7 @@ is used to resume an existing session.
       watchEndpoint(endpoint, (await stat(endpoint.socketPath)).ino);
 
       eventResponderUnsubscribers = [
-        onListPeersRequest(pi, () => listPeerSockets(tattlerRuntimeDir, ownIdentity, probeSocket)),
+        onListPeersRequest(pi, async () => (await listPeerSockets(tattlerRuntimeDir, ownIdentity, probeSocket)).peers),
         onOwnIdentityRequest(pi, () => ownIdentity),
         onTattlerPendingMessageQueueRequest(pi, (message) => {
           if (activeContext?.isIdle() !== false) {
