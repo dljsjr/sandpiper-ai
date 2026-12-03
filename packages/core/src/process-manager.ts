@@ -173,8 +173,9 @@ export class ManagedProcess {
       this.stderrBuffer.append(data);
     });
 
+    // Bun passes an undefined signal where Node passes null, for example when the command cannot start.
     proc.on('close', (code, signal) => {
-      void this.settle(code, signal);
+      void this.settle(code, signal ?? null);
     });
 
     // A spawn failure emits 'error' and then 'close' with the negative error number, so 'close' alone reports the exit.
