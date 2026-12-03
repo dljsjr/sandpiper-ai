@@ -4,10 +4,14 @@ import { describe, expect, it, vi } from 'vitest';
 import { createModelScript, runPrint } from '../../devtools/testing/session-harness.js';
 import { createTestChild, createTestHost } from '../../devtools/testing/test-host.js';
 import { testSandbox, testSession } from '../../devtools/testing/test-session.js';
-import type { ProcessOutput } from '../../packages/core/src/process-manager.js';
-import { SANDPIPER_SYSTEM_NOTIFICATION_CUSTOM_TYPE } from '../../packages/core/src/system-notification.js';
+import { ProcessManager, type ProcessOutput } from '../../packages/core/src/process-manager.js';
+import {
+  SANDPIPER_SYSTEM_NOTIFICATION_CUSTOM_TYPE,
+  type SandpiperSystemNotification,
+  sendSystemNotification,
+} from '../../packages/core/src/system-notification.js';
 import { recordingOutputBuffers } from '../../packages/core/src/test-output-buffer.js';
-import { formatStreamOutput } from './background-process-tools.js';
+import { formatStreamOutput, registerBackgroundProcessTools } from './background-process-tools.js';
 import { createBackgroundProcessExtension } from './neutral-capability-extension.js';
 
 const START = 'start_background_process';
@@ -167,17 +171,22 @@ it('does not notify the print session when the child exits after disposal', asyn
   const child = createTestChild(42);
   fake.child(request.command, request.args, child.process);
   const buffers = recordingOutputBuffers();
+  const processManager = new ProcessManager({ host: fake.host, createOutputBuffer: buffers.create });
   const model = createModelScript(start, { text: 'done' });
+  const notices: SandpiperSystemNotification[] = [];
   let sessionManager: ExtensionContext['sessionManager'] | undefined;
   const result = await runPrint(
     box,
     model,
     {
       extensions: [
-        createBackgroundProcessExtension({ host: fake.host, createOutputBuffer: buffers.create }),
         {
-          name: 'observe-print-session',
+          name: 'background-process',
           factory(pi) {
+            registerBackgroundProcessTools(pi, processManager, (notice) => {
+              notices.push(notice);
+              sendSystemNotification(pi, notice);
+            });
             pi.on('session_start', (_event, ctx) => {
               sessionManager = ctx.sessionManager;
             });
@@ -192,13 +201,14 @@ it('does not notify the print session when the child exits after disposal', asyn
   expect(child.signals).toEqual(['SIGTERM']);
 
   child.close(null, 'SIGTERM');
-  // Give the asynchronous exit handlers (and any unhandled rejection) a turn to run.
+  // Give the asynchronous exit handlers a turn to run.
   await new Promise<void>((resolve) => setImmediate(resolve));
 
   expect(buffers.created.map(({ buffer }) => buffer.events)).toEqual([
     ['finish', 'closeTempFile'],
     ['finish', 'closeTempFile'],
   ]);
+  expect(notices).toEqual([]);
   expect(model.requests).toHaveLength(2);
   expect(
     sessionManager

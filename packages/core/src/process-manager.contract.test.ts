@@ -237,6 +237,18 @@ describe('ProcessManager', () => {
       await waitFor(() => expect(exits).toHaveLength(1), { timeout: 2000 });
       expect(exits[0]?.code).toBe(0);
     });
+
+    it('does not call an unsubscribed exit handler when the child closes', async () => {
+      const proc = pm.spawn({ id: 'test', command: 'true' });
+      const unsubscribed: Array<number | null> = [];
+      const subscribed: Array<number | null> = [];
+      const unsubscribe = proc.onExit((code) => unsubscribed.push(code));
+      proc.onExit((code) => subscribed.push(code));
+      unsubscribe();
+
+      await waitFor(() => expect(subscribed).toEqual([0]), { timeout: 2000 });
+      expect(unsubscribed).toEqual([]);
+    });
   });
 
   // ─── info ──────────────────────────────────────────────────────

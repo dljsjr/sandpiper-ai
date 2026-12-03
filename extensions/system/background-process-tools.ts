@@ -19,9 +19,9 @@ import type {
   ProcessOutput,
 } from '../../packages/core/src/process-manager.js';
 import {
+  type SandpiperSystemNotification,
   SystemNotificationDelivery,
   SystemNotificationSourceType,
-  sendSystemNotification,
 } from '../../packages/core/src/system-notification.js';
 
 import { type BackgroundProcessOutcome, renderBackgroundProcessOutcome } from './background-process-outcome.js';
@@ -82,7 +82,11 @@ function notFound(id: string) {
   return toolFailure({ domain: 'background-process', kind: 'not-found', level: 'error', id });
 }
 
-export function registerBackgroundProcessTools(pi: ExtensionAPI, processManager: ProcessManager): void {
+export function registerBackgroundProcessTools(
+  pi: ExtensionAPI,
+  processManager: ProcessManager,
+  notify: (notification: SandpiperSystemNotification) => void,
+): void {
   // The agent already learns the outcome of a stop it asked for, so no exit notification follows.
   const stopRequested = new WeakSet<ManagedProcess>();
   const exitNotifications = new Set<() => void>();
@@ -152,7 +156,7 @@ export function registerBackgroundProcessTools(pi: ExtensionAPI, processManager:
         const unsubscribe = managed.onExit((exitCode, exitSignal) => {
           exitNotifications.delete(unsubscribe);
           if (stopRequested.has(managed)) return;
-          sendSystemNotification(pi, {
+          notify({
             sourceType: SystemNotificationSourceType.Tool,
             sourceId: 'background_process',
             deliverAs: SystemNotificationDelivery.Steer,
