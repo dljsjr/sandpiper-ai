@@ -91,7 +91,7 @@ export class ManagedProcess {
   private stderrBuffer: ProcessOutputBuffer;
   private outputFilesClosing?: Promise<unknown>;
 
-  private exitHandlers: ExitHandler[] = [];
+  private readonly exitHandlers = new Set<ExitHandler>();
 
   constructor(id: string, createOutputBuffer: CreateProcessOutputBuffer) {
     this.id = id;
@@ -126,9 +126,12 @@ export class ManagedProcess {
     };
   }
 
-  /** Register an exit handler. */
-  onExit(handler: ExitHandler): void {
-    this.exitHandlers.push(handler);
+  /** Register an exit handler and return its unsubscribe function. */
+  onExit(handler: ExitHandler): () => void {
+    this.exitHandlers.add(handler);
+    return () => {
+      this.exitHandlers.delete(handler);
+    };
   }
 
   /** Read buffered stdout. */
@@ -187,6 +190,7 @@ export class ManagedProcess {
     this._exitSignal = signal;
     this.process = null;
     for (const handler of this.exitHandlers) handler(code, signal);
+    this.exitHandlers.clear();
   }
 
   private async readStream(stream: ProcessOutputStream, options?: ReadOutputOptions): Promise<ProcessOutput> {

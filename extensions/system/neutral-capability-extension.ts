@@ -1,7 +1,6 @@
 import type { ExtensionAPI, ExtensionFactory } from '@earendil-works/pi-coding-agent';
 import type { Host } from '../../packages/core/src/host.js';
 import { type CreateProcessOutputBuffer, ProcessManager } from '../../packages/core/src/process-manager.js';
-import { registerBackgroundProcessLifecycleHooks } from './background-process-hooks.js';
 import { createBackgroundProcessOutputBuffer, registerBackgroundProcessTools } from './background-process-tools.js';
 import { registerClockHooks } from './clock.js';
 import { registerContextManagementHooks } from './context-management.js';
@@ -52,6 +51,5 @@ export function createBackgroundProcessExtension(options: BackgroundProcessExten
 
   return (pi: ExtensionAPI) => {
     registerBackgroundProcessTools(pi, processManager);
-    registerBackgroundProcessLifecycleHooks(pi, processManager);
   };
 }

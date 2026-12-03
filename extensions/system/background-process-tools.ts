@@ -85,6 +85,14 @@ function notFound(id: string) {
 export function registerBackgroundProcessTools(pi: ExtensionAPI, processManager: ProcessManager): void {
   // The agent already learns the outcome of a stop it asked for, so no exit notification follows.
   const stopRequested = new WeakSet<ManagedProcess>();
+  const exitNotifications = new Set<() => void>();
+
+  pi.on('session_shutdown', () => {
+    // A child can close after Pi invalidates this extension API.
+    for (const unsubscribe of exitNotifications) unsubscribe();
+    exitNotifications.clear();
+    processManager.killAll();
+  });
 
   pi.registerTool({
     name: 'start_background_process',
@@ -140,19 +148,23 @@ export function registerBackgroundProcessTools(pi: ExtensionAPI, processManager:
       }
 
       const managed = processManager.get(result.process.id);
-      managed?.onExit((exitCode, exitSignal) => {
-        if (stopRequested.has(managed)) return;
-        sendSystemNotification(pi, {
-          sourceType: SystemNotificationSourceType.Tool,
-          sourceId: 'background_process',
-          deliverAs: SystemNotificationDelivery.Steer,
-          triggerTurn: true,
-          instructions: BACKGROUND_PROCESS_COMPLETION_INSTRUCTIONS,
-          data: {
-            process: { id: result.process.id, exitCode, exitSignal },
-          },
+      if (managed) {
+        const unsubscribe = managed.onExit((exitCode, exitSignal) => {
+          exitNotifications.delete(unsubscribe);
+          if (stopRequested.has(managed)) return;
+          sendSystemNotification(pi, {
+            sourceType: SystemNotificationSourceType.Tool,
+            sourceId: 'background_process',
+            deliverAs: SystemNotificationDelivery.Steer,
+            triggerTurn: true,
+            instructions: BACKGROUND_PROCESS_COMPLETION_INSTRUCTIONS,
+            data: {
+              process: { id: result.process.id, exitCode, exitSignal },
+            },
+          });
         });
-      });
+        exitNotifications.add(unsubscribe);
+      }
 
       return {
         content: [

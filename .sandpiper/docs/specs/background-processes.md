@@ -2,7 +2,7 @@
 
 - **Diátaxis mode**: Reference spec with explanatory notes
 - **Status**: Implemented.
-- **Implementation**: `packages/core/src/process-manager.ts`, `packages/core/src/background-process-capability.ts`, `extensions/system/background-process-tools.ts`, `extensions/system/background-process-hooks.ts`, `packages/core/src/system-notification.ts`
+- **Implementation**: `packages/core/src/process-manager.ts`, `packages/core/src/background-process-capability.ts`, `extensions/system/background-process-tools.ts`, `packages/core/src/system-notification.ts`
 - **Related**: [Deferred tools](sandpiper-system-prompt.md#deferred-tools) (why the start and check tools stay loaded), [original design sketch](../../archive/background-process-framework-design-2026-04.md) (archived)
 
 The system extension lets the model run long-lived commands, such as dev servers, watchers, and test suites, without blocking the conversation. A Pi tool call returns before the model continues, so a background process has to outlive the tool call that starts it.
@@ -52,7 +52,7 @@ The result text is `Process "<id>": running` or `exited`, with the PID, then `Ex
 
 ## Exit notification
 
-When a process exits, unless `stop_background_process` stopped it, the tool sends a hidden system notification with `deliverAs: "steer"` and `triggerTurn: true`. A busy session receives it as a steering message. An idle session starts a run for it, which carries the Sandpiper prompt like any other run. The notification is recorded in the session.
+When a process exits during a session, the tool sends a hidden system notification with `deliverAs: "steer"` and `triggerTurn: true`. No notification follows a requested stop. A busy session receives the notification as a steering message. An idle session starts a run for it, which carries the Sandpiper prompt like any other run. Pi records the notification in the session.
 
 ```text
 <sandpiper_system_notification source_type="tool" source_id="background_process">
@@ -65,7 +65,7 @@ Both tools carry a guideline that tells the model not to poll in a loop and to w
 
 ## Lifecycle
 
-- On `session_shutdown`, every process gets `SIGTERM` (`background-process-hooks.ts`). No process outlives the session, and none is restored when a session resumes.
+- On `session_shutdown`, the extension unsubscribes its exit notifications, then sends `SIGTERM` to each running process. A child can finish closing after Pi disposes the session. The extension does not notify the ended session or restore its processes on resume.
 - `stop_background_process` stops one process. Code can call `ManagedProcess.kill()` or `stopBackgroundProcess()` in `background-process-capability.ts`.
 
 ## Output buffers
@@ -88,7 +88,7 @@ Each stream has its own Pi `OutputAccumulator`, the buffer behind Pi's `bash` to
 | `ProcessManager.get(id)`                                                | The `ManagedProcess` for `id`, running or exited                                                                                       |
 | `ProcessManager.killAll(signal?)`                                       | Sends `signal`, default `SIGTERM`, to every running process                                                                            |
 | `ManagedProcess.id`, `pid`, `running`, `exitCode`, `exitSignal`, `info` | State. `info` is a plain `ProcessInfo` snapshot                                                                                        |
-| `ManagedProcess.onExit(handler)`                                        | Calls `handler(code, signal)` when the process closes or fails to start                                                                |
+| `ManagedProcess.onExit(handler)`                                        | Calls `handler(code, signal)` when the process closes or fails to start. Returns a function that removes the handler.                  |
 | `ManagedProcess.readStdout(options?)`, `readStderr(options?)`           | `Promise<ProcessOutput>`. `tail` keeps the last N lines of `text`; `clear` swaps in a fresh buffer and waits for the old file to close |
 | `ManagedProcess.kill(signal?)`                                          | Sends `signal`, default `SIGTERM`, if the process is running                                                                           |
 

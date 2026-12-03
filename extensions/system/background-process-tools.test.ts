@@ -1,6 +1,7 @@
 import { fauxAssistantMessage } from '@earendil-works/pi-ai';
+import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { describe, expect, it, vi } from 'vitest';
-import { createModelScript } from '../../devtools/testing/session-harness.js';
+import { createModelScript, runPrint } from '../../devtools/testing/session-harness.js';
 import { createTestChild, createTestHost } from '../../devtools/testing/test-host.js';
 import { testSandbox, testSession } from '../../devtools/testing/test-session.js';
 import type { ProcessOutput } from '../../packages/core/src/process-manager.js';
@@ -158,6 +159,54 @@ it('kills the owned child on session shutdown', async () => {
   await proc.prompt('run');
   await proc.dispose();
   expect(child.signals).toEqual(['SIGTERM']);
+});
+
+it('does not notify the print session when the child exits after disposal', async () => {
+  const box = await testSandbox();
+  const fake = createTestHost();
+  const child = createTestChild(42);
+  fake.child(request.command, request.args, child.process);
+  const buffers = recordingOutputBuffers();
+  const model = createModelScript(start, { text: 'done' });
+  let sessionManager: ExtensionContext['sessionManager'] | undefined;
+  const result = await runPrint(
+    box,
+    model,
+    {
+      extensions: [
+        createBackgroundProcessExtension({ host: fake.host, createOutputBuffer: buffers.create }),
+        {
+          name: 'observe-print-session',
+          factory(pi) {
+            pi.on('session_start', (_event, ctx) => {
+              sessionManager = ctx.sessionManager;
+            });
+          },
+        },
+      ],
+      tools: [START],
+    },
+    { initialMessage: 'run' },
+  );
+  expect(result.exitCode).toBe(0);
+  expect(child.signals).toEqual(['SIGTERM']);
+
+  child.close(null, 'SIGTERM');
+  // Give the asynchronous exit handlers (and any unhandled rejection) a turn to run.
+  await new Promise<void>((resolve) => setImmediate(resolve));
+
+  expect(buffers.created.map(({ buffer }) => buffer.events)).toEqual([
+    ['finish', 'closeTempFile'],
+    ['finish', 'closeTempFile'],
+  ]);
+  expect(model.requests).toHaveLength(2);
+  expect(
+    sessionManager
+      ?.getEntries()
+      .filter(
+        (entry) => entry.type === 'custom_message' && entry.customType === SANDPIPER_SYSTEM_NOTIFICATION_CUSTOM_TYPE,
+      ),
+  ).toEqual([]);
 });
 
 describe('rendering truncated background process output', () => {
