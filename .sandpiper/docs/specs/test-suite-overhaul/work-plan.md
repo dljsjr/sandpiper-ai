@@ -1,6 +1,6 @@
 # Test-suite overhaul: work plan
 
-Status: agreed by the maintainer on 2026-12-02. Phases 1, 2 and 3 complete on 2026-12-03. Task: AGENT-347. Requirements: [prd.md](prd.md). Design: [sdd.md](sdd.md).
+Status: agreed by the maintainer on 2026-12-02. Phases 1, 2 and 3 complete on 2026-12-03. Phase 4 in progress. Task: AGENT-347. Requirements: [prd.md](prd.md). Design: [sdd.md](sdd.md).
 
 ## Baseline
 
@@ -113,7 +113,11 @@ Deliverables:
 1. `main(deps): Promise<number>` for `sandpiper` and `sandpiper-system-prompt`, in modules that do not import Pi statically. The bin files and bundle entries become shims.
 2. Startup failures, such as an invalid secret marker, become outcomes with an exit code.
 3. `system_prompt_diagnostic.test.ts` (12 child processes) and the child-process test in `onepassword_bootstrap.test.ts` move to tests of `main`.
-4. `github-identity.integration.test.ts` (25 tests) splits up. Lifecycle cases move to the session harness. Git and jj configuration cases move to the contract lane. Environment cleanup for child processes stays end-to-end.
+4. `devtools/e2e/github-identity.e2e.test.ts` (25 tests) splits up. Lifecycle cases move to the session harness. Git and jj configuration cases move to the contract lane. Environment cleanup for child processes stays end-to-end.
+5. `SANDPIPER_PRINT_PI_VERSION` goes away. It prints before a session that then starts, so the first paint draws over it. `sandpiper --version` prints Pi's version as well as Sandpiper's. The maintainer decided this on 2026-12-03.
+6. AGENT-356: `sandpiper-system-prompt` gets a per-block output mode. It prints each Sandpiper block under its template key, then the full prompt. It replaces the per-block file of the deleted `SANDPIPER_DUMP_SYSTEM_PROMPT`. It is part of this phase because it changes the same entry point.
+
+The Pi 1.8.0 upgrade (AGENT-355) runs at the same time in its own workspace. Phase 4 does not change `patches/` or the Pi versions.
 
 Exit criteria:
 
