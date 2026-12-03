@@ -8,7 +8,7 @@ An end-to-end test starts Sandpiper to check a process boundary. Use the [sessio
 | [Identity flag](identity-resume.e2e.test.ts)                    | The CLI parses `--identity` and gives it to the first model request.                                                                                                  |
 | [Inherited secrets](secret-inheritance.e2e.test.ts)             | A fresh CLI hides parent exports from an extension factory and from a shell tool.                                                                                     |
 | [RPC and Tattler cleanup](tattler-endpoint-cleanup.e2e.test.ts) | The RPC command, tool result, and model reply cross the JSONL stream. An actual process exit removes the previously observed socket, even without `session_shutdown`. |
-| [Isolation canary](config-isolation-canary.e2e.test.ts)         | An unpinned, keyless prompt cannot load a planted ambient configuration or complete a turn.                                                                           |
+| [Isolation canary](config-isolation-canary.e2e.test.ts)         | An unpinned, keyless prompt loads an explicit probe but cannot load a planted ambient configuration or complete a turn.                                               |
 
 ## Isolation
 

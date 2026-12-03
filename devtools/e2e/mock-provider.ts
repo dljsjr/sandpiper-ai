@@ -5,6 +5,7 @@ import {
   fauxProvider,
   fauxToolCall,
   type JsonObject,
+  type JsonValue,
 } from '@earendil-works/pi-ai';
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 
@@ -21,11 +22,36 @@ export function encodeMockScript(script: readonly MockScriptStep[]): string {
   return JSON.stringify(script);
 }
 
+function isJsonObject(value: JsonValue | undefined): value is JsonObject {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+export function decodeMockScript(raw: string): readonly MockScriptStep[] {
+  let decoded: JsonValue;
+  try {
+    decoded = JSON.parse(raw);
+  } catch (cause) {
+    throw new TypeError(`${MOCK_SCRIPT_ENV_VAR} must contain valid JSON`, { cause });
+  }
+  if (!Array.isArray(decoded)) throw new TypeError(`${MOCK_SCRIPT_ENV_VAR} must contain an array of steps`);
+  return decoded.map((step: JsonValue, index): MockScriptStep => {
+    if (isJsonObject(step)) {
+      if (step.type === 'text' && typeof step.text === 'string') return { type: 'text', text: step.text };
+      if (step.type === 'toolCall' && typeof step.toolName === 'string' && isJsonObject(step.arguments)) {
+        return { type: 'toolCall', toolName: step.toolName, arguments: step.arguments };
+      }
+    }
+    throw new TypeError(
+      `${MOCK_SCRIPT_ENV_VAR} step ${index + 1} must be a text step with string text or a toolCall step with a string toolName and object arguments`,
+    );
+  });
+}
+
 export default function (pi: ExtensionAPI): void {
-  const mock = fauxProvider({ provider: MOCK_PROVIDER_ID, models: [{ id: MOCK_MODEL_ID }] });
   const rawScript = process.env[MOCK_SCRIPT_ENV_VAR];
-  const script = rawScript === undefined ? undefined : (JSON.parse(rawScript) as readonly MockScriptStep[]);
+  const script = rawScript === undefined ? undefined : decodeMockScript(rawScript);
   const record = process.env[MOCK_RECORD_ENV_VAR];
+  const mock = fauxProvider({ provider: MOCK_PROVIDER_ID, models: [{ id: MOCK_MODEL_ID }] });
   const respond: FauxResponseFactory = (context) => {
     mock.appendResponses([respond]);
     if (record) appendFileSync(record, `${JSON.stringify(context)}\n`);
