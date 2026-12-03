@@ -1,6 +1,6 @@
 # Test-suite overhaul: work plan
 
-Status: agreed by the maintainer on 2026-12-02. Phases 1 to 4 complete on 2026-12-03. Phase 5 in progress. Task: AGENT-347. Requirements: [prd.md](prd.md). Design: [sdd.md](sdd.md).
+Status: agreed by the maintainer on 2026-12-02. Phases 1 to 5 complete on 2026-12-03. Task: AGENT-347. Requirements: [prd.md](prd.md). Design: [sdd.md](sdd.md).
 
 ## Baseline
 
@@ -386,6 +386,8 @@ A reviewer agent approved Phase 4 after two rounds. The first round found that t
 The Pi 1.8.0 upgrade (`tqznuzop`, plus the harness guard `llrukupu` against file transitions from in-memory sessions) sits on top of Phase 4. A separate reviewer approved it. The rebase had no conflicts. After `bun install`, `bun check` passed, and `bun run test` passed 120 files with 1067 tests and 4 expected failures on Bun, then 11 files and 88 tests of the contract lane on Node. The built bundles on Bun and on Node printed `Sandpiper 0.0.1` and `Pi 1.8.0`, answered a print turn with the mock provider, and printed four blocks with `--blocks`. A marker check around the unit lane found no new or changed files at the top level of `$HOME` or under either real agent directory, excluding `sessions/` and `fling/`.
 
 ### Phase 5 (AGENT-352 and TAT-89)
+
+A reviewer agent approved Phase 5 after two rounds, and the maintainer accepted it on 2026-12-03.
 
 `koorvknq` expands the reporter to handle outcomes from more than one domain. `wpywxvvw`, `kuoumtuw`, `onrnqvlo`, and `yqkyxrqw` move the remaining session notices through it. `oqslsyxy`, `wkyrptru`, `vxsspvyx`, and `oknpnrxm` give background process, web, and skill tools typed failures. `kyloluxt` replaces the remaining incidental wording checks in the active unit and contract suites.
 
