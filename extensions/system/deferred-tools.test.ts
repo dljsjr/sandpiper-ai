@@ -7,6 +7,7 @@ import {
   type ModelScript,
   startProcess,
 } from '../../devtools/testing/session-harness.js';
+import { createTestReporter } from '../../devtools/testing/test-reporter.js';
 import { planDeferredTools, registerDeferredToolHooks } from './deferred-tools.js';
 
 function tool(name: string, overrides: Partial<ToolDefinition> = {}): ToolDefinition {
@@ -35,19 +36,20 @@ const mcpResourceTool = tool('list_mcp_resources', { exposure: 'deferred' });
 async function startWithTools(model: ModelScript, tools: readonly ToolDefinition[]) {
   const box = await createSandbox();
   onTestFinished(() => box.dispose());
+  const { reporter, outcomes } = createTestReporter();
   const proc = await startProcess(box, model, {
-    mode: 'tui',
+    mode: 'print',
     extensions: [
       (pi) => {
         for (const definition of tools) pi.registerTool(definition);
       },
-      registerDeferredToolHooks,
+      (pi) => registerDeferredToolHooks(pi, reporter),
     ],
     resources: { systemPrompt: 'Fixture prompt' },
     settings: { defaultTools: ['read'] },
   });
   onTestFinished(() => proc.dispose());
-  return proc;
+  return { proc, outcomes };
 }
 
 describe('deferred tool policy', () => {
@@ -97,7 +99,14 @@ describe('deferred tool policy', () => {
 describe('deferred tool wiring', () => {
   it('activates tool_search at session start and before each run, advertising the deferred tools in the prompt', async () => {
     const model = createModelScript({ text: 'first' }, { text: 'second' });
-    const proc = await startWithTools(model, [toolSearch, webFetch, listPeers, mcpServerTool, mcpResourceTool]);
+    const { proc, outcomes } = await startWithTools(model, [
+      toolSearch,
+      webFetch,
+      listPeers,
+      mcpServerTool,
+      mcpResourceTool,
+    ]);
+    expect(outcomes).toEqual([]);
 
     expect(proc.session.getActiveToolNames()).toEqual(['read', 'tool_search']);
     for (const text of ['First request', 'Second request']) {
@@ -115,16 +124,16 @@ describe('deferred tool wiring', () => {
 
   it('deduplicates warnings within a session and warns in a fresh session', async () => {
     const model = createModelScript({ text: 'first' }, { text: 'second' });
-    const proc = await startWithTools(model, [webFetch]);
-    const warnings = () => proc.ui.filter((event) => event.kind === 'notify' && event.level === 'warning');
+    const { proc, outcomes } = await startWithTools(model, [webFetch]);
+    const warning = { domain: 'deferred-tools', kind: 'unreachable', level: 'warning', tools: ['web_fetch'] };
 
-    expect(warnings()).toHaveLength(1);
+    expect(outcomes).toEqual([warning]);
     await proc.prompt('First request');
     await proc.prompt('Second request');
-    expect(warnings()).toHaveLength(1);
+    expect(outcomes).toEqual([warning]);
 
     await proc.newSession();
 
-    expect(warnings()).toHaveLength(2);
+    expect(outcomes).toEqual([warning, warning]);
   });
 });

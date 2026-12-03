@@ -47,6 +47,6 @@ export function createSandpiperIdentityExtension(
     });
     if (options.systemPromptDiagnostic === undefined) registerSessionContinuityHooks(pi, options.host.env);
     registerStartupHeader(pi);
-    registerDeferredToolHooks(pi);
+    registerDeferredToolHooks(pi, options.reporter);
   };
 }

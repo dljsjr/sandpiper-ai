@@ -135,7 +135,7 @@ const sandpiperExtensions: readonly ExtensionFactory[] = [
       host: createTestHost().host,
       reporter: { report: () => {} },
     }),
-  registerDeferredToolHooks,
+  (pi) => registerDeferredToolHooks(pi, { report: () => {} }),
   createToolSearchExtension(),
   deferredProbeExtension,
 ];

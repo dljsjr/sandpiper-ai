@@ -8,7 +8,9 @@ import {
   type ToolInfo,
 } from '@earendil-works/pi-coding-agent';
 
-const TOOL_SEARCH_TOOL_NAME = 'tool_search';
+import { TOOL_SEARCH_TOOL_NAME } from './deferred-tool-outcome.js';
+import type { Reporter } from './reporter.js';
+
 type DeferredToolInfo = Pick<ToolInfo, 'name' | 'exposure' | 'reachesTools'>;
 
 /**
@@ -40,7 +42,7 @@ export function planDeferredTools(tools: readonly DeferredToolInfo[], active: re
   return unreachable.length === 0 ? { deferred } : { deferred, action: { kind: 'warn', unreachable } };
 }
 
-export function registerDeferredToolHooks(pi: ExtensionAPI): void {
+export function registerDeferredToolHooks(pi: ExtensionAPI, reporter: Reporter): void {
   let warnedUnreachable = false;
 
   const refreshDeferredTools = (ctx: ExtensionContext): string[] => {
@@ -49,10 +51,12 @@ export function registerDeferredToolHooks(pi: ExtensionAPI): void {
       pi.setActiveTools(action.tools);
     } else if (action?.kind === 'warn' && !warnedUnreachable) {
       warnedUnreachable = true;
-      ctx.ui.notify(
-        `Deferred tools (${action.unreachable.join(', ')}) are only reachable from the ${TOOL_SEARCH_TOOL_NAME} tool, but it is not available; they cannot be called.`,
-        'warning',
-      );
+      reporter.report(ctx, {
+        domain: 'deferred-tools',
+        kind: 'unreachable',
+        level: 'warning',
+        tools: action.unreachable,
+      });
     }
     return deferred;
   };
