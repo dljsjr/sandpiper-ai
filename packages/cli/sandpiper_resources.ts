@@ -55,7 +55,10 @@ export function createNeutralCapabilityExtensionFactories(
     inlineExtension('skill-loading', createSkillLoadingExtension(agentDir, options.skillLoading)),
     inlineExtension('turn-control', createTurnControlExtension()),
     inlineExtension('context-management', createContextManagementExtension()),
-    inlineExtension('clock', createClockExtension()),
+    inlineExtension(
+      'clock',
+      createClockExtension(() => host.now(), Intl.DateTimeFormat().resolvedOptions().timeZone),
+    ),
     inlineExtension('background-process', createBackgroundProcessExtension({ host })),
     inlineExtension('web-fetch', (pi) => webFetchExtension(pi, { ...webFetch, host, fetchAndExtract })),
     inlineExtension('web-fetch-lightpanda', createLightpandaExtension(host.env)),

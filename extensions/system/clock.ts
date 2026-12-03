@@ -66,33 +66,41 @@ function lastMessageTime(branch: readonly SessionEntry[]): number | undefined {
   return lastMessage ? Date.parse(lastMessage.timestamp) : undefined;
 }
 
-export function registerClockHooks(pi: Pick<ExtensionAPI, 'on' | 'appendEntry'>): void {
+interface ClockMessage {
+  readonly customType: typeof CLOCK_CUSTOM_TYPE;
+  readonly content: string;
+  readonly display: false;
+}
+
+export function clockMessage(now: Date, timeZone: string, branch: readonly SessionEntry[]): ClockMessage {
+  const lastMessage = lastMessageTime(branch);
+  const previousRun = previousRunDuration(branch);
+  const sinceLastMessage =
+    lastMessage === undefined ? '' : ` timeSinceLastMessage="${formatElapsed(now.getTime() - lastMessage)}"`;
+  const previousTurn = previousRun === undefined ? '' : ` previousTurnDuration="${formatElapsed(previousRun)}"`;
+  return {
+    customType: CLOCK_CUSTOM_TYPE,
+    content: `<clock currentTime="${formatClockTime(now, timeZone)}"${sinceLastMessage}${previousTurn}/>`,
+    display: false,
+  };
+}
+
+export function registerClockHooks(
+  pi: Pick<ExtensionAPI, 'on' | 'appendEntry'>,
+  now: () => number,
+  timeZone: string,
+): void {
   let runStartedAt: number | undefined;
 
   pi.on('before_agent_start', (_event, ctx) => {
-    const now = new Date();
-    runStartedAt = now.getTime();
-    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    // Pi adds this run's starting message to the session after before_agent_start, so the last
-    // message entry belongs to an earlier run.
-    const branch = ctx.sessionManager.getBranch();
-    const lastMessage = lastMessageTime(branch);
-    const previousRun = previousRunDuration(branch);
-    const sinceLastMessage =
-      lastMessage === undefined ? '' : ` timeSinceLastMessage="${formatElapsed(now.getTime() - lastMessage)}"`;
-    const previousTurn = previousRun === undefined ? '' : ` previousTurnDuration="${formatElapsed(previousRun)}"`;
-    return {
-      message: {
-        customType: CLOCK_CUSTOM_TYPE,
-        content: `<clock currentTime="${formatClockTime(now, timeZone)}"${sinceLastMessage}${previousTurn}/>`,
-        display: false,
-      },
-    };
+    runStartedAt = now();
+    // Pi appends the starting message after before_agent_start, so the branch still ends at the previous run.
+    return { message: clockMessage(new Date(runStartedAt), timeZone, ctx.sessionManager.getBranch()) };
   });
 
   pi.on('agent_settled', () => {
     if (runStartedAt === undefined) return;
-    const run: ClockRunEntryV1 = { version: 1, durationMs: Date.now() - runStartedAt };
+    const run: ClockRunEntryV1 = { version: 1, durationMs: now() - runStartedAt };
     pi.appendEntry(CLOCK_RUN_ENTRY_TYPE, run);
     runStartedAt = undefined;
   });

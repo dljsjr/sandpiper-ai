@@ -33,9 +33,9 @@ export function createContextManagementExtension(): ExtensionFactory {
   };
 }
 
-export function createClockExtension(): ExtensionFactory {
+export function createClockExtension(now: () => number, timeZone: string): ExtensionFactory {
   return (pi: ExtensionAPI) => {
-    registerClockHooks(pi);
+    registerClockHooks(pi, now, timeZone);
   };
 }
 
