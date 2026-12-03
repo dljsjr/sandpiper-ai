@@ -1,5 +1,4 @@
 import type { Host } from './host.js';
-
 import {
   buildSandpiperSystemPrompt,
   type CredentialPromptCapabilities,

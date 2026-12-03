@@ -62,10 +62,11 @@ it('returns a failure and writes one diagnostic for an invalid inherited secret 
 
 it('reports an invalid agent directory argument before resolving startup paths', async () => {
   const { deps, run } = invocation(['--agent-dir']);
-  const { parseArgs, VERSION } = await deps.loadPi();
+  const { VERSION } = await deps.loadPi();
+  const parse = vi.fn(parseArgs);
   const getAgentDir = vi.fn(() => '/unused');
   deps.loadPi.mockResolvedValue({
-    parseArgs,
+    parseArgs: parse,
     VERSION,
     getAgentDir,
     main: run,
@@ -75,12 +76,13 @@ it('reports an invalid agent directory argument before resolving startup paths',
   expect(await main(deps)).toBe(1);
 
   expect(deps.output.writeStderr).toHaveBeenCalledOnce();
+  expect(parse).not.toHaveBeenCalled();
   expect(getAgentDir).not.toHaveBeenCalled();
   expect(deps.createExtensionFactories).not.toHaveBeenCalled();
   expect(run).not.toHaveBeenCalled();
 });
 
-it('reports an unavailable Tattler runtime at session start, not before a session', async () => {
+it('reports an unavailable Tattler runtime once at first session start, not before a session', async () => {
   const { deps, run } = invocation([]);
   deps.resolveTattlerRuntimeDir.mockImplementation(async (warn) => {
     warn('runtime directory unavailable');
@@ -97,6 +99,9 @@ it('reports an unavailable Tattler runtime at session start, not before a sessio
     extensions: run.mock.calls[0]![1].extensionFactories,
   });
   onTestFinished(() => proc.dispose());
+  await proc.newSession();
+
+  expect(proc.lifecycle.filter((event) => event.type === 'session_start')).toHaveLength(2);
   expect(proc.ui.filter((event) => event.kind === 'notify')).toMatchObject([{ level: 'warning' }]);
 });
 
@@ -109,6 +114,32 @@ it.each(['--version', '-v'])('prints both versions without starting a session fo
   expect(deps.bootstrapOnePassword).not.toHaveBeenCalled();
   expect(deps.createExtensionFactories).not.toHaveBeenCalled();
   expect(run).not.toHaveBeenCalled();
+});
+
+it('leaves invalid arguments to Pi instead of printing the version', async () => {
+  const args = ['--version', '--mode'];
+  const { deps, run } = invocation(args);
+
+  expect(await main(deps)).toBe(7);
+
+  expect(deps.output.writeStdout).not.toHaveBeenCalled();
+  expect(deps.bootstrapOnePassword).not.toHaveBeenCalled();
+  expect(run).toHaveBeenCalledExactlyOnceWith(args, { extensionFactories: [] });
+});
+
+it.each([
+  ['install', 'x', '-v'],
+  ['auth', 'check', '--version'],
+  ['config', '--version'],
+  ['mcp', 'list', '--version'],
+])('leaves version arguments for the %s subcommand to Pi', async (...args) => {
+  const { deps, run } = invocation(args);
+
+  expect(await main(deps)).toBe(7);
+
+  expect(deps.output.writeStdout).not.toHaveBeenCalled();
+  expect(deps.bootstrapOnePassword).not.toHaveBeenCalled();
+  expect(run).toHaveBeenCalledExactlyOnceWith(args, { extensionFactories: [] });
 });
 
 it('prepares the environment before loading Pi, passes the selected paths, and returns the run exit code', async () => {

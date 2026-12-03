@@ -9,7 +9,7 @@ import {
   configureCliPackageEnvironment,
   type PiMetadata,
 } from './standalone_bootstrap.js';
-import type { renderSystemPrompt, SystemPromptDiagnosticResult } from './system_prompt_diagnostic.js';
+import type { SystemPromptDiagnosticOptions, SystemPromptDiagnosticResult } from './system_prompt_diagnostic.js';
 
 export interface SystemPromptDeps {
   readonly host: Host;
@@ -20,7 +20,7 @@ export interface SystemPromptDeps {
   readonly onePassword: OnePasswordStartup;
   readonly tattlerTransport: TattlerTransport;
   readonly resolveTattlerRuntimeDir: (warn: (message: string) => void) => Promise<string | undefined>;
-  readonly renderSystemPrompt: typeof renderSystemPrompt;
+  readonly renderSystemPrompt: (options: SystemPromptDiagnosticOptions) => Promise<SystemPromptDiagnosticResult>;
   readonly runPromptEditor: (command: Pick<PromptEditorCommand, 'args' | 'cwd' | 'agentDir'>) => Promise<void>;
 }
 
@@ -62,7 +62,6 @@ export async function main(deps: SystemPromptDeps): Promise<number> {
     clearInheritedSecretExports(host.env);
     host.setTitle('sandpiper-system-prompt');
     host.env.AI_AGENT = 'sandpiper';
-    host.env.PI_OFFLINE = '1';
     host.env.SANDPIPER_OFFLINE = '1';
     configureCliPackageEnvironment(host, deps.startDir, deps.resolvePiMetadata());
     const pi = await deps.loadPi();

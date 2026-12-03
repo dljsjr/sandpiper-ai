@@ -20,7 +20,7 @@ function invocation(args: string[], env: NodeJS.ProcessEnv = {}) {
   });
   return {
     host,
-    output: { writeStdout: vi.fn(async () => {}), writeStderr: vi.fn() },
+    output: { writeStdout: vi.fn(async (_text: string) => {}), writeStderr: vi.fn() },
     startDir: '/sandbox/product/dist',
     resolvePiMetadata: () => ({ packageDir: '/sandbox/pi', version: '1.2.3' }),
     loadPi: vi.fn(async () => ({ getAgentDir: () => '/sandbox/agent' })),
@@ -84,6 +84,36 @@ it('writes labeled blocks in order and follows them with the full prompt', async
       'fixture prompt',
     ].join('\n'),
   );
+});
+
+it('writes the JSON payload without the internal block list', async () => {
+  const deps = invocation(['--json']);
+  deps.renderSystemPrompt.mockResolvedValue({
+    ...result,
+    format: 'json',
+    blocks: [{ key: 'identity', text: 'Internal block' }],
+  });
+
+  expect(await main(deps)).toBe(0);
+
+  expect(deps.output.writeStdout).toHaveBeenCalledOnce();
+  const payload = deps.output.writeStdout.mock.calls[0]![0];
+  expect(JSON.parse(payload)).toEqual({
+    prompt: result.prompt,
+    warnings: result.warnings,
+    sources: result.sources,
+    editableSpans: result.editableSpans,
+    json: true,
+  });
+});
+
+it('prefixes mirrored renderer warnings for the prompt editor to deduplicate', async () => {
+  const deps = invocation(['--json']);
+  deps.renderSystemPrompt.mockResolvedValue({ ...result, format: 'json', warnings: ['fixture warning'] });
+
+  expect(await main(deps)).toBe(0);
+
+  expect(deps.output.writeStderr).toHaveBeenCalledExactlyOnceWith('Warning: fixture warning');
 });
 
 it('forces offline mode and cleans inherited secrets before it loads Pi and renders', async () => {

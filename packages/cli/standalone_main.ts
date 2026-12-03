@@ -13,6 +13,9 @@ import {
   type PiMetadata,
 } from './standalone_bootstrap.js';
 
+// Pi dispatches these commands before parsing flags and does not export a classifier.
+const PI_SUBCOMMANDS = new Set(['auth', 'config', 'install', 'list', 'mcp', 'remove', 'uninstall', 'update']);
+
 type Pi = typeof import('@earendil-works/pi-coding-agent');
 
 type PiCliSurface = Pick<Pi, 'applyAgentDirArg' | 'getAgentDir' | 'parseArgs' | 'VERSION'> & {
@@ -66,12 +69,14 @@ async function prepare(deps: StandaloneDeps): Promise<Startup> {
   if (agentDirArgs.kind === 'error') return startupFailure(agentDirArgs.message);
   const parsed = pi.parseArgs(agentDirArgs.args);
   const invalidArgs = parsed.diagnostics.some(({ type }) => type === 'error');
-  if (parsed.version && !invalidArgs) {
+  const [first] = agentDirArgs.args;
+  const piSubcommand = first !== undefined && PI_SUBCOMMANDS.has(first);
+  if (parsed.version && !invalidArgs && !piSubcommand) {
     return { kind: 'version', sandpiper: pi.VERSION, pi: piMetadata.version };
   }
   const agentDir = pi.getAgentDir();
   const offline = agentDirArgs.args.includes('--offline') || /^(1|true|yes)$/i.test(host.env.PI_OFFLINE ?? '');
-  if (!parsed.help && !invalidArgs && !offline) {
+  if (!parsed.help && !parsed.version && !invalidArgs && !offline) {
     await deps.bootstrapOnePassword(host.cwd, agentDir, parsed.projectTrustOverride, onePassword);
     if (onePassword.error !== undefined) {
       host.onExit(() => {

@@ -17,6 +17,7 @@ import {
   createToolSearchExtension,
   type ExtensionFactory,
   hasTrustRequiringProjectResources,
+  type InlineExtension,
   ModelRuntime,
   ProjectTrustStore,
   parseArgs,
@@ -30,7 +31,7 @@ import type { TattlerTransport } from '../../extensions/tattler/tattler-ipc.js';
 import type { Host } from '../core/src/host.js';
 import { type EditableSpan, type RenderedText, verifyEditableSpans } from '../core/src/prompt-template.js';
 import type { SandpiperAppendSystemPromptPart, SystemPromptBlock } from '../core/src/system-prompt.js';
-import { createSandpiperExtensionFactories } from './sandpiper_resources.js';
+import type { SandpiperExtensionDeps } from './sandpiper_resources.js';
 
 const DIAGNOSTIC_COMMAND = '__sandpiper-system-prompt';
 const CAPTURE_PROVIDER = 'sandpiper-prompt-capture';
@@ -160,7 +161,7 @@ function createPromptCaptureExtension(onPrompt: (prompt: string) => void): Exten
 
 export async function renderSystemPrompt(
   options: SystemPromptDiagnosticOptions,
-  createExtensions = createSandpiperExtensionFactories,
+  createExtensions: (deps: SandpiperExtensionDeps) => InlineExtension[],
 ): Promise<SystemPromptDiagnosticResult> {
   const parsed = parseArgs([...options.args]);
   const errors = parsed.diagnostics.filter((diagnostic) => diagnostic.type === 'error');

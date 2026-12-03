@@ -55,7 +55,8 @@ process.exitCode = await main({
     ),
   async renderSystemPrompt(options) {
     const { renderSystemPrompt } = await import('./system_prompt_diagnostic.js');
-    return withExtensionStdoutDiscarded(() => renderSystemPrompt(options));
+    const { createSandpiperExtensionFactories } = await import('./sandpiper_resources.js');
+    return withExtensionStdoutDiscarded(() => renderSystemPrompt(options, createSandpiperExtensionFactories));
   },
   async runPromptEditor(command) {
     const { runPromptEditor } = await import('./prompt_editor/command.js');
