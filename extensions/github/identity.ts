@@ -4,7 +4,14 @@ import { isAbsolute, resolve } from 'node:path';
 import { emitSecretMask, requestSecret, type SecretEventBus } from '../../packages/core/src/secret-channel.js';
 import { isRecord } from '../../packages/core/src/utils.js';
 
-export class GitHubIdentityError extends Error {}
+export class GitHubIdentityError extends Error {
+  constructor(
+    message: string,
+    readonly rollbackCleanupFailed = false,
+  ) {
+    super(message);
+  }
+}
 
 interface Repository {
   readonly owner: string;

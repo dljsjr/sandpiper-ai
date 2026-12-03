@@ -37,7 +37,7 @@ it('restores credentials immediately but keeps the exit hook when key cleanup ne
   if (!path) throw new Error('No overlay generated');
   const dir = dirname(path);
   expect(fake.exitHandlerCount).toBe(1);
-  expect(dispose()).toBeDefined();
+  expect(dispose()).toBe(false);
   expect(fake.host.env).toEqual(before);
   expect(existsSync(dir)).toBe(true);
   expect(fake.exitHandlerCount).toBe(1);

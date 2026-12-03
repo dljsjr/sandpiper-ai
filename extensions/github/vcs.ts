@@ -22,7 +22,6 @@ import { jjConfigWithOverlay, jjOverlay } from './jj.js';
 
 const DIRECTORY_PREFIX = 'sandpiper-github-';
 const tokenNames = ['GH_TOKEN', 'GITHUB_TOKEN'] as const;
-const keyCleanupWarning = 'Could not remove the temporary GitHub signing key.';
 export function publishToken(value: string, { env }: Pick<Host, 'env'>): void {
   for (const name of tokenNames) env[name] = value;
 }
@@ -166,7 +165,7 @@ export function createGitHubVersionControl(
     token: string,
     cwd: string,
     signal: AbortSignal,
-  ): Promise<() => string | undefined> {
+  ): Promise<() => boolean> {
     const temp = host.tmpDir;
     reclaimCrashedKeyDirectories(host);
     const directory = mkdtempSync(join(temp, `${DIRECTORY_PREFIX}${host.pid}-`));
@@ -180,7 +179,7 @@ export function createGitHubVersionControl(
           else host.env[name] = value;
         }
       }
-      return removeKeyDirectory(directory) ? undefined : keyCleanupWarning;
+      return removeKeyDirectory(directory);
     };
     try {
       const overlay = join(directory, 'jj.toml');
@@ -210,10 +209,10 @@ export function createGitHubVersionControl(
       publishToken(token, host);
       return dispose;
     } catch (error) {
-      const warning = dispose();
+      const removed = dispose();
       const reason =
         error instanceof GitHubIdentityError ? error.message : 'Could not prepare the Git and jj configuration.';
-      throw new GitHubIdentityError(warning ? `${reason} ${warning}` : reason);
+      throw new GitHubIdentityError(reason, !removed);
     }
   }
 

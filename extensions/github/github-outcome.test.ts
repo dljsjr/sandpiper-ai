@@ -10,6 +10,7 @@ it('renders the github outcomes', () => {
         level: 'error',
         slug: undefined,
         cause: 'Check the identity file.',
+        rollbackCleanupFailed: false,
         keyCleanupFailed: false,
       },
       'GitHub identity could not start: Check the identity file. Git and gh will use their normal credentials.',

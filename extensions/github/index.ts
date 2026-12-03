@@ -8,8 +8,10 @@ import {
   sendSystemNotification,
 } from '../../packages/core/src/system-notification.js';
 import { isRecord } from '../../packages/core/src/utils.js';
+import type { Reporter } from '../system/reporter.js';
 import type { CredentialPromptSources } from '../system/startup-hooks.js';
 import { exchangeInstallationToken, parseAppKey } from './app.js';
+import type { GitHubFailure } from './github-outcome.js';
 import {
   type GitHubIdentity,
   GitHubIdentityError,
@@ -41,7 +43,7 @@ interface CachedIdentity {
 interface ActiveIdentity {
   readonly botName: string;
   readonly checkExpiry: () => boolean;
-  readonly dispose: () => string | undefined;
+  readonly dispose: () => boolean;
 }
 
 const notLoaded = Symbol('not yet loaded');
@@ -96,6 +98,7 @@ async function activateIdentity(
   host: Pick<Host, 'fetch' | 'now' | 'env'>,
   identities: Map<string, CachedIdentity>,
   activateVersionControl: ReturnType<typeof createGitHubVersionControl>['activateVersionControl'],
+  reporter: Reporter,
 ): Promise<ActiveIdentity> {
   checkVersionControlRequirements(ctx.cwd, host);
   const controller = new AbortController();
@@ -159,7 +162,7 @@ async function activateIdentity(
     } catch {
       if (signal.aborted) return;
       scheduleRefresh(REFRESH_RETRY_DELAY);
-      ctx.ui.notify('Could not refresh the GitHub App token. Sandpiper will retry in one minute.', 'warning');
+      reporter.report(ctx, { domain: 'github', kind: 'token-refresh-failed', level: 'warning' });
     }
   };
   scheduleTokenTimers();
@@ -179,6 +182,7 @@ export function createGitHubExtension({
   host,
   diagnostic = false,
   credentialPromptSources,
+  reporter,
 }: {
   readonly host: Pick<
     Host,
@@ -186,12 +190,13 @@ export function createGitHubExtension({
   >;
   readonly diagnostic?: boolean;
   readonly credentialPromptSources?: CredentialPromptSources;
+  readonly reporter: Reporter;
 }): ExtensionFactory {
   const identities = new Map<string, CachedIdentity>();
   const { activateVersionControl, retryStaleKeyCleanup } = createGitHubVersionControl(host);
   let firstSessionId: string | undefined;
   const appliedSessions = new Set<string>();
-  const warnings = new Set<string>();
+  let keyCleanupFailed = false;
   return (pi) => {
     pi.registerFlag(FLAG, { type: 'string', description: 'GitHub App identity JSON file. Saved with the session.' });
     if (diagnostic) return;
@@ -206,14 +211,13 @@ export function createGitHubExtension({
     let failed = false;
 
     const disposeActive = () => {
-      const warning = active?.dispose();
+      if (active?.dispose() === false) keyCleanupFailed = true;
       active = undefined;
-      if (warning) warnings.add(warning);
     };
     const notifyCleanup = (ctx: ExtensionContext) => {
-      if (warnings.size === 0) return;
-      ctx.ui.notify([...warnings].join(' '), 'warning');
-      warnings.clear();
+      if (!keyCleanupFailed) return;
+      reporter.report(ctx, { domain: 'github', kind: 'key-cleanup-failed', level: 'warning' });
+      keyCleanupFailed = false;
     };
     const reconcileVisibleIdentity = (ctx: ExtensionContext) => {
       const { sessionManager } = ctx;
@@ -234,20 +238,11 @@ export function createGitHubExtension({
       // A notice steered into an active run has not reached the selected branch yet.
       queuedNotice = sessionManager.getLeafId() === leafId ? { leafId, botName } : undefined;
     };
-    const fail = (
-      ctx: ExtensionContext,
-      slug: string | undefined,
-      action: 'could not start' | 'stopped',
-      reason: string,
-    ) => {
+    const fail = (ctx: ExtensionContext, failure: GitHubFailure) => {
       failed = true;
       disposeActive();
-      const label = slug === undefined ? 'GitHub identity' : `GitHub identity "${slug}"`;
-      ctx.ui.notify(
-        [`${label} ${action}: ${reason} Git and gh will use their normal credentials.`, ...warnings].join(' '),
-        'error',
-      );
-      warnings.clear();
+      reporter.report(ctx, { domain: 'github', level: 'error', ...failure, keyCleanupFailed });
+      keyCleanupFailed = false;
     };
     const beginTransition = (run: () => Promise<void>) => {
       transition = run().finally(() => {
@@ -293,20 +288,26 @@ export function createGitHubExtension({
             parsed,
             lifetime.signal,
             () => {
-              fail(ctx, parsed.appSlug, 'stopped', 'The GitHub App token expired.');
+              fail(ctx, { kind: 'token-expired', slug: parsed.appSlug });
               reconcileVisibleIdentity(ctx);
             },
             host,
             identities,
             activateVersionControl,
+            reporter,
           );
         }
         loadedPath = path;
         notifyCleanup(ctx);
       } catch (error) {
         if (lifetime.signal.aborted) return;
-        const reason = error instanceof GitHubIdentityError ? error.message : 'Could not prepare the GitHub identity.';
-        fail(ctx, identity?.appSlug, 'could not start', reason);
+        const safeError = error instanceof GitHubIdentityError ? error : undefined;
+        fail(ctx, {
+          kind: 'activation-failed',
+          slug: identity?.appSlug,
+          cause: safeError?.message ?? 'Could not prepare the GitHub identity.',
+          rollbackCleanupFailed: safeError?.rollbackCleanupFailed ?? false,
+        });
       } finally {
         if (checkVisibleIdentity && !lifetime.signal.aborted) reconcileVisibleIdentity(ctx);
       }

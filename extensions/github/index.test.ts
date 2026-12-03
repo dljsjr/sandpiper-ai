@@ -14,6 +14,7 @@ import { Type } from 'typebox';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createModelScript, type Sandbox } from '../../devtools/testing/session-harness.js';
 import { createTestHost } from '../../devtools/testing/test-host.js';
+import { createTestReporter } from '../../devtools/testing/test-reporter.js';
 import { testSandbox, testSession } from '../../devtools/testing/test-session.js';
 import {
   isSandpiperSecretMask,
@@ -56,6 +57,7 @@ function fixture(box: Sandbox, env: NodeJS.ProcessEnv = {}) {
     env: { PATH: dirname(gh), JJ_CONFIG: jj, ...env },
   });
   const host = { ...fake.host, now: () => Date.now() };
+  const { reporter, outcomes } = createTestReporter();
   const requests: string[] = [];
   const masks: SandpiperSecretMask[] = [];
   let count = 0;
@@ -112,7 +114,7 @@ function fixture(box: Sandbox, env: NodeJS.ProcessEnv = {}) {
             },
           });
         },
-        createGitHubExtension({ host, diagnostic }),
+        createGitHubExtension({ host, diagnostic, reporter }),
       ],
     });
   }
@@ -121,7 +123,7 @@ function fixture(box: Sandbox, env: NodeJS.ProcessEnv = {}) {
     if (!config) throw new Error('Fixture Git configuration was not generated');
     return dirname(config);
   };
-  return { fake, host, requests, masks, start, directory, token, getExpiresAt: () => expiresAt };
+  return { fake, host, requests, masks, outcomes, start, directory, token, getExpiresAt: () => expiresAt };
 }
 
 function assertJWT(jwt: string) {
@@ -252,12 +254,16 @@ it('retries a failed refresh and restores ambient credentials at expiry without 
   const proc = await gh.start({ github: { ...settings, installationId: 901 }, model });
   const key = join(gh.directory(), 'signing-key');
   await vi.advanceTimersByTimeAsync(1_000);
-  expect(notifications(proc)).toEqual(['warning']);
+  expect(gh.outcomes).toEqual([{ domain: 'github', kind: 'token-refresh-failed', level: 'warning' }]);
   expect(gh.host.env.GH_TOKEN).toBe('expiring-token');
   await vi.advanceTimersByTimeAsync(60_000);
   expect(gh.fake.requests).toHaveLength(3);
   await vi.advanceTimersByTimeAsync(29_000);
-  expect(notifications(proc)).toEqual(['warning', 'warning', 'error']);
+  expect(gh.outcomes.map(({ kind }) => kind)).toEqual([
+    'token-refresh-failed',
+    'token-refresh-failed',
+    'token-expired',
+  ]);
   expect(gh.host.env).toEqual(before);
   expect(existsSync(key)).toBe(false);
   expect(gh.fake.exitHandlerCount).toBe(0);
@@ -265,10 +271,6 @@ it('retries a failed refresh and restores ambient credentials at expiry without 
   expect(proc.toolResults()[0]?.result.details).toEqual({ active: false });
   expect(gh.fake.requests).toHaveLength(3);
 });
-
-function notifications(proc: Awaited<ReturnType<ReturnType<typeof fixture>['start']>>) {
-  return proc.ui.filter((event) => event.kind === 'notify').map(({ level }) => level);
-}
 
 it.each([
   'PATH',
@@ -284,7 +286,7 @@ it.each([
   const model = createModelScript({ toolCall: 'inspect' }, { text: 'done' });
   const proc = await gh.start({ github: settings, model });
   await proc.prompt('attempt');
-  expect(notifications(proc)).toEqual(['error']);
+  expect(gh.outcomes.map(({ kind }) => kind)).toEqual(['activation-failed']);
   expect(gh.requests).toEqual([]);
   expect(gh.fake.requests).toEqual([]);
   expect(gh.host.env).toEqual(before);
@@ -304,8 +306,8 @@ it.each(['failed lookup', 'failed write'] as const)(
       writeFileSync(join(options.cwd, 'gitconfig'), 'already exists');
       return { stdout: `${join(box.root, 'user.toml')}\n` };
     });
-    const proc = await gh.start();
-    expect(notifications(proc)).toEqual(['error']);
+    await gh.start();
+    expect(gh.outcomes.map(({ kind }) => kind)).toEqual(['activation-failed']);
     expect(gh.fake.commands).toEqual([
       {
         command: 'jj',
@@ -329,7 +331,7 @@ it('recovers a failed flag on reload but does not retry on input or a tool call 
   const flag = box.write('project/broken.json', 'invalid json');
   const model = createModelScript({ toolCall: 'inspect' }, { text: 'done' });
   const proc = await gh.start({ flag, model });
-  expect(notifications(proc)).toEqual(['error']);
+  expect(gh.outcomes.map(({ kind }) => kind)).toEqual(['activation-failed']);
   writeFileSync(flag, JSON.stringify(settings));
   await proc.prompt('during failed session');
   expect(proc.toolResults()[0]?.result.details).toEqual({ active: false });
@@ -338,7 +340,7 @@ it('recovers a failed flag on reload but does not retry on input or a tool call 
   await proc.reload();
   expect(gh.host.env.GH_TOKEN).toBe('ghs_fixture_1');
   expect(gh.fake.requests).toHaveLength(2);
-  expect(notifications(proc)).toEqual(['error']);
+  expect(gh.outcomes.map(({ kind }) => kind)).toEqual(['activation-failed']);
 });
 
 it('keeps only original jj and Git paths in the export manifest and omits paths exported by 1Password', async () => {
@@ -383,10 +385,10 @@ it.each(['example.invalid', '127.example.invalid'])(
   'rejects plaintext on %s without reading local keys or calling the API',
   async (hostname) => {
     const gh = fixture(await testSandbox());
-    const proc = await gh.start({ github: { ...settings, apiBaseUrl: `http://${hostname}` } });
+    await gh.start({ github: { ...settings, apiBaseUrl: `http://${hostname}` } });
     expect(gh.requests).toEqual([]);
     expect(gh.fake.requests).toEqual([]);
-    expect(notifications(proc)).toEqual(['error']);
+    expect(gh.outcomes.map(({ kind }) => kind)).toEqual(['activation-failed']);
   },
 );
 
@@ -403,7 +405,7 @@ it.each([true, false])(
     expect(proc.session.extensionRunner.getFlags().get('github-identity')).toMatchObject({ type: 'string' });
     expect(gh.requests).toEqual([]);
     expect(gh.fake.requests).toEqual([]);
-    expect(notifications(proc)).toEqual([]);
+    expect(gh.outcomes).toEqual([]);
     expect(gh.host.env).toEqual(before);
   },
 );

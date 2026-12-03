@@ -18,6 +18,7 @@ import { createSandpiperExtensionFactories } from '../../packages/cli/sandpiper_
 import { SANDPIPER_SYSTEM_NOTIFICATION_CUSTOM_TYPE } from '../../packages/core/src/system-notification.js';
 import { isRecord } from '../../packages/core/src/utils.js';
 import { OnePasswordStartup } from '../onepassword/startup.js';
+import { createReporter } from '../system/reporter.js';
 
 const now = Date.parse('2026-12-03T20:00:00Z');
 const tokenLifetime = 60 * 60_000;
@@ -135,6 +136,7 @@ async function fixture() {
       if (onePassword !== 'unconfigured') {
         await startup.initialize(() => ({ keychainService: 'fixture', environmentId: 'fixture' }));
       }
+      const writeDiagnostic = vi.fn<(message: string) => void>();
       const extensions = [
         createToolSearchExtension(),
         ...createSandpiperExtensionFactories({
@@ -144,11 +146,7 @@ async function fixture() {
           tattlerRuntimeDir: undefined,
           tattlerTransport: createTestTattlerTransport().transport,
           promptChangeDiffDir: undefined,
-          reporter: {
-            report: () => {
-              throw new Error('Unexpected session identity diagnostic');
-            },
-          },
+          reporter: createReporter(writeDiagnostic),
         }),
       ];
       const proc = await testSession(box, model, {
@@ -163,6 +161,7 @@ async function fixture() {
         fake,
         secrets,
         probeProcess,
+        writeDiagnostic,
         expire: () => fake.setTime(startedAt + tokenLifetime + 1),
         directory() {
           const activeGit = host.env.GIT_CONFIG_GLOBAL;
@@ -356,6 +355,7 @@ it.each(['print', 'json'] as const)(
     expect(observed).toEqual([ambient]);
     expect(started.fake.requests).toEqual([]);
     expect(alerts(started.proc)).toEqual([]);
+    expect(started.writeDiagnostic).toHaveBeenCalledOnce();
   },
 );
 
@@ -395,7 +395,9 @@ it.each(['invalid file', 'offline', 'invalid API response', 'claimed secret fail
         invalidTokenBody,
         secretSdkError,
         privateProcessError,
-        'Could not resolve a 1Password secret.',
+        appKey,
+        signingKey,
+        token,
       ]) {
         expect(message).not.toContain(privateData);
       }
