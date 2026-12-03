@@ -2,7 +2,7 @@ import { mkdir, readFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import sanitize from 'sanitize-filename';
-import { isRecord } from '../../packages/core/src/utils.js';
+import { errorMessage, isRecord } from '../../packages/core/src/utils.js';
 
 // runtime directory constants
 const TATTLER_RUNTIME_NAMESPACE_ENV_KEY = 'TATTLER_RUNTIME_NAMESPACE';
@@ -171,15 +171,23 @@ async function linuxRuntimeBasedir(): Promise<string> {
 //     It's stable based on the logged in user, and is meant to be used for runtime stuff like sockets.
 //   - on Linux, we attempt to use `/run/user/<uid>/<harness_name>`, as this is a common convention.
 //   - In the event that either of the above fail, we fall back to `${TMPDIR:-/tmp}/<harness_name>`
-export async function runtimeDir(): Promise<string> {
-  const base = await firstDefined([
-    getXdgBasedir,
-    process.platform === 'darwin' ? darwinRuntimeBasedir : linuxRuntimeBasedir,
-    getTmpChecked,
-  ]);
+export async function resolveTattlerRuntimeDir(
+  reportUnavailable: (message: string) => void,
+): Promise<string | undefined> {
+  try {
+    const base = await firstDefined([
+      getXdgBasedir,
+      process.platform === 'darwin' ? darwinRuntimeBasedir : linuxRuntimeBasedir,
+      getTmpChecked,
+    ]);
 
-  const runtimeDir = join(base, await harnessConfigName());
-  await mkdir(runtimeDir, { recursive: true, mode: 0o700 });
-  return runtimeDir;
+    const runtimeDir = join(base, await harnessConfigName());
+    await mkdir(runtimeDir, { recursive: true, mode: 0o700 });
+    return runtimeDir;
+  } catch (error) {
+    reportUnavailable(
+      `couldn't obtain usable runtime directory, Tattler will be unavailable for this agent session: ${errorMessage(error)}`,
+    );
+  }
 }
 //#endregion

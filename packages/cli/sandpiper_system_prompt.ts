@@ -3,6 +3,8 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveTattlerRuntimeDir } from '../../extensions/tattler/tattler-runtime-dir.js';
+import { loadPiCli } from './deferred_pi_import.js';
 import {
   clearInheritedSecretExports,
   configurePiEnvironment,
@@ -108,11 +110,15 @@ if (args.includes('--help') || args.includes('-h')) {
       const { runPromptEditor } = await import('./prompt_editor/command.js');
       await runPromptEditor({ args, cwd: process.cwd(), entry: fileURLToPath(import.meta.url) });
     } else {
+      const { getAgentDir } = await loadPiCli();
       const { renderSystemPrompt } = await import('./system_prompt_diagnostic.js');
+      const tattlerRuntimeDir = await resolveTattlerRuntimeDir((message) => console.error(message));
       const result = await withExtensionStdoutDiscarded(() =>
         renderSystemPrompt({
           args,
           cwd: process.cwd(),
+          agentDir: getAgentDir(),
+          tattlerRuntimeDir,
         }),
       );
       for (const warning of result.warnings) {

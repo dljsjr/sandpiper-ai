@@ -6,6 +6,7 @@ Test support, lint gate rules, end-to-end tests, and build regressions for this 
 | ------------------------------------ | --------------------------------------------------------------------------------- |
 | [`lint/`](./lint/)                   | GritQL plugins of the lint gate, and the test that proves the gate rules fire     |
 | [`e2e/`](./e2e/)                     | End-to-end tests that start real `pi` or `sandpiper` processes, and their harness |
+| [`testing/`](./testing/)             | In-process Pi sessions with a scripted model                                      |
 | [`test-fixtures/`](./test-fixtures/) | The jj configuration fixture for isolated tests                                   |
 
 ## Build and package tests

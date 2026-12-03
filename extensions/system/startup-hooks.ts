@@ -11,7 +11,7 @@ import type {
 import { createTwoFilesPatch } from 'diff';
 import type { RenderedText } from '../../packages/core/src/prompt-template.js';
 import { setSandpiperSessionEnv } from '../../packages/core/src/session-continuity.js';
-import { SKILL_TOOL_NAME, skillToolReachability } from '../../packages/core/src/skill-tool-reachability.js';
+import { SKILL_TOOL_NAME } from '../../packages/core/src/skill-tool-reachability.js';
 import { buildSandpiperStartupPrompt } from '../../packages/core/src/startup-prompt.js';
 import {
   type CredentialPromptCapabilities,
@@ -29,6 +29,7 @@ import {
   SANDPIPER_PROMPT_CONTRIBUTION_CHANNEL,
   SandpiperPromptContributionCollector,
 } from './prompt-contributions.js';
+import { takePromptOwnership } from './prompt-ownership.js';
 import type { Reporter } from './reporter.js';
 
 const SESSION_START_DATE_ENTRY_TYPE = 'sandpiper:session-start-date';
@@ -386,20 +387,7 @@ export function registerStartupPromptHooks(pi: ExtensionAPI, options: StartupPro
         }
       }
 
-      // Own the prompt through Pi's custom base prompt so the transcript records it; a returned
-      // systemPrompt would apply to this run only and leave /export on Pi's default. Sandpiper
-      // renders these inputs itself, so Pi must not render them again. Sandpiper renders skills
-      // only when the model can reach the skill tool; otherwise Pi's skills section stays.
-      const options = event.systemPromptOptions;
-      options.customPrompt = finalSystemPrompt;
-      options.appendSystemPrompt = '';
-      options.contextFiles = [];
-      const { selectedTools, hiddenTools } = options;
-      if (
-        skillToolReachability({ selectedTools, hiddenTools, skillToolExposure: result.skillToolExposure }) !== undefined
-      ) {
-        options.skills = [];
-      }
+      takePromptOwnership(event.systemPromptOptions, finalSystemPrompt, result.skillToolExposure);
     } catch (error) {
       ctx.abort();
       markPromptFailed(ctx);

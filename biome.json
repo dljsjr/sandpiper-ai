@@ -47,8 +47,7 @@
         "extensions/**/*.ts",
         "!**/*.test.ts",
         "!**/test-helpers.ts",
-        "!**/test-output-buffer.ts",
-        "!**/prompt-recording-harness.ts"
+        "!**/test-output-buffer.ts"
       ],
       "linter": {
         "rules": {
@@ -129,7 +128,6 @@
         "!**/*.test.ts",
         "!**/test-helpers.ts",
         "!**/test-output-buffer.ts",
-        "!**/prompt-recording-harness.ts",
         "!extensions/chorus.ts",
         "!extensions/chorus/chorus-runtime.ts",
         "!extensions/onepassword/index.ts",
@@ -150,8 +148,7 @@
         "!**/*.contract.test.ts",
         "!**/*.e2e.test.ts",
         "!**/test-helpers.ts",
-        "!**/test-output-buffer.ts",
-        "!**/prompt-recording-harness.ts"
+        "!**/test-output-buffer.ts"
       ],
       "plugins": ["./devtools/lint/no-global-this-process.grit"]
     },
@@ -233,34 +230,6 @@
                   "@earendil-works/pi-coding-agent": {
                     "importNames": ["getAgentDir"],
                     "message": "The composition root resolves the agent directory once and passes it on."
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "includes": ["packages/cli/system_prompt_diagnostic.ts"],
-      "linter": {
-        "rules": {
-          "style": {
-            "noRestrictedImports": {
-              "level": "error",
-              "options": {
-                "paths": {
-                  "node:child_process": "Production code starts processes through Host.run or Host.spawn.",
-                  "child_process": "Production code starts processes through Host.run or Host.spawn.",
-                  "node:process": "Production code reaches the process through the Host port.",
-                  "process": "Production code reaches the process through the Host port.",
-                  "node:os": {
-                    "allowImportNames": ["constants"],
-                    "message": "Production code gets the home and temporary directories from the Host."
-                  },
-                  "os": {
-                    "allowImportNames": ["constants"],
-                    "message": "Production code gets the home and temporary directories from the Host."
                   }
                 }
               }
@@ -420,13 +389,10 @@
       "includes": [
         "devtools/e2e/harness.test.ts",
         "extensions/onepassword/backend.test.ts",
-        "extensions/system/prompt-ownership.test.ts",
         "extensions/tattler/index.test.ts",
-        "extensions/tattler/tattler-pending-cue.session.test.ts",
         "extensions/web-search/src/adapter-selection.test.ts",
         "extensions/web-search/src/project-trust.test.ts",
-        "packages/cli/prompt_editor/diagnostic.test.ts",
-        "packages/cli/standalone_resource_discovery.test.ts"
+        "packages/cli/prompt_editor/diagnostic.test.ts"
       ],
       "linter": {
         "rules": {

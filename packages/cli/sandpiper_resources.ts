@@ -27,13 +27,15 @@ function inlineExtension(name: string, factory: ExtensionFactory): InlineExtensi
 export interface NeutralCapabilityExtensionOptions {
   readonly agentDir: string;
   readonly diagnostic?: boolean;
+  readonly tattlerRuntimeDir: string | undefined;
   readonly credentialPromptSources?: CredentialPromptSources;
 }
 
 export function createNeutralCapabilityExtensionFactories(
   options: NeutralCapabilityExtensionOptions,
 ): readonly InlineExtension[] {
-  return [
+  const { tattlerRuntimeDir } = options;
+  const factories = [
     inlineExtension('onepassword', createOnePasswordExtension(options)),
     inlineExtension('github', createGitHubExtension(options)),
     inlineExtension('skill-loading', createSkillLoadingExtension(options.agentDir)),
@@ -46,13 +48,18 @@ export function createNeutralCapabilityExtensionFactories(
     inlineExtension('web-fetch-obscura', obscuraRendererExtension),
     inlineExtension('web-search', (pi) => webSearchExtension(pi, { agentDir: options.agentDir })),
     inlineExtension('autotoon', autotoonExtension),
-    inlineExtension('tattler', tattlerExtension),
   ];
+  if (tattlerRuntimeDir !== undefined) {
+    factories.push(inlineExtension('tattler', (pi) => tattlerExtension(pi, tattlerRuntimeDir)));
+  }
+  return factories;
 }
 
-export function createSandpiperExtensionFactories(
-  identityOptions: SandpiperIdentityExtensionOptions,
-): InlineExtension[] {
+interface SandpiperExtensionOptions extends SandpiperIdentityExtensionOptions {
+  readonly tattlerRuntimeDir: string | undefined;
+}
+
+export function createSandpiperExtensionFactories(identityOptions: SandpiperExtensionOptions): InlineExtension[] {
   const credentialPromptSources: CredentialPromptSources = {};
   const identityState = createIdentityProcessState();
   return [
@@ -62,6 +69,7 @@ export function createSandpiperExtensionFactories(
     ),
     ...createNeutralCapabilityExtensionFactories({
       agentDir: identityOptions.agentDir,
+      tattlerRuntimeDir: identityOptions.tattlerRuntimeDir,
       diagnostic: identityOptions.systemPromptDiagnostic !== undefined,
       credentialPromptSources,
     }),

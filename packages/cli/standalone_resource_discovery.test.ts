@@ -1,113 +1,72 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it, vi } from 'vitest';
-import { findPackageRoot } from './standalone_bootstrap.js';
+import { expect, it, onTestFinished } from 'vitest';
+import { createModelScript, createSandbox, startProcess } from '../../devtools/testing/session-harness.js';
+import { createNeutralCapabilityExtensionFactories, createSandpiperExtensionFactories } from './sandpiper_resources.js';
 
-const repoRoot = findPackageRoot(dirname(fileURLToPath(import.meta.url)), 'sandpiper-ai-cli');
 const piPackageDir = dirname(dirname(fileURLToPath(import.meta.resolve('@earendil-works/pi-coding-agent'))));
 
-describe('standalone Sandpiper resource discovery', () => {
-  it('loads custom skills, prompts and themes without bundled resources', async () => {
-    const agentDir = await mkdtemp(join(tmpdir(), 'sp-res-'));
-    const home = join(agentDir, 'home');
-    const bin = join(agentDir, 'bin');
-    await mkdir(home, { recursive: true });
-    await mkdir(bin);
-    const customSkills = join(agentDir, 'custom-skills');
-    await mkdir(join(customSkills, 'fixture-skill'), { recursive: true });
-    await writeFile(
-      join(customSkills, 'fixture-skill', 'SKILL.md'),
-      '---\nname: fixture-skill\ndescription: Custom skill fixture.\n---\n# Fixture\n',
-    );
-    const customPrompts = join(agentDir, 'custom-prompts');
-    await mkdir(customPrompts);
-    await writeFile(
-      join(customPrompts, 'fixture-prompt.md'),
-      '---\ndescription: Custom prompt fixture.\n---\nFixture prompt.\n',
-    );
-    const customThemes = join(agentDir, 'custom-themes');
-    await mkdir(customThemes);
-    const stockTheme = JSON.parse(
-      await readFile(join(piPackageDir, 'dist', 'modes', 'interactive', 'theme', 'dark.json'), 'utf8'),
-    ) as Record<string, unknown>;
-    await writeFile(join(customThemes, 'fixture-theme.json'), JSON.stringify({ ...stockTheme, name: 'fixture-theme' }));
-    for (const key of Object.keys(process.env)) {
-      if (/^(PI|SANDPIPER)_/.test(key)) vi.stubEnv(key, undefined);
-    }
-    for (const [key, value] of Object.entries({
-      HOME: home,
-      PATH: bin,
-      XDG_CONFIG_HOME: join(agentDir, 'config'),
-      XDG_STATE_HOME: join(agentDir, 'state'),
-      XDG_CACHE_HOME: join(agentDir, 'cache'),
-      XDG_RUNTIME_DIR: agentDir,
-      JITI_FS_CACHE: 'false',
-      PI_PACKAGE_DIR: repoRoot,
-      PI_CODING_AGENT_PACKAGE: piPackageDir,
-      PI_SKIP_VERSION_CHECK: '1',
-      PI_OFFLINE: '1',
-      PI_CODING_AGENT_DIR: agentDir,
-      SANDPIPER_CODING_AGENT_DIR: agentDir,
-      PI_CODING_AGENT_SESSION_DIR: join(agentDir, 'sessions'),
-      SANDPIPER_CODING_AGENT_SESSION_DIR: join(agentDir, 'sessions'),
-      AGENT_JOURNAL_DIR: join(agentDir, 'journal'),
-      GIT_CONFIG_GLOBAL: '/dev/null',
-      GIT_CONFIG_SYSTEM: '/dev/null',
-      JJ_CONFIG: join(repoRoot, 'devtools', 'test-fixtures', 'jj-test-config.toml'),
-    })) {
-      vi.stubEnv(key, value);
-    }
+it('loads custom skills, prompts and themes without bundled resources', async () => {
+  const box = await createSandbox();
+  onTestFinished(() => box.dispose());
+  const customSkills = join(box.root, 'custom-skills');
+  const customPrompts = join(box.root, 'custom-prompts');
+  const customThemes = join(box.root, 'custom-themes');
+  box.write(
+    'custom-skills/fixture-skill/SKILL.md',
+    '---\nname: fixture-skill\ndescription: Custom skill fixture.\n---\n# Fixture\n',
+  );
+  box.write('custom-prompts/fixture-prompt.md', '---\ndescription: Custom prompt fixture.\n---\nFixture prompt.\n');
+  const stockTheme = JSON.parse(
+    await readFile(join(piPackageDir, 'dist', 'modes', 'interactive', 'theme', 'dark.json'), 'utf8'),
+  ) as Record<string, unknown>;
+  box.write('custom-themes/fixture-theme.json', JSON.stringify({ ...stockTheme, name: 'fixture-theme' }));
 
-    try {
-      const { createNeutralCapabilityExtensionFactories } = await import('./sandpiper_resources.js');
-      const { DefaultResourceLoader, SessionManager, createAgentSession } = await import(
-        '@earendil-works/pi-coding-agent'
-      );
+  const proc = await startProcess(box, createModelScript(), {
+    extensions: createNeutralCapabilityExtensionFactories({
+      agentDir: box.agentDir,
+      tattlerRuntimeDir: box.runtimeDir,
+    }),
+    resources: {
+      additionalSkillPaths: [customSkills],
+      additionalPromptTemplatePaths: [customPrompts],
+      additionalThemePaths: [customThemes],
+      noPromptTemplates: false,
+      noThemes: false,
+    },
+  });
+  onTestFinished(() => proc.dispose());
+  const { resourceLoader } = proc.runtime.services;
 
-      const resourceLoader = new DefaultResourceLoader({
-        cwd: agentDir,
-        agentDir,
-        additionalSkillPaths: [customSkills],
-        additionalPromptTemplatePaths: [customPrompts],
-        additionalThemePaths: [customThemes],
-        extensionFactories: [...createNeutralCapabilityExtensionFactories({ agentDir })],
-        noExtensions: true,
-        noSkills: true,
-        noPromptTemplates: false,
-        noThemes: false,
-        noContextFiles: true,
-      });
+  expect(proc.errors).toEqual([]);
+  expect(resourceLoader.getSkills().skills.map(({ name, baseDir }) => ({ name, baseDir }))).toEqual([
+    { name: 'fixture-skill', baseDir: join(customSkills, 'fixture-skill') },
+  ]);
+  expect(resourceLoader.getPrompts().prompts.map((prompt) => prompt.name)).toEqual(['fixture-prompt']);
+  expect(resourceLoader.getThemes().themes.map((theme) => theme.name)).toEqual(['fixture-theme']);
+  expect(resourceLoader.getThemes().diagnostics).toEqual([]);
+});
 
-      await resourceLoader.reload();
+it('loads the other Sandpiper extensions when no Tattler runtime directory is available', async () => {
+  const box = await createSandbox();
+  onTestFinished(() => box.dispose());
+  const proc = await startProcess(box, createModelScript(), {
+    extensions: createSandpiperExtensionFactories({
+      agentDir: box.agentDir,
+      tattlerRuntimeDir: undefined,
+      promptChangeDiffDir: undefined,
+      sessionEnv: {},
+      reporter: { report: () => {} },
+      setExitCode: () => {},
+    }),
+  });
+  onTestFinished(() => proc.dispose());
 
-      const { session } = await createAgentSession({
-        cwd: agentDir,
-        agentDir,
-        resourceLoader,
-        sessionManager: SessionManager.inMemory(),
-      });
-
-      try {
-        await session.bindExtensions({});
-
-        const skillNames = resourceLoader.getSkills().skills.map((skill) => skill.name);
-        const promptNames = resourceLoader.getPrompts().prompts.map((prompt) => prompt.name);
-
-        expect(skillNames.sort()).toEqual(['fixture-skill']);
-        expect(resourceLoader.getSkills().skills.find((skill) => skill.name === 'fixture-skill')?.baseDir).toBe(
-          join(customSkills, 'fixture-skill'),
-        );
-        expect(promptNames).toEqual(['fixture-prompt']);
-        expect(resourceLoader.getThemes().themes.map((theme) => theme.name)).toEqual(['fixture-theme']);
-        expect(resourceLoader.getThemes().diagnostics).toEqual([]);
-      } finally {
-        session.dispose();
-      }
-    } finally {
-      vi.unstubAllEnvs();
-      await rm(agentDir, { recursive: true, force: true });
-    }
-  }, 15_000);
+  const flags = proc.session.extensionRunner.getFlags();
+  expect(flags.has('identity')).toBe(true);
+  expect(flags.has('github-identity')).toBe(true);
+  expect(flags.has('tattler-id')).toBe(false);
+  expect(proc.session.getToolDefinition('done')).toBeDefined();
+  expect(proc.session.getToolDefinition('tattler_receive')).toBeUndefined();
 });

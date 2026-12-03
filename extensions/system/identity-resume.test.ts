@@ -41,6 +41,7 @@ function identityProcess(
   const sessionEnv: NodeJS.ProcessEnv = {};
   const core = createSandpiperExtensionFactories({
     agentDir: box.agentDir,
+    tattlerRuntimeDir: box.runtimeDir,
     promptChangeDiffDir: undefined,
     sessionEnv,
     setExitCode: (code) => {

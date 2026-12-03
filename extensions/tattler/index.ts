@@ -43,7 +43,6 @@ import {
   type TattlerIdentityV0,
 } from './tattler-protocol';
 import { registerTattlerReceiveTool } from './tattler-receive';
-import { runtimeDir } from './tattler-runtime-dir';
 
 // extension-global variable for now
 let server: net.Server | undefined;
@@ -224,7 +223,7 @@ function registerSendMessageTool(tattlerRuntimeDir: string, ownIdentity: Tattler
 // ============================================================================
 // Extension Factory
 // ============================================================================
-export default async function (pi: ExtensionAPI) {
+export default function (pi: ExtensionAPI, tattlerRuntimeDir: string) {
   const pendingInbox = createTattlerPendingInbox();
   let activeContext: Pick<ExtensionContext, 'isIdle'> | undefined;
   const pendingInboxNotifier = createTattlerPendingInboxNotifier(
@@ -242,17 +241,7 @@ export default async function (pi: ExtensionAPI) {
   };
   const notifyPendingInbox = pendingInboxNotifier.notify;
 
-  let tattlerRuntimeDir: string;
   let ownIdentity: TattlerIdentityV0;
-  try {
-    tattlerRuntimeDir = await runtimeDir();
-  } catch (runtimeDirError) {
-    console.error(
-      `couldn't obtain usable runtime directory, Tattler will be unavailable for this agent session: `,
-      runtimeDirError,
-    );
-    return;
-  }
 
   pi.registerFlag('tattler-id', {
     description: `Use the given string for this session's Tattler ID instead of \`session:<shortUuid>\`.

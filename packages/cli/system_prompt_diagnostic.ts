@@ -16,7 +16,6 @@ import {
   createAgentSessionServices,
   createToolSearchExtension,
   type ExtensionFactory,
-  getAgentDir,
   hasTrustRequiringProjectResources,
   ModelRuntime,
   ProjectTrustStore,
@@ -37,6 +36,8 @@ const CAPTURE_MODEL = 'capture';
 export interface SystemPromptDiagnosticOptions {
   readonly args: readonly string[];
   readonly cwd: string;
+  readonly agentDir: string;
+  readonly tattlerRuntimeDir: string | undefined;
 }
 
 export interface SystemPromptDiagnosticSources {
@@ -165,7 +166,7 @@ export async function renderSystemPrompt(
   const warnings = parsed.diagnostics
     .filter((diagnostic) => diagnostic.type === 'warning')
     .map((diagnostic) => diagnostic.message);
-  const agentDir = getAgentDir();
+  const { agentDir, tattlerRuntimeDir } = options;
   const settingsManager = SettingsManager.create(options.cwd, agentDir, {
     projectTrusted: resolveProjectTrust(options.cwd, agentDir, parsed.projectTrustOverride),
   });
@@ -186,6 +187,7 @@ export async function renderSystemPrompt(
     { name: 'tool-search', factory: createToolSearchExtension(), replaceable: true, builtin: true },
     ...createSandpiperExtensionFactories({
       agentDir,
+      tattlerRuntimeDir,
       // One render sends one prompt, so the warning about a prompt that changed mid-session cannot fire.
       promptChangeDiffDir: undefined,
       sessionEnv: {},

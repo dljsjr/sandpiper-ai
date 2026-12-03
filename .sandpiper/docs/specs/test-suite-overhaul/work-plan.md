@@ -24,21 +24,22 @@ The method for each number is in `.sandpiper/notes/test-overhaul/inventory.md`.
 
 Phase 1 moved only the files whose whole purpose is a real process or a real socket to the contract lane. The files below mix unit tests with real processes or sockets, so they stay in the unit lane until a later phase migrates them. The lint gate sees only the files that import `node:child_process` themselves. The others start processes or open sockets through the code under test, so this list is the record.
 
-| File                                                                             | Real process or socket                         | Phase |
-| -------------------------------------------------------------------------------- | ---------------------------------------------- | ----- |
-| `extensions/web-fetch/src/render.test.ts`                                        | `sleep` and shell scripts through `runCommand` | 3     |
-| `extensions/system/background-process-tools.test.ts`                             | `sh` through a real `ProcessManager`           | 3     |
-| `extensions/web-search/src/project-trust.test.ts`                                | `sh` through `execSync` in the code under test | 3     |
-| `packages/cli/prompt_editor/diagnostic.test.ts`                                  | the runtime, started by the code under test    | 3     |
-| `packages/cli/prompt_editor/page_assets.test.ts`                                 | `bun`, to build the editor page                | 3     |
-| `extensions/github/index.test.ts`                                                | `git`, `jj`, and a loopback HTTP server        | 3     |
-| `extensions/tattler/index.test.ts`                                               | Unix sockets                                   | 3     |
-| `extensions/tattler/tattler-identity.test.ts`                                    | the runtime, to create a dead socket           | 3     |
-| `extensions/tattler/tattler-pending-cue.session.test.ts`                         | Unix sockets                                   | 3     |
-| `extensions/web-fetch/src/fetch.test.ts`, `llms-txt.test.ts`, `pipeline.test.ts` | loopback HTTP servers                          | 3     |
-| `packages/cli/standalone_bootstrap.test.ts`                                      | the runtime, in one test                       | 4     |
-| `packages/cli/system_prompt_diagnostic.test.ts`                                  | the CLI                                        | 4     |
-| `packages/cli/onepassword_bootstrap.test.ts`                                     | the CLI, with a preload module swap            | 4     |
+| File                                                                             | Real process or socket                           | Phase |
+| -------------------------------------------------------------------------------- | ------------------------------------------------ | ----- |
+| `extensions/web-fetch/src/render.test.ts`                                        | `sleep` and shell scripts through `runCommand`   | 3     |
+| `extensions/system/background-process-tools.test.ts`                             | `sh` through a real `ProcessManager`             | 3     |
+| `extensions/web-search/src/project-trust.test.ts`                                | `sh` through `execSync` in the code under test   | 3     |
+| `packages/cli/prompt_editor/diagnostic.test.ts`                                  | the runtime, started by the code under test      | 3     |
+| `packages/cli/prompt_editor/page_assets.test.ts`                                 | `bun`, to build the editor page                  | 3     |
+| `extensions/github/index.test.ts`                                                | `git`, `jj`, and a loopback HTTP server          | 3     |
+| `extensions/tattler/index.test.ts`                                               | Unix sockets                                     | 3     |
+| `extensions/tattler/tattler-identity.test.ts`                                    | the runtime, to create a dead socket             | 3     |
+| `extensions/tattler/tattler-pending-cue.session.test.ts`                         | Unix sockets                                     | 3     |
+| `packages/cli/standalone_resource_discovery.test.ts`                             | Unix sockets through the bundled Tattler factory | 3     |
+| `extensions/web-fetch/src/fetch.test.ts`, `llms-txt.test.ts`, `pipeline.test.ts` | loopback HTTP servers                            | 3     |
+| `packages/cli/standalone_bootstrap.test.ts`                                      | the runtime, in one test                         | 4     |
+| `packages/cli/system_prompt_diagnostic.test.ts`                                  | the CLI                                          | 4     |
+| `packages/cli/onepassword_bootstrap.test.ts`                                     | the CLI, with a preload module swap              | 4     |
 
 ## Implementation sequence
 

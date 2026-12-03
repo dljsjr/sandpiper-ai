@@ -20,13 +20,16 @@ let runtimeDir: string;
 beforeEach(() => {
   runtimeDir = mkdtempSync(join(tmpdir(), 'sandpiper-resource-test-'));
   vi.stubEnv('BRAVE_API_KEY', undefined);
-  vi.stubEnv('XDG_RUNTIME_DIR', runtimeDir);
 });
 
 afterEach(() => {
   vi.unstubAllEnvs();
   rmSync(runtimeDir, { recursive: true, force: true });
 });
+
+function neutralOptions() {
+  return { agentDir: join(runtimeDir, 'agent'), tattlerRuntimeDir: runtimeDir };
+}
 
 function createExtensionCapture(): {
   readonly pi: Pick<
@@ -104,7 +107,7 @@ async function applyFactories(
 
 describe('Sandpiper resource adapter', () => {
   it('registers the 1Password secret provider before other neutral extensions', () => {
-    expect(createNeutralCapabilityExtensionFactories({ agentDir: '/unused-agent-dir' })[0]).toMatchObject({
+    expect(createNeutralCapabilityExtensionFactories(neutralOptions())[0]).toMatchObject({
       name: 'onepassword',
     });
   });
@@ -118,7 +121,7 @@ describe('Sandpiper resource adapter', () => {
         return () => {};
       }) as ExtensionAPI['on'],
     };
-    const clock = createNeutralCapabilityExtensionFactories({ agentDir: '/unused-agent-dir' }).find(
+    const clock = createNeutralCapabilityExtensionFactories(neutralOptions()).find(
       (extension) => typeof extension !== 'function' && extension.name === 'clock',
     );
     if (!clock || typeof clock === 'function') throw new Error('clock extension is missing');
@@ -130,7 +133,7 @@ describe('Sandpiper resource adapter', () => {
 
   it('can create neutral capability factories without Sandpiper identity behavior', async () => {
     const { commands, flags, tools } = await applyFactories(
-      createNeutralCapabilityExtensionFactories({ agentDir: '/unused-agent-dir' }),
+      createNeutralCapabilityExtensionFactories(neutralOptions()),
     );
 
     expect(tools).toEqual(expect.arrayContaining(['skill', 'start_background_process', 'check_background_process']));
@@ -142,9 +145,7 @@ describe('Sandpiper resource adapter', () => {
   });
 
   it('defers the rarely used tools and keeps skill, done, and the background process tools loaded', async () => {
-    const { exposures } = await applyFactories(
-      createNeutralCapabilityExtensionFactories({ agentDir: '/unused-agent-dir' }),
-    );
+    const { exposures } = await applyFactories(createNeutralCapabilityExtensionFactories(neutralOptions()));
 
     for (const name of ['web_fetch', 'web_search', 'tattler_receive', 'stop_background_process']) {
       expect(exposures.get(name), name).toBe('deferred');
@@ -163,7 +164,7 @@ describe('Sandpiper resource adapter', () => {
   it('adds the opt-in system prompt diagnostic command to the identity extension', async () => {
     const { commands } = await applyFactories(
       createSandpiperExtensionFactories({
-        agentDir: join(runtimeDir, 'agent'),
+        ...neutralOptions(),
         promptChangeDiffDir: undefined,
         sessionEnv: {},
         setExitCode: () => {},
@@ -184,7 +185,7 @@ describe('Sandpiper resource adapter', () => {
 
     const sandpiper = await applyFactories(
       createSandpiperExtensionFactories({
-        agentDir: join(runtimeDir, 'agent'),
+        ...neutralOptions(),
         promptChangeDiffDir: undefined,
         sessionEnv: {},
         setExitCode: () => {},
@@ -195,7 +196,7 @@ describe('Sandpiper resource adapter', () => {
 
     const diagnostic = await applyFactories(
       createSandpiperExtensionFactories({
-        agentDir: join(runtimeDir, 'agent'),
+        ...neutralOptions(),
         promptChangeDiffDir: undefined,
         sessionEnv: {},
         setExitCode: () => {},

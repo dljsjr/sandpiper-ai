@@ -70,7 +70,7 @@ The patch is tied to an exact Pi version. Redo it after each Pi upgrade:
 3. Compare each reapplied block with the Pi code around it. A block that copies Pi's text does not follow a change in Pi.
 4. Run `find node_modules/@earendil-works/pi-coding-agent -name '*.orig' -o -name '*.rej'`. It must print nothing.
 5. Run `bun patch --commit 'node_modules/@earendil-works/pi-coding-agent'`. Delete any `.bun-tag-*` entries from the new patch. Remove the old patch file and its `patchedDependencies` entry in `package.json` if Bun leaves them. Run `grep '^diff' patches/*.patch`. It must list only the 15 files named above: twelve JavaScript modules and three declarations.
-6. Run `bun run test:vitest -- extensions/system/prompt-ownership.test.ts extensions/system/deferred-tools-prompt.test.ts extensions/system/background-process-tools.test.ts packages/cli/pi_asset_paths.contract.test.ts devtools/e2e/identity-resume.e2e.test.ts`, then run the full checks.
+6. Run `bun run test:vitest -- devtools/testing/session-harness.test.ts extensions/system/prompt-ownership.contract.test.ts extensions/system/deferred-tools-prompt.test.ts extensions/system/background-process-tools.test.ts packages/cli/pi_asset_paths.contract.test.ts devtools/e2e/identity-resume.e2e.test.ts`, then run the full checks.
 
 ## CLI tarball
 

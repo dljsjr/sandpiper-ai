@@ -4,6 +4,7 @@ import { readFileSync, writeSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createReporter } from '../../extensions/system/reporter.js';
+import { resolveTattlerRuntimeDir } from '../../extensions/tattler/tattler-runtime-dir.js';
 import {
   clearInheritedSecretExports,
   configurePiEnvironment,
@@ -24,6 +25,10 @@ function resolvePiMetadata(): PiMetadata {
   };
 
   return { packageDir: upstreamPiPackageDir, version: piPackageJson.version };
+}
+
+function writeStderr(message: string): void {
+  writeSync(process.stderr.fd, `${message}\n`);
 }
 
 clearInheritedSecretExports(process.env);
@@ -64,24 +69,24 @@ const { onePasswordStartup } = await import('../../extensions/onepassword/startu
 const { createSandpiperExtensionFactories } = await import('./sandpiper_resources.js');
 const args = process.argv.slice(2);
 const agentDirArgs = pi.applyAgentDirArg([...args]);
+const agentDir = pi.getAgentDir();
 if (agentDirArgs.kind === 'ok') {
-  await bootstrapOnePassword(agentDirArgs.args, process.cwd(), pi.getAgentDir(), onePasswordStartup);
+  await bootstrapOnePassword(agentDirArgs.args, process.cwd(), agentDir, onePasswordStartup);
   if (onePasswordStartup.error !== undefined) {
     process.once('exit', () => {
       const error = onePasswordStartup.takeError();
-      if (error !== undefined) writeSync(process.stderr.fd, `${error}\n`);
+      if (error !== undefined) writeStderr(error);
     });
   }
 }
 
 await pi.main(args, {
   extensionFactories: createSandpiperExtensionFactories({
-    agentDir: pi.getAgentDir(),
+    agentDir,
+    tattlerRuntimeDir: await resolveTattlerRuntimeDir(writeStderr),
     promptChangeDiffDir: process.env.HOME,
     sessionEnv: process.env,
-    reporter: createReporter((message) => {
-      writeSync(process.stderr.fd, `${message}\n`);
-    }),
+    reporter: createReporter(writeStderr),
     setExitCode: (code) => {
       process.exitCode = code;
     },

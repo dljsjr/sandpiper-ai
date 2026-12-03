@@ -1,5 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync, renameSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import type { InlineExtension } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
 import { expect, it, onTestFinished } from 'vitest';
@@ -152,6 +152,29 @@ it('rebinds commands, events, and flags after new, resume, fork, and reload', as
   );
   expect(proc.events.filter((event) => event.type === 'agent_settled')).toHaveLength(2);
   expect(proc.errors).toEqual([]);
+});
+
+it('writes a new session under the sandbox session directory after opening a file from another directory', async () => {
+  const box = await sandbox();
+  const model = createModelScript({ text: 'seed' }, { text: 'new session' });
+  const seed = await startProcess(box, model, { session: 'new-file' });
+  onTestFinished(() => seed.dispose());
+  await seed.prompt('start');
+  const savedFile = seed.sessionFile();
+  if (!savedFile) throw new Error('The seed session was not saved');
+  await seed.dispose();
+  const fromElsewhere = join(box.cwd, basename(savedFile));
+  renameSync(savedFile, fromElsewhere);
+
+  const proc = await startProcess(box, model, { session: { open: fromElsewhere } });
+  onTestFinished(() => proc.dispose());
+  await proc.newSession();
+  await proc.prompt('create a new session');
+
+  const newFile = proc.sessionFile();
+  if (!newFile) throw new Error('The new session was not saved');
+  expect(dirname(newFile)).toBe(box.sessionDir);
+  expect(existsSync(newFile)).toBe(true);
 });
 
 it('records UI interactions, extension errors, and shutdown requests', async () => {

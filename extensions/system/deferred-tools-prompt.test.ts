@@ -1,10 +1,15 @@
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { getCurrentTools } from '@earendil-works/pi-ai';
-import { createToolSearchExtension, type ExtensionFactory, SessionManager } from '@earendil-works/pi-coding-agent';
+import { createToolSearchExtension, type ExtensionFactory } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
+import {
+  createModelScript,
+  createSandbox,
+  type ModelScript,
+  type ProcessOptions,
+  type RecordedRequest,
+  type Sandbox,
+  startProcess,
+} from '../../devtools/testing/session-harness.js';
 // Pi does not export the prompt builder; this is the installed module that Sandpiper's local patch changes.
 import {
   type BuildSystemPromptOptions,
@@ -13,11 +18,6 @@ import {
 import webFetchExtension from '../web-fetch/src/index.js';
 import { createRendererExtension } from '../web-fetch/src/renderer-extensions.js';
 import { registerDeferredToolHooks } from './deferred-tools.js';
-import {
-  createPromptRecordingSession,
-  type PromptRecordingSession,
-  type RecordedRequest,
-} from './prompt-recording-harness.js';
 import { registerStartupPromptHooks } from './startup-hooks.js';
 
 const DEFERRED_INSTRUCTIONS =
@@ -129,30 +129,22 @@ const deferredProbeExtension: ExtensionFactory = (pi) => {
 const sandpiperExtensions: readonly ExtensionFactory[] = [
   (pi) =>
     registerStartupPromptHooks(pi, {
-      agentDir: join(root, 'agent'),
+      agentDir: box.agentDir,
       promptChangeDiffDir: undefined,
       setExitCode: () => {},
       reporter: { report: () => {} },
     }),
-  (pi) => registerDeferredToolHooks(pi),
+  registerDeferredToolHooks,
   createToolSearchExtension(),
   deferredProbeExtension,
 ];
 
-let root: string;
-let open: PromptRecordingSession[] = [];
+let box: Sandbox;
 
-async function startSession(
-  options: Partial<Parameters<typeof createPromptRecordingSession>[0]> = {},
-): Promise<PromptRecordingSession> {
-  const recording = await createPromptRecordingSession({
-    cwd: join(root, 'project'),
-    agentDir: join(root, 'agent'),
-    extensions: sandpiperExtensions,
-    ...options,
-  });
-  open.push(recording);
-  return recording;
+async function startSession(model: ModelScript, options: ProcessOptions = {}) {
+  const proc = await startProcess(box, model, { extensions: sandpiperExtensions, ...options });
+  onTestFinished(() => proc.dispose());
+  return proc;
 }
 
 function section(request: RecordedRequest | undefined, name: string): string {
@@ -162,10 +154,6 @@ function section(request: RecordedRequest | undefined, name: string): string {
   return start === -1 || end === -1 ? '' : systemPrompt.slice(start, end);
 }
 
-function declaredTools(request: RecordedRequest | undefined): string[] {
-  return getCurrentTools(request?.messages ?? []).map((tool) => tool.name);
-}
-
 // One renderer, so web_fetch registers again on the first run with a `render` switch.
 const fixtureRendererExtension = createRendererExtension(() => ({
   id: 'fixture',
@@ -173,81 +161,71 @@ const fixtureRendererExtension = createRendererExtension(() => ({
 }));
 
 describe('loading a deferred tool in a session', () => {
-  beforeEach(() => {
-    root = mkdtempSync(join(tmpdir(), 'sandpiper-deferred-tools-'));
-    mkdirSync(join(root, 'project'));
-    mkdirSync(join(root, 'agent'));
-    mkdirSync(join(root, 'home'));
-    vi.stubEnv('HOME', join(root, 'home'));
-    vi.stubEnv('PI_CODING_AGENT_DIR', join(root, 'agent'));
-  });
-
-  afterEach(() => {
-    for (const recording of open) recording.dispose();
-    open = [];
-    vi.unstubAllEnvs();
-    rmSync(root, { recursive: true, force: true });
+  beforeEach(async () => {
+    const sandbox = await createSandbox();
+    onTestFinished(() => sandbox.dispose());
+    box = sandbox;
   });
 
   it('moves a tool that tool_search loads from the deferred block to the declared tools', async () => {
-    const recording = await startSession({
-      responses: [{ toolCall: 'tool_search', arguments: { query: 'deferred_probe' } }, 'text'],
-    });
+    const model = createModelScript(
+      { toolCall: 'tool_search', arguments: { query: 'deferred_probe' } },
+      { text: 'ok' },
+    );
+    const proc = await startSession(model);
 
-    await recording.prompt('hello');
+    await proc.prompt('hello');
 
-    const [first, second] = recording.requests;
-    expect(declaredTools(first)).toContain('tool_search');
-    expect(declaredTools(first)).not.toContain('deferred_probe');
+    const [first, second] = model.requests;
+    expect(first?.toolNames).toContain('tool_search');
+    expect(first?.toolNames).not.toContain('deferred_probe');
     expect(section(first, 'deferred_tools')).toContain('  - deferred_probe: Report the probe state');
     expect(section(first, 'deferred_tools')).toContain('  - idle_helper: Wait for nothing');
 
-    expect(declaredTools(second)).toContain('deferred_probe');
-    expect(declaredTools(second)).not.toContain('idle_helper');
+    expect(second?.toolNames).toContain('deferred_probe');
+    expect(second?.toolNames).not.toContain('idle_helper');
     expect(section(second, 'tools')).toContain('\n- deferred_probe: Report the probe state\n');
     expect(section(second, 'deferred_tools')).not.toContain('deferred_probe');
     expect(section(second, 'deferred_tools')).toContain('  - idle_helper: Wait for nothing');
   });
 
   it('keeps web_fetch loaded after resuming, when it registers again on the first run', async () => {
-    const sessionDir = join(root, 'sessions');
     const extensions = [...sandpiperExtensions, webFetchExtension, fixtureRendererExtension];
-    const first = await startSession({
-      extensions,
-      sessionManager: SessionManager.create(join(root, 'project'), sessionDir),
-      responses: [{ toolCall: 'tool_search', arguments: { query: 'web_fetch' } }, 'text'],
-    });
+    const model = createModelScript(
+      { toolCall: 'tool_search', arguments: { query: 'web_fetch' } },
+      { text: 'ok' },
+      { text: 'after resume' },
+    );
+    const first = await startSession(model, { extensions, session: 'new-file' });
     await first.prompt('hello');
-    expect(declaredTools(first.requests[1])).toContain('web_fetch');
-    first.dispose();
-    open = [];
-    const [sessionFile] = readdirSync(sessionDir);
+    expect(model.requests[1]?.toolNames).toContain('web_fetch');
+    const file = first.sessionFile();
+    if (!file) throw new Error('Expected the seed session to be saved');
+    await first.dispose();
 
-    const resumed = await startSession({
-      extensions,
-      sessionManager: SessionManager.open(join(sessionDir, sessionFile ?? ''), sessionDir),
-    });
-    expect(resumed.extensionApi.getActiveTools()).toContain('web_fetch');
+    const resumed = await startSession(model, { extensions, session: { open: file } });
+    expect(resumed.session.getActiveToolNames()).toContain('web_fetch');
     // Registered at load without the renderer's switch, so far.
     expect(resumed.session.getToolDefinition('web_fetch')?.parameters).not.toHaveProperty('properties.render');
 
     await resumed.prompt('after resume');
 
-    const [request] = resumed.requests;
+    const request = model.requests[2];
     expect(resumed.session.getToolDefinition('web_fetch')?.parameters).toHaveProperty('properties.render');
-    expect(resumed.extensionApi.getActiveTools()).toContain('web_fetch');
-    expect(declaredTools(request)).toContain('web_fetch');
+    expect(resumed.session.getActiveToolNames()).toContain('web_fetch');
+    expect(request?.toolNames).toContain('web_fetch');
     expect(section(request, 'tools')).toContain('\n- web_fetch: ');
     expect(section(request, 'deferred_tools')).not.toContain('web_fetch');
   });
 
   it('lists deferred tools under a user custom prompt', async () => {
-    writeFileSync(join(root, 'agent', 'SYSTEM.md'), 'Custom user prompt.');
-    const recording = await startSession();
+    box.write('agent/SYSTEM.md', 'Custom user prompt.');
+    const model = createModelScript({ text: 'ok' });
+    const proc = await startSession(model);
 
-    await recording.prompt('hello');
+    await proc.prompt('hello');
 
-    const [request] = recording.requests;
+    const [request] = model.requests;
     expect(request?.systemPrompt.startsWith('Custom user prompt.')).toBe(true);
     expect(section(request, 'deferred_tools')).toContain('  - deferred_probe: Report the probe state');
   });

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import * as net from 'node:net';
 import { join } from 'node:path';
 import {
@@ -16,8 +16,6 @@ afterEach(() => {
   for (const dir of tempDirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true });
   }
-  delete process.env.XDG_RUNTIME_DIR;
-  delete process.env.TATTLER_RUNTIME_NAMESPACE;
 });
 
 function fakePi(flags: Record<string, string> = {}) {
@@ -50,20 +48,18 @@ function fakeContext(sessionId: string, entries: unknown[]): ExtensionContext {
   } as unknown as ExtensionContext;
 }
 
-function setUpIsolatedRuntimeDir(namespace: string): void {
-  // Unix domain socket paths are capped around ~104 bytes (macOS `sockaddr_un`); keep this
-  // short rather than nesting under the OS tmpdir(), which on macOS is already a long path.
-  const runtimeParent = mkdtempSync('/tmp/tt-');
-  tempDirs.push(runtimeParent);
-  process.env.XDG_RUNTIME_DIR = runtimeParent;
-  process.env.TATTLER_RUNTIME_NAMESPACE = namespace;
+function temporaryRuntimeDir(): string {
+  // On macOS the default temporary path eats into the Unix socket path limit.
+  const dir = mkdtempSync('/tmp/tt-');
+  tempDirs.push(dir);
+  return dir;
 }
 
 describe('Tattler tools', () => {
   it('registers its tools as deferred, so tool_search loads them', async () => {
-    setUpIsolatedRuntimeDir('tt-deferred');
+    const runtimeDir = temporaryRuntimeDir();
     const { pi, handlers } = fakePi();
-    await tattlerExtension(pi);
+    tattlerExtension(pi, runtimeDir);
 
     await handlers.get('session_start')?.({ type: 'session_start', reason: 'startup' }, fakeContext('sess-d', []));
 
@@ -77,11 +73,11 @@ describe('Tattler tools', () => {
   });
 
   it('reports a sent message as delivered, not as acknowledged by the peer, and refuses one to itself', async () => {
-    setUpIsolatedRuntimeDir('tt-send');
+    const runtimeDir = temporaryRuntimeDir();
     const sender = fakePi({ 'tattler-id': 'alice' });
     const receiver = fakePi({ 'tattler-id': 'bob' });
-    await tattlerExtension(sender.pi);
-    await tattlerExtension(receiver.pi);
+    tattlerExtension(sender.pi, runtimeDir);
+    tattlerExtension(receiver.pi, runtimeDir);
     await sender.handlers.get('session_start')?.(
       { type: 'session_start', reason: 'startup' },
       fakeContext('sess-s', []),
@@ -129,9 +125,9 @@ describe('Tattler tools', () => {
 
 describe('send_peer_message checks', () => {
   async function sendTool() {
-    setUpIsolatedRuntimeDir('tt-send-checks');
+    const runtimeDir = temporaryRuntimeDir();
     const { pi, handlers } = fakePi({ 'tattler-id': 'sender' });
-    await tattlerExtension(pi);
+    tattlerExtension(pi, runtimeDir);
     const ctx = fakeContext('sess-checks', []);
     await handlers.get('session_start')?.({ type: 'session_start', reason: 'startup' }, ctx);
     const tool = vi
@@ -174,10 +170,10 @@ describe('send_peer_message checks', () => {
 
 describe('Tattler session lifecycle', () => {
   it('survives /reload: shutdown then session_start again for the same session without throwing', async () => {
-    setUpIsolatedRuntimeDir('tt-reload');
+    const runtimeDir = temporaryRuntimeDir();
 
     const { pi, handlers } = fakePi();
-    await tattlerExtension(pi);
+    tattlerExtension(pi, runtimeDir);
 
     const sessionStart = handlers.get('session_start');
     const sessionShutdown = handlers.get('session_shutdown');
@@ -202,10 +198,10 @@ describe('Tattler session lifecycle', () => {
   });
 
   it('survives /new with a fixed --tattler-id (deterministic identity name) without throwing', async () => {
-    setUpIsolatedRuntimeDir('tt-new-fid');
+    const runtimeDir = temporaryRuntimeDir();
 
     const { pi, handlers } = fakePi({ 'tattler-id': 'fixed-name' });
-    await tattlerExtension(pi);
+    tattlerExtension(pi, runtimeDir);
 
     const sessionStart = handlers.get('session_start');
     const sessionShutdown = handlers.get('session_shutdown');
@@ -221,10 +217,10 @@ describe('Tattler session lifecycle', () => {
   });
 
   it('keeps one exit listener for its socket across /reload and drops it at shutdown', async () => {
-    setUpIsolatedRuntimeDir('tt-exit');
+    const runtimeDir = temporaryRuntimeDir();
     const baseline = process.listenerCount('exit');
     const { pi, handlers } = fakePi();
-    await tattlerExtension(pi);
+    tattlerExtension(pi, runtimeDir);
     const entries: unknown[] = [];
 
     await handlers.get('session_start')?.(
@@ -249,10 +245,10 @@ describe('Tattler session lifecycle', () => {
   });
 
   it('does not leave a stale identity file behind after /reload', async () => {
-    setUpIsolatedRuntimeDir('tt-reload-id');
+    const runtimeDir = temporaryRuntimeDir();
 
     const { pi, handlers } = fakePi();
-    await tattlerExtension(pi);
+    tattlerExtension(pi, runtimeDir);
     const sessionStart = handlers.get('session_start');
     const sessionShutdown = handlers.get('session_shutdown');
 
@@ -266,8 +262,7 @@ describe('Tattler session lifecycle', () => {
     await sessionShutdown?.({ type: 'session_shutdown', reason: 'reload' }, fakeContext(sessionId, entries));
     await sessionStart?.({ type: 'session_start', reason: 'reload' }, fakeContext(sessionId, entries));
 
-    const runtimeDirPath = join(process.env.XDG_RUNTIME_DIR as string, 'tt-reload-id');
-    const idFiles = readdirSync(runtimeDirPath).filter((name) => name.endsWith('.id'));
+    const idFiles = readdirSync(runtimeDir).filter((name) => name.endsWith('.id'));
     expect(idFiles).toHaveLength(1);
 
     await sessionShutdown?.({ type: 'session_shutdown', reason: 'quit' }, fakeContext(sessionId, entries));
@@ -287,18 +282,13 @@ describe('Tattler endpoint ownership', () => {
     await new Promise<void>((resolve) => server.listen(path, resolve));
   }
 
-  function runtimeDirFor(namespace: string): string {
-    setUpIsolatedRuntimeDir(namespace);
-    return join(process.env.XDG_RUNTIME_DIR as string, namespace);
-  }
-
   function readIdentity(path: string): { readonly name: string; readonly socketPath: string } {
     return JSON.parse(readFileSync(path, 'utf8')) as { readonly name: string; readonly socketPath: string };
   }
 
-  async function start(flags: Record<string, string>, sessionId: string) {
+  async function start(runtimeDir: string, flags: Record<string, string>, sessionId: string) {
     const { pi, handlers } = fakePi(flags);
-    await tattlerExtension(pi);
+    tattlerExtension(pi, runtimeDir);
     const ctx = fakeContext(sessionId, []);
     await handlers.get('session_start')?.({ type: 'session_start', reason: 'startup' }, ctx);
     return {
@@ -307,13 +297,12 @@ describe('Tattler endpoint ownership', () => {
   }
 
   it('leaves a name to the live peer holding it and uses its default name', async () => {
-    const dir = runtimeDirFor('tt-own-name');
-    mkdirSync(dir, { recursive: true });
+    const dir = temporaryRuntimeDir();
     const peerSocket = join(dir, 'peer.sock');
     await livePeerSocket(peerSocket);
     writeFileSync(join(dir, 'taken.id'), JSON.stringify({ name: 'taken', shortId: 'peer', socketPath: peerSocket }));
 
-    const session = await start({ 'tattler-id': 'taken' }, 'cafe0001-0000');
+    const session = await start(dir, { 'tattler-id': 'taken' }, 'cafe0001-0000');
 
     expect(readIdentity(join(dir, 'taken.id')).socketPath).toBe(peerSocket);
     expect(readIdentity(join(dir, 'sessioncafe0001.id')).name).toBe('session:cafe0001');
@@ -322,14 +311,13 @@ describe('Tattler endpoint ownership', () => {
   });
 
   it('takes a name whose holder is gone, and removes its identity file at shutdown', async () => {
-    const dir = runtimeDirFor('tt-own-gone');
-    mkdirSync(dir, { recursive: true });
+    const dir = temporaryRuntimeDir();
     writeFileSync(
       join(dir, 'free.id'),
       JSON.stringify({ name: 'free', shortId: 'x', socketPath: join(dir, 'gone.sock') }),
     );
 
-    const session = await start({ 'tattler-id': 'free' }, 'cafe0002-0000');
+    const session = await start(dir, { 'tattler-id': 'free' }, 'cafe0002-0000');
 
     expect(readIdentity(join(dir, 'free.id')).socketPath).toBe(join(dir, 'cafe0002.sock'));
     await session.shutdown();
@@ -337,8 +325,8 @@ describe('Tattler endpoint ownership', () => {
   });
 
   it('leaves its identity file alone at shutdown once another session has rewritten it', async () => {
-    const dir = runtimeDirFor('tt-own-rewrite');
-    const session = await start({ 'tattler-id': 'shared' }, 'cafe0003-0000');
+    const dir = temporaryRuntimeDir();
+    const session = await start(dir, { 'tattler-id': 'shared' }, 'cafe0003-0000');
     writeFileSync(
       join(dir, 'shared.id'),
       JSON.stringify({ name: 'shared', shortId: 'y', socketPath: join(dir, 'other.sock') }),
@@ -350,8 +338,8 @@ describe('Tattler endpoint ownership', () => {
   });
 
   it('restores its socket and identity file after another session sweeps them away', async () => {
-    const dir = runtimeDirFor('tt-own-heal');
-    const session = await start({ 'tattler-id': 'healer' }, 'cafe0005-0000');
+    const dir = temporaryRuntimeDir();
+    const session = await start(dir, { 'tattler-id': 'healer' }, 'cafe0005-0000');
     const socketPath = join(dir, 'cafe0005.sock');
     rmSync(socketPath);
     rmSync(join(dir, 'healer.id'));
@@ -376,12 +364,11 @@ describe('Tattler endpoint ownership', () => {
   });
 
   it('takes over its socket path only when the old socket refuses connections', async () => {
-    const dir = runtimeDirFor('tt-own-sock');
-    mkdirSync(dir, { recursive: true });
+    const dir = temporaryRuntimeDir();
     // Not a refused socket (connecting gives ENOTSOCK), so not proof that a session died.
     writeFileSync(join(dir, 'cafe0004.sock'), '');
 
-    const session = await start({}, 'cafe0004-beef');
+    const session = await start(dir, {}, 'cafe0004-beef');
 
     expect(existsSync(join(dir, 'cafe0004.sock'))).toBe(true);
     expect(readIdentity(join(dir, 'sessioncafe0004-beef.id')).socketPath).toBe(join(dir, 'cafe0004-beef.sock'));

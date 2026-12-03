@@ -29,9 +29,15 @@ The contract lane runs on both runtimes because the shipped CLI runs on both. Ad
 
 - Test behavior, not output. Assert on returned values, recorded calls, session entries, and model requests. Assert on text only when the text is the product, such as the system prompt or a rendered message, and keep wording checks next to the function that renders the text.
 - Pass dependencies in. A function that runs a command, reads the environment, or touches the network takes that capability as a parameter, and the test passes a fake. Tests do not replace modules with `vi.mock`, `vi.doMock`, or Bun's `mock.module`.
-- Run extension wiring in a real Pi session in the test process instead of stubbing `ExtensionAPI` by hand. `extensions/system/prompt-recording-harness.ts` builds such a session today.
+- Run extension wiring with the [session harness](../../devtools/testing/session-harness.ts) instead of stubbing `ExtensionAPI` by hand.
 - Keep end-to-end tests for what only a real process shows: flag parsing, exit status, environment inheritance by child processes, and cleanup at process exit. An end-to-end test does not repeat a unit test.
 - Pass paths to the code under test, as [Test environment](#test-environment) describes.
+
+## Session harness
+
+Use `createSandbox` for temporary directories, `createModelScript` for model replies, and `startProcess` for a real Pi session. Pass the sandbox paths to the extensions. When the test ends, dispose the process before removing the sandbox.
+
+Queue one scripted reply per model request, including replies to tool results. An unscripted request fails the test. Assert on the recorded requests, session entries, or typed outcomes. To test Pi's print mode, use `runPrint`. It starts and disposes its own runtime and returns the exit code and reply.
 
 ## Test environment
 
