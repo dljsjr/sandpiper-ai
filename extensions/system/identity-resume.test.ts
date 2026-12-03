@@ -14,6 +14,7 @@ import {
 } from '../../devtools/testing/session-harness.js';
 import { createTestTattlerTransport } from '../../devtools/testing/tattler-transport.js';
 import { createTestHost } from '../../devtools/testing/test-host.js';
+import { createTestReporter } from '../../devtools/testing/test-reporter.js';
 import { createSandpiperExtensionFactories } from '../../packages/cli/sandpiper_resources.js';
 import { createOnePasswordStartup } from '../onepassword/startup.js';
 import type { IdentityOutcome } from './identity-outcome.js';
@@ -39,7 +40,7 @@ function identityProcess(
   flag?: string,
   probe?: ExtensionFactory,
 ) {
-  const outcomes: IdentityOutcome[] = [];
+  const { outcomes, reporter } = createTestReporter();
   const exitCodes: number[] = [];
   const { host } = createTestHost({ tmpDir: box.root, homeDir: box.root });
   const core = createSandpiperExtensionFactories({
@@ -54,11 +55,7 @@ function identityProcess(
     tattlerRuntimeDir: undefined,
     tattlerTransport: createTestTattlerTransport().transport,
     promptChangeDiffDir: undefined,
-    reporter: {
-      report: (_ctx, outcome) => {
-        outcomes.push(outcome);
-      },
-    },
+    reporter,
   }).find((extension) => typeof extension !== 'function' && extension.name === 'sandpiper-core');
   if (!core) throw new Error('The Sandpiper identity extension was not included');
   return {

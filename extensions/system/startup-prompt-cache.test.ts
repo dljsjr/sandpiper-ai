@@ -13,7 +13,7 @@ import { createTestHost } from '../../devtools/testing/test-host.js';
 import { testSandbox, testSession } from '../../devtools/testing/test-session.js';
 import type { StartupPromptDependencies } from '../../packages/core/src/startup-prompt.js';
 import { loadSystemPromptTemplates } from '../../packages/core/src/system-prompt.js';
-import type { IdentityOutcome } from './identity-outcome.js';
+import type { Outcome } from './reporter.js';
 import { createIdentityProcessState, registerStartupPromptHooks } from './startup-hooks.js';
 
 const entryType = 'sandpiper:identity';
@@ -30,7 +30,7 @@ function open(
     startupPrompt?: StartupPromptDependencies;
     diffDir?: string;
     append?: () => string;
-    outcomes?: IdentityOutcome[];
+    outcomes?: Outcome[];
   } = {},
 ) {
   const { fake = createTestHost({ now: fakeTime }), diffDir, startupPrompt, append, outcomes } = setup;
@@ -245,7 +245,7 @@ it('recovers an unreadable flag on reload without persisting failed reads', asyn
   const box = await testSandbox();
   const path = join(box.root, 'identity.md');
   symlinkSync(path, path);
-  const outcomes: IdentityOutcome[] = [];
+  const outcomes: Outcome[] = [];
   const fake = createTestHost();
   const model = createModelScript({ text: 'after recovery' });
   const proc = await open(box, model, { flags: { identity: path } }, { outcomes, fake });
