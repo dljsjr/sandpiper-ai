@@ -7,6 +7,7 @@ Shared core utilities used across Sandpiper CLI modules and extensions. Framewor
 | Module                             | Description                                                                               |
 | ---------------------------------- | ----------------------------------------------------------------------------------------- |
 | `background-process-capability.ts` | Host-neutral background process start/check/completion operations over `ProcessManager`   |
+| `host.ts`, `node-host.ts`          | Process and Fetch API port and its production adapter                                     |
 | `session-continuity.ts`            | Set `SANDPIPER_SESSION_ID` and `SANDPIPER_SESSION_FILE` for a session                     |
 | `process-manager.ts`               | `ProcessManager` and `ManagedProcess`: spawn, track, and buffer output of child processes |
 | `prompt-template.ts`               | Parse and render `{{name}}` prompt templates with a source map of editable spans          |

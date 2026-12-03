@@ -105,9 +105,13 @@ export interface RunResult {
 }
 ```
 
-`createNodeHost()` is the adapter. It uses only APIs that Node and Bun both provide. Its contract tests run under both runtimes. They cover the cases where the runtimes differ, such as the exit signal of a process that cannot start.
+[`createNodeHost()`](../../../../packages/core/src/node-host.ts) is the adapter. It uses only APIs that Node and Bun both provide. Its contract tests run under both runtimes.
 
-`run` replaces the two runner shapes that exist today: `runCommand` in `packages/core/src/version-control.ts` and `RenderTools.run` in `extensions/web-fetch/src/render.ts`. `spawn` replaces the direct `spawn` call in `ProcessManager`.
+- `run` returns the captured output and the exit code or signal, including a nonzero exit. It rejects if starting the command fails, the timeout elapses, or the caller aborts. Commands are direct unless a trusted configuration command explicitly asks for a shell.
+- `spawn` returns a `SpawnedProcess` with event registration and lifecycle methods, not the runtime's native child-process type. Its close event turns Bun's missing signal into `null`, including when a command cannot start.
+- Real filesystem access takes explicit paths (D8). Tattler's Unix sockets have a local transport that the extension receives from its factory, and the production transport adapts `node:net`. Unit tests use regular files in a sandbox to drive the endpoint watcher, and socket binding and cleanup stay in contract tests.
+
+`run` replaces the runners in version control detection and web-fetch. Web-fetch gives renderers a command runner that fixes the request's timeout, cancellation signal, and output limit. Version control detection is async, but the prompt renderer is still synchronous: the startup hook loads and caches the version control result before it renders. `spawn` replaces the direct child process call in `ProcessManager`.
 
 `createTestHost()` is the fake. It lives in test support. It has an in-memory environment, a clock that the test sets, recorded exit handlers, a recorded exit code, a `fetch` that routes to handlers in the test, and a command table that maps a command and its arguments to a `RunResult`. An unexpected command fails the test.
 
@@ -121,6 +125,7 @@ Paths that Sandpiper derives, such as the agent directory and the Tattler runtim
 export interface SandpiperExtensionDeps {
   readonly host: Host;
   readonly agentDir: string;
+  readonly tattlerRuntimeDir: string | undefined;
   readonly onePassword: OnePasswordStartup;
   readonly reporter: Reporter;
 }
@@ -139,7 +144,7 @@ These remaining module-level states move into per-process state:
 - `keyDirectories` and its exit listener in `extensions/github/vcs.ts:27`
 - the Tattler server, endpoint, and watchers in `extensions/tattler/index.ts:49-52,84`
 
-Caches that hold no per-process meaning, such as the Turndown service and the llms.txt probe cache, can stay.
+The Turndown conversion service still has no per-process meaning. The llms.txt probe and web-search command caches close over their Host, so different invocations cannot share answers from different hosts.
 
 The composition root also passes the seams that exist today on inner functions and that production does not use: `StartupPromptDependencies`, `SkillLoadingToolOperations`, and the `init(pi, deps)` dependencies of web-fetch and web-search.
 
@@ -234,7 +239,7 @@ The suite has no global environment sandbox (D13). A test run inherits the envir
 
 Bun fixes `os.homedir()` when a process starts, so a test that stubs `HOME` does not move it. Code must take paths as parameters and not derive them from `homedir()`.
 
-The test scripts in `package.json` set `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_SYSTEM` to `/dev/null`, and `JJ_CONFIG` to `devtools/test-fixtures/jj-test-config.toml`. The GitHub tests run real `git` and `jj` through the code under test, and these variables keep the user's configuration out of those runs. The variables stay on the scripts until Phase 3 gives the GitHub tests a fake command runner.
+The test scripts do not override Git or jj configuration. Unit tests fake those commands, and tests in the other lanes pass their own environment to each child process.
 
 ### Lint gate
 

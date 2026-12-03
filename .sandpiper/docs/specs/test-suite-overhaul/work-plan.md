@@ -22,24 +22,13 @@ The method for each number is in `.sandpiper/notes/test-overhaul/inventory.md`.
 
 ## Unit-lane exceptions
 
-Phase 1 moved only the files whose whole purpose is a real process or a real socket to the contract lane. The files below mix unit tests with real processes or sockets, so they stay in the unit lane until a later phase migrates them. The lint gate sees only the files that import `node:child_process` themselves. The others start processes or open sockets through the code under test, so this list is the record.
+The Phase 3 unit-lane exceptions have been migrated. Behavior tests use injected commands, fetchers or a Tattler transport. The tests whose purpose is to prove the real Git, Bun build or Unix socket boundary are in the contract lane. The remaining mixed files are Phase 4 work:
 
-| File                                                                             | Real process or socket                           | Phase |
-| -------------------------------------------------------------------------------- | ------------------------------------------------ | ----- |
-| `extensions/web-fetch/src/render.test.ts`                                        | `sleep` and shell scripts through `runCommand`   | 3     |
-| `extensions/system/background-process-tools.test.ts`                             | `sh` through a real `ProcessManager`             | 3     |
-| `extensions/web-search/src/project-trust.test.ts`                                | `sh` through `execSync` in the code under test   | 3     |
-| `packages/cli/prompt_editor/diagnostic.test.ts`                                  | the runtime, started by the code under test      | 3     |
-| `packages/cli/prompt_editor/page_assets.test.ts`                                 | `bun`, to build the editor page                  | 3     |
-| `extensions/github/index.test.ts`                                                | `git`, `jj`, and a loopback HTTP server          | 3     |
-| `extensions/tattler/index.test.ts`                                               | Unix sockets                                     | 3     |
-| `extensions/tattler/tattler-identity.test.ts`                                    | the runtime, to create a dead socket             | 3     |
-| `extensions/tattler/tattler-pending-cue.session.test.ts`                         | Unix sockets                                     | 3     |
-| `packages/cli/standalone_resource_discovery.test.ts`                             | Unix sockets through the bundled Tattler factory | 3     |
-| `extensions/web-fetch/src/fetch.test.ts`, `llms-txt.test.ts`, `pipeline.test.ts` | loopback HTTP servers                            | 3     |
-| `packages/cli/standalone_bootstrap.test.ts`                                      | the runtime, in one test                         | 4     |
-| `packages/cli/system_prompt_diagnostic.test.ts`                                  | the CLI                                          | 4     |
-| `packages/cli/onepassword_bootstrap.test.ts`                                     | the CLI, with a preload module swap              | 4     |
+| File                                            | Real process or socket              | Phase |
+| ----------------------------------------------- | ----------------------------------- | ----- |
+| `packages/cli/standalone_bootstrap.test.ts`     | the runtime, in one test            | 4     |
+| `packages/cli/system_prompt_diagnostic.test.ts` | the CLI                             | 4     |
+| `packages/cli/onepassword_bootstrap.test.ts`    | the CLI, with a preload module swap | 4     |
 
 ## Implementation sequence
 
@@ -108,8 +97,8 @@ Phase 3 runs as two parallel tracks with separate file ownership. Track A builds
 
 Exit criteria:
 
-- No test uses module replacement.
-- The production rules of the lint gate have allowlist entries only for the entry points, which Phase 4 migrates.
+- No test imports or calls a module replacement API directly. The two preload strings in Phase 4 files remain until that phase.
+- The production process, Bun, and import rules leave only the entry points and parked Chorus in the legacy allowlist. The Host adapter is a permanent exemption for the APIs it wraps, not a legacy exception. The console rule is Phase 5 work.
 - No Phase 3 file in "Unit-lane exceptions" starts a process or opens a socket.
 - The `ExtensionAPI` stub rule's allowlist has only the parked Chorus tests and the Phase 4 files.
 
@@ -299,4 +288,35 @@ Differences from the plan:
 
 - `runPrint` lets Pi bind and dispose its own runtime. An optional output port in the local Pi patch lets tests read the reply without capturing global streams. Tests can opt in to receiving error-port text when they expect print mode to fail.
 - The harness migration also covers `deferred-tools-prompt.test.ts`, the other caller of the deleted prompt recorder.
-- The CLI entry points resolve Tattler's runtime directory. If the directory is unavailable, the CLIs warn and run without Tattler. The Tattler cue and standalone resource tests pass a sandbox directory. Both still open real sockets and stay on the unit-lane exception list for Phase 3.
+- The CLI entry points resolve Tattler's runtime directory. If the directory is unavailable, the CLIs warn and run without Tattler. At the end of Phase 2, the Tattler cue and standalone resource tests still opened real sockets under their sandbox directories.
+
+### Phase 3 Track A (AGENT-350)
+
+The Host port and its adapters are in `kvszporq`. The composition root and test migrations are in `xqsnupmo`. These results are from the main checkout before Track B was integrated.
+
+`bun check` passed with no warnings. `bun run test` built the CLI and passed all lanes on Bun. It then passed the contract lane on Node. The built `sandpiper --version` and `sandpiper-system-prompt --json` matched on both runtimes with isolated paths.
+
+| Measure                                         | After Phase 2               | After Phase 3 Track A       |
+| ----------------------------------------------- | --------------------------- | --------------------------- |
+| Test files / tests on Bun                       | 109 / 1063                  | 116 / 1025                  |
+| Full Bun run, wall-clock time                   | 31.00 s                     | 51.98 s                     |
+| Unit lane: files, tests, wall-clock time        | 90 files, 945 tests, 8.48 s | 93 files, 887 tests, 9.90 s |
+| Unit lane: summed test file time                | Not reported                | 22.46 s                     |
+| Contract lane: files and tests on both runtimes | 6 files, 62 tests           | 10 files, 82 tests          |
+| Contract lane on Node, wall-clock time          | Not reported                | 0.97 s                      |
+| End-to-end lane: files and tests                | 13 files, 56 tests          | 13 files, 56 tests          |
+| Files that start any child process              | 27                          | 24                          |
+| Files that use module replacement               | 8                           | 2 Phase 4 preloads          |
+| Files with their own `ExtensionAPI` stubs       | 25                          | 13 before Track B           |
+| Tests that fail on Bun                          | 0                           | 0                           |
+
+The unit run checked 9,430 paths before and after `bun run test:unit`. It found no new or changed files at the top level of `$HOME` or under either real agent directory. The check excluded `sessions/` and `fling/` in each agent directory.
+
+The startup cache tests now cover each session transition once for all the inputs it refreshes. This combines cases that only differed by the cached input. Existing Phase 2 session tests still cover identity changes and failures.
+
+Differences from the plan:
+
+- Real Git behavior, Unix socket file handling, and building the prompt editor page have contract tests. Unit tests fake commands, HTTP requests, and the Tattler transport.
+- Production background-process output still uses Pi's `OutputAccumulator`. Its unit tests pass a fake buffer or test the renderer directly, so they do not spill output to the real temporary directory.
+- The Git and jj environment overrides moved out of the test scripts. Tests that run either command set their own isolated environment.
+- The two Phase 4 preload strings, the parked Chorus exceptions, and the Phase 5 console exceptions remain. The Phase 4 bootstrap tests changed only at call sites that now need explicit inputs.

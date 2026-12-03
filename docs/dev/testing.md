@@ -51,21 +51,23 @@ Tests run in the environment of the shell that starts them. No global setup clea
 
 Bun fixes `os.homedir()` when the process starts, so a test that stubs `HOME` does not move it. Code must take paths as parameters, not derive them from `os.homedir()`.
 
-The test scripts in `package.json` set `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_SYSTEM` to `/dev/null`, and `JJ_CONFIG` to `devtools/test-fixtures/jj-test-config.toml`. Tests that run real `git` and `jj`, such as `extensions/github/index.test.ts`, need these variables. They stay on the scripts until Phase 3 of the [test-suite overhaul](../../.sandpiper/docs/specs/test-suite-overhaul/work-plan.md) gives the GitHub tests a fake command runner. Start tests through the scripts, not with `vitest` directly.
+Use [`createTestHost`](../../devtools/testing/test-host.ts) when the code takes a `Host` port. Give it an environment and a clock, script commands or HTTP requests, then check the recorded calls. Unit tests use that fake even when they load real Pi extensions in the session harness. Adapter contract tests use [`createNodeHost`](../../packages/core/src/node-host.ts) to test runtime behavior.
+
+The test scripts do not override Git or jj configuration. Contract and end-to-end tests that run these commands pass an isolated environment to the child process. The [end-to-end harness](../../devtools/e2e/harness.ts) does that for CLI tests.
 
 ## Lint gate
 
 `biome.json` and the GritQL plugins in `devtools/lint/` enforce the lane rules:
 
-| Rule                                                                 | Applies to                     |
-| -------------------------------------------------------------------- | ------------------------------ |
-| No `node:child_process` or `node:process` import                     | Production code and unit tests |
-| No global `process`, `globalThis.process`, or `Bun`                  | Production code and unit tests |
-| No `console` calls                                                   | Production code                |
-| No `node:os` import except `constants`, and no `getAgentDir` from Pi | Production code                |
-| No `vi.mock`, `vi.doMock`, or `mock.module`                          | All tests                      |
-| No `vi.spyOn(console, ...)`                                          | All tests                      |
-| No `expect(x.stdout)` or `expect(x.stderr)`                          | Unit tests                     |
+| Rule                                                                 | Applies to                                                                                                |
+| -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| No `node:child_process` or `node:process` import                     | Production code (except the Host adapter) and unit tests                                                  |
+| No global `process`, `globalThis.process`, or `Bun`                  | Production code and unit tests; only the Host adapter uses `process` as part of its contract              |
+| No `console` calls                                                   | Production code                                                                                           |
+| No `node:os` import except `constants`, and no `getAgentDir` from Pi | Production code; the Host adapter resolves OS paths, and the CLI entry points resolve the agent directory |
+| No `vi.mock`, `vi.doMock`, or `mock.module`                          | All tests                                                                                                 |
+| No `vi.spyOn(console, ...)`                                          | All tests                                                                                                 |
+| No `expect(x.stdout)` or `expect(x.stderr)`                          | Unit tests                                                                                                |
 
 Files that broke these rules when the gate was added are on a legacy allowlist: the `!` entries in the `includes` of each plugin's override in `biome.json`, and the groups of overrides after the plugin overrides, which relax only the core rules that their files break. Remove a file from the allowlist when you migrate it, and do not add files to it. Nothing detects a stale entry, so remove entries as part of the migration. `devtools/lint/lint-gate.contract.test.ts` proves that each rule fires.
 
