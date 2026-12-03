@@ -58,8 +58,6 @@ export interface IsolatedSpawnOptions {
   readonly skipMockProvider?: boolean;
   /** Additional CLI args appended after the isolation/provider-pin flags. */
   readonly args?: readonly string[];
-  /** Bun preload that denies external network access when a test needs loopback HTTP. */
-  readonly onlineWithPreload?: string;
   /** Working directory for the spawned process. Defaults to a fresh temp dir, so tests never
    * touch this repo's own tree as a cwd side effect. */
   readonly cwd?: string;
@@ -153,10 +151,7 @@ export function prepareIsolatedSpawn(options: IsolatedSpawnOptions): IsolatedSpa
     writeFileSync(join(agentDir, 'settings.json'), JSON.stringify(options.settingsJson));
   }
 
-  const flags: string[] = [
-    // Tests that need loopback HTTP replace offline mode with a network-denying preload.
-    ...(options.onlineWithPreload === undefined ? ['--offline'] : []),
-  ];
+  const flags = ['--offline'];
   if (options.entry === 'pi') {
     flags.push('--no-extensions', '--no-skills', '--no-prompt-templates', '--no-themes', '--no-context-files');
   }
@@ -190,12 +185,7 @@ export function prepareIsolatedSpawn(options: IsolatedSpawnOptions): IsolatedSpa
 
   return {
     command: 'bun',
-    args: [
-      ...(options.onlineWithPreload === undefined ? [] : ['--preload', options.onlineWithPreload]),
-      entrypoint,
-      ...flags,
-      ...(options.args ?? []),
-    ],
+    args: [entrypoint, ...flags, ...(options.args ?? [])],
     env,
     cwd,
     agentDir,

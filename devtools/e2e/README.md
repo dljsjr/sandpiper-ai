@@ -23,9 +23,7 @@ every spawn:
 - `GIT_CONFIG_GLOBAL`/`GIT_CONFIG_SYSTEM` neutralized and `JJ_CONFIG` pointed at
   `devtools/test-fixtures/jj-test-config.toml`. Each spawn sets these paths directly so the
   isolation also holds when a caller runs outside the root Vitest command.
-- `--offline` is the default, so isolated runs do not make incidental startup network calls.
-  When a test needs loopback HTTP, `onlineWithPreload` replaces `--offline` with a Bun preload
-  that rejects external requests. The GitHub identity test uses this for its local API fixture.
+- `--offline` prevents startup network calls. The driver does not load Bun preloads. Tests of network behavior use a fake Host or a contract fixture.
 - The bundled [`mock-provider.ts`](./mock-provider.ts) extension always loaded, and
   `--provider`/`--model` pinned to it by default (overridable — the config-isolation canary
   deliberately omits the pin to reproduce the incident's exact shape).
@@ -45,6 +43,10 @@ unreasonably large scripted conversation.
 ## Identity flag
 
 `identity-resume.e2e.test.ts` checks that `--identity` reaches the first model request through the real CLI. The [in-process identity suite](../../extensions/system/identity-resume.test.ts) covers the session lifecycle and print replies.
+
+## GitHub identity
+
+[`github-identity.e2e.test.ts`](./github-identity.e2e.test.ts) checks that a real child CLI removes inherited exports before it loads extensions. The [session tests](../../extensions/github/lifecycle.test.ts) cover credential changes, resume, and the prompt. The [Git contract](../../extensions/github/vcs.contract.test.ts) and [signed push contract](../../extensions/github/signed-push.contract.test.ts) use real repositories and configuration.
 
 ## Drivers
 

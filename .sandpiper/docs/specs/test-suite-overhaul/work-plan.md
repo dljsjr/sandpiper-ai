@@ -22,13 +22,7 @@ The method for each number is in `.sandpiper/notes/test-overhaul/inventory.md`.
 
 ## Unit-lane exceptions
 
-The Phase 3 unit-lane exceptions have been migrated. Behavior tests use injected commands, fetchers or a Tattler transport. The tests whose purpose is to prove the real Git, Bun build or Unix socket boundary are in the contract lane. The remaining mixed files are Phase 4 work:
-
-| File                                            | Real process or socket              | Phase |
-| ----------------------------------------------- | ----------------------------------- | ----- |
-| `packages/cli/standalone_bootstrap.test.ts`     | the runtime, in one test            | 4     |
-| `packages/cli/system_prompt_diagnostic.test.ts` | the CLI                             | 4     |
-| `packages/cli/onepassword_bootstrap.test.ts`    | the CLI, with a preload module swap | 4     |
+None. The startup and diagnostic unit tests call `main(deps)` in the test process. Tests for real processes and sockets run in the contract or end-to-end lane.
 
 ## Implementation sequence
 

@@ -249,6 +249,7 @@ export interface HarnessProcess {
   readonly events: readonly AgentSessionEvent[];
   readonly shutdownRequests: number;
   prompt(text: string): Promise<void>;
+  compact(): Promise<void>;
   command(name: string, args?: string): Promise<void>;
   trigger(message: {
     readonly customType: string;
@@ -474,6 +475,7 @@ export async function startProcess(box: Sandbox, model: ModelScript, options: Pr
       return shutdownRequests;
     },
     prompt: (text) => settle(() => runtime.session.prompt(text)),
+    compact: () => settle(() => runtime.session.compact()),
     command: (name, args) =>
       settle(async () => {
         if (!runtime.session.extensionRunner.getCommand(name)) throw new Error(`No extension command /${name}`);
