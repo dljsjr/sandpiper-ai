@@ -101,7 +101,8 @@ function gitQuote(value: string): string {
 function gitConfigPaths(cwd: string): string[] {
   const configured = process.env.GIT_CONFIG_GLOBAL;
   if (configured !== undefined) return configured ? [resolve(cwd, configured)] : [];
-  const home = homedir();
+  // Git finds its global files through $HOME, which os.homedir() stops following on Bun after startup.
+  const home = process.env.HOME ?? homedir();
   const xdg = process.env.XDG_CONFIG_HOME || join(home, '.config');
   return [resolve(cwd, xdg, 'git/config'), join(home, '.gitconfig')].filter((path) => existsSync(path));
 }
