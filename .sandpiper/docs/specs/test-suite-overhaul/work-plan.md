@@ -314,6 +314,8 @@ The Host port and its adapters are in `kvszporq`. The composition root and test 
 | Files with their own `ExtensionAPI` stubs       | 25                          | 13 before Track B           |
 | Tests that fail on Bun                          | 0                           | 0                           |
 
+The final rerun after an assertion-only change hit `spawnSync bun ETIMEDOUT` in `devtools/packedCli.e2e.test.ts`. Both packed CLI tests passed when rerun alone (27.09 s), and the Node contract lane passed again. No timeout changed.
+
 The unit run checked 9,430 paths before and after `bun run test:unit`. It found no new or changed files at the top level of `$HOME` or under either real agent directory. The check excluded `sessions/` and `fling/` in each agent directory.
 
 The startup cache tests now cover each session transition once for all the inputs it refreshes. This combines cases that only differed by the cached input. Existing Phase 2 session tests still cover identity changes and failures.
@@ -334,3 +336,9 @@ The coordinator rebased Track B onto Track A. The only conflict was the factory 
 After integration, `bun check` passed with no warnings. `bun run test` passed 116 files and 1034 tests on Bun in 35.6 s, then the contract lane on Node with 10 files and 86 tests. The unit lane passed 93 files and 892 tests in 10.5 s of wall-clock time and 24.3 s of summed file time. Another agent ran tests on the same machine during that run. A marker check found no new or changed files at the top level of `$HOME` or under either real agent directory, excluding `sessions/` and `fling/`.
 
 Only the parked Chorus test and the Phase 4 file `onepassword_bootstrap.test.ts` still cast to `ExtensionAPI`. Only the two Phase 4 preload strings still replace modules.
+
+#### Track A review fixes after integration
+
+The fake Host fails tests for unscripted calls, even when the caller catches the error. The CLI entry points explicitly pass Tattler's production transport. The Keychain loader test injects SDK creation, and the prompt editor macro and its contract test live in the CLI package.
+
+`bun check` passed with no warnings. `bun run test` passed 116 files and 1,042 tests on Bun in 34.79 s, then 10 files and 86 contract tests on Node in 0.92 s. The unit lane passed 93 files and 900 tests in 9.58 s. Four of the Bun tests are expected failures that prove the fake detects unscripted calls. The before/after marker compared 9,430 paths and found no changes. Both built CLI entry points also passed a smoke run on Bun and Node with isolated directories.

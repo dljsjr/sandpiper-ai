@@ -109,11 +109,11 @@ export interface RunResult {
 
 - `run` returns the captured output and the exit code or signal, including a nonzero exit. It rejects if starting the command fails, the timeout elapses, or the caller aborts. Commands are direct unless a trusted configuration command explicitly asks for a shell.
 - `spawn` returns a `SpawnedProcess` with event registration and lifecycle methods, not the runtime's native child-process type. Its close event turns Bun's missing signal into `null`, including when a command cannot start.
-- Real filesystem access takes explicit paths (D8). Tattler's Unix sockets have a local transport that the extension receives from its factory, and the production transport adapts `node:net`. Unit tests use regular files in a sandbox to drive the endpoint watcher, and socket binding and cleanup stay in contract tests.
+- Real filesystem access takes explicit paths (D8). The CLI entry points supply Tattler's production socket transport, which adapts `node:net`. The extension has no default transport. Unit tests use regular files in a sandbox to drive the endpoint watcher, and socket binding and cleanup stay in contract tests.
 
 `run` replaces the runners in version control detection and web-fetch. Web-fetch gives renderers a command runner that fixes the request's timeout, cancellation signal, and output limit. Version control detection is async, but the prompt renderer is still synchronous: the startup hook loads and caches the version control result before it renders. `spawn` replaces the direct child process call in `ProcessManager`.
 
-`createTestHost()` is the fake. It lives in test support. It has an in-memory environment, a clock that the test sets, recorded exit handlers, a recorded exit code, a `fetch` that routes to handlers in the test, and a command table that maps a command and its arguments to a `RunResult`. An unexpected command fails the test.
+`createTestHost()` is the fake. It records calls and supplies a test environment, clock, HTTP routes, command results, spawned children, exit handlers, and exit code. An unscripted run, spawn, or fetch fails the test after cleanup, even when the caller catches the error. A test can declare the exact calls it expects to be unscripted.
 
 Paths that Sandpiper derives, such as the agent directory and the Tattler runtime directory, are values. The composition root resolves them once and passes them on. Code does not call `getAgentDir()` or `homedir()`.
 
@@ -126,6 +126,7 @@ export interface SandpiperExtensionDeps {
   readonly host: Host;
   readonly agentDir: string;
   readonly tattlerRuntimeDir: string | undefined;
+  readonly tattlerTransport: TattlerTransport;
   readonly onePassword: OnePasswordStartup;
   readonly reporter: Reporter;
 }
