@@ -194,7 +194,7 @@ describe('system prompt source map', () => {
         {},
       ),
     ).toThrow(
-      expect.objectContaining({ cause: { path: join(templateDir, 'harness_docs.md'), placeholder: 'piVersoin' } }),
+      expect.objectContaining({ templatePath: join(templateDir, 'harness_docs.md'), placeholder: 'piVersoin' }),
     );
   });
 });

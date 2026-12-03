@@ -11,8 +11,24 @@ import {
 } from './projection.js';
 import { buildEditorProjection, type PromptSourceCatalog } from './regions.js';
 
+type StaleProjectionReason =
+  | 'pending-edits'
+  | 'source-not-editable'
+  | 'locked-tags-changed'
+  | 'generation-mismatch'
+  | 'source-region-missing'
+  | 'source-regions-mismatch'
+  | 'preview-required';
+
 export class StaleProjectionError extends Error {
   override name = 'StaleProjectionError';
+
+  constructor(
+    readonly reason: StaleProjectionReason,
+    message: string,
+  ) {
+    super(message);
+  }
 }
 
 /** Header text for the page. The fields keep the names the page reads. */
@@ -117,7 +133,7 @@ export class PromptEditorState {
 
   async refresh(discardStaged = false): Promise<EditorPayload> {
     if (this.staged.size > 0 && !discardStaged) {
-      throw new StaleProjectionError('Apply or close the editor before discarding pending edits');
+      throw new StaleProjectionError('pending-edits', 'Apply or close the editor before discarding pending edits');
     }
     const diagnostic = await this.options.render();
     const projection = buildEditorProjection(diagnostic, this.options.catalog);
@@ -142,7 +158,8 @@ export class PromptEditorState {
   /** A file the current prompt shows as editable. Anything else is refused. */
   sourcePath(path: string): string {
     const region = this.currentProjection.regions.find((candidate) => candidate.path === path);
-    if (!region) throw new StaleProjectionError(`Not an editable source of this prompt: ${path}`);
+    if (!region)
+      throw new StaleProjectionError('source-not-editable', `Not an editable source of this prompt: ${path}`);
     return region.path;
   }
 
@@ -168,7 +185,7 @@ export class PromptEditorState {
     const originalTags = xmlTags(original);
     const stagedTags = xmlTags(staged);
     if (originalTags.length !== stagedTags.length || originalTags.some((tag, index) => tag !== stagedTags[index])) {
-      throw new StaleProjectionError('XML tags are locked and cannot be changed');
+      throw new StaleProjectionError('locked-tags-changed', 'XML tags are locked and cannot be changed');
     }
   }
 
@@ -186,10 +203,11 @@ export class PromptEditorState {
 
   stage(generation: number, regionId: string, renderedText: string): StagePayload {
     if (generation !== this.currentGeneration) {
-      throw new StaleProjectionError('The prompt changed; refresh before editing');
+      throw new StaleProjectionError('generation-mismatch', 'The prompt changed; refresh before editing');
     }
     const original = this.renderedRegions().get(regionId);
-    if (original === undefined) throw new StaleProjectionError('The editable source region no longer exists');
+    if (original === undefined)
+      throw new StaleProjectionError('source-region-missing', 'The editable source region no longer exists');
     this.validateLockedTags(original, renderedText);
 
     const staged = new Map(this.staged);
@@ -200,11 +218,11 @@ export class PromptEditorState {
 
   stageAll(generation: number, renderedRegions: ReadonlyMap<string, string>): StagePayload {
     if (generation !== this.currentGeneration) {
-      throw new StaleProjectionError('The prompt changed; refresh before previewing');
+      throw new StaleProjectionError('generation-mismatch', 'The prompt changed; refresh before previewing');
     }
     const base = this.renderedRegions();
     if (renderedRegions.size !== base.size || [...renderedRegions.keys()].some((id) => !base.has(id))) {
-      throw new StaleProjectionError('The editable source regions changed; refresh first');
+      throw new StaleProjectionError('source-regions-mismatch', 'The editable source regions changed; refresh first');
     }
     for (const [id, text] of renderedRegions) this.validateLockedTags(base.get(id) ?? '', text);
     return this.updateStagedEdits(new Map([...renderedRegions].filter(([id, text]) => text !== base.get(id))));
@@ -219,14 +237,14 @@ export class PromptEditorState {
 
   async apply(generation: number, draftRevision: number): Promise<EditorPayload> {
     if (generation !== this.currentGeneration) {
-      throw new StaleProjectionError('The prompt changed; preview again before applying');
+      throw new StaleProjectionError('generation-mismatch', 'The prompt changed; preview again before applying');
     }
     if (
       this.previewRevision === undefined ||
       draftRevision !== this.currentDraftRevision ||
       this.previewRevision !== this.currentDraftRevision
     ) {
-      throw new StaleProjectionError('Preview the current edits before applying');
+      throw new StaleProjectionError('preview-required', 'Preview the current edits before applying');
     }
 
     const applied = applySourceChanges(buildSourceChanges(this.currentProjection, this.staged));

@@ -11,6 +11,12 @@ export interface PromptEditorOptions {
 
 const DEFAULT_TITLE = 'Sandpiper';
 
+class MissingEditorOptionValue extends Error {
+  constructor(readonly flag: '--prompt-source' | '--edit-title' | '--edit-subtitle') {
+    super(`${flag} requires a value`);
+  }
+}
+
 /** Separates the editor's own flags from the Sandpiper options that select the prompt. */
 export function parsePromptEditorOptions(args: readonly string[], cwd: string): PromptEditorOptions {
   const diagnosticArgs: string[] = [];
@@ -21,12 +27,12 @@ export function parsePromptEditorOptions(args: readonly string[], cwd: string): 
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index] ?? '';
     if (arg === '--edit' || arg === '--json') continue;
-    if (!['--prompt-source', '--edit-title', '--edit-subtitle'].includes(arg)) {
+    if (arg !== '--prompt-source' && arg !== '--edit-title' && arg !== '--edit-subtitle') {
       diagnosticArgs.push(arg);
       continue;
     }
     const value = args[index + 1];
-    if (value === undefined) throw new Error(`${arg} requires a value`, { cause: { flag: arg } });
+    if (value === undefined) throw new MissingEditorOptionValue(arg);
     index += 1;
     if (arg === '--prompt-source') promptSources.push(resolve(cwd, value));
     else if (arg === '--edit-title') title = value;

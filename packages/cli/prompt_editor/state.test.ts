@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type DiagnosticPrompt, PromptDiagnosticError } from './diagnostic.js';
-import { PromptEditorState, StaleProjectionError } from './state.js';
+import { PromptEditorState, type StaleProjectionError } from './state.js';
 
 const identity = { key: 'test', name: 'Test', job: 'Tester' };
 
@@ -51,6 +51,10 @@ async function identityEditor(
   return { state, identityFile };
 }
 
+function staleProjectionWith(reason: StaleProjectionError['reason']) {
+  return expect.objectContaining({ name: 'StaleProjectionError', reason });
+}
+
 function firstRegionId(state: PromptEditorState): string {
   const region = state.projection.regions[0];
   if (!region) throw new Error('expected an editable region');
@@ -91,9 +95,11 @@ describe('PromptEditorState', () => {
     });
     const regionId = firstRegionId(state);
 
-    expect(() => state.stage(state.generation, regionId, '<renamed>original</renamed>')).toThrow(StaleProjectionError);
+    expect(() => state.stage(state.generation, regionId, '<renamed>original</renamed>')).toThrow(
+      staleProjectionWith('locked-tags-changed'),
+    );
     expect(() => state.stageAll(state.generation, new Map([[regionId, '<renamed>original</renamed>']]))).toThrow(
-      StaleProjectionError,
+      staleProjectionWith('locked-tags-changed'),
     );
     state.stage(state.generation, regionId, '<section>changed</section>');
     const preview = state.preview();
@@ -107,7 +113,9 @@ describe('PromptEditorState', () => {
 
     const payload = state.stage(state.generation, firstRegionId(state), 'changed');
 
-    await expect(state.apply(state.generation, state.draftRevision)).rejects.toThrow(StaleProjectionError);
+    await expect(state.apply(state.generation, state.draftRevision)).rejects.toThrow(
+      staleProjectionWith('preview-required'),
+    );
     expect(readFileSync(identityFile, 'utf-8')).toBe('original\n');
     expect(payload.pendingRegionCount).toBe(1);
     expect(state.shadowSources[0]?.updatedSource).toBe('changed\n');
@@ -127,14 +135,16 @@ describe('PromptEditorState', () => {
   it('refuses to edit against an earlier generation', async () => {
     const { state } = await identityEditor();
 
-    expect(() => state.stage(state.generation + 1, firstRegionId(state), 'changed')).toThrow(StaleProjectionError);
+    expect(() => state.stage(state.generation - 1, firstRegionId(state), 'changed')).toThrow(
+      staleProjectionWith('generation-mismatch'),
+    );
   });
 
   it('refuses to refresh over staged edits', async () => {
     const { state, identityFile } = await identityEditor();
     state.stage(state.generation, firstRegionId(state), 'changed');
 
-    await expect(state.refresh()).rejects.toThrow(StaleProjectionError);
+    await expect(state.refresh()).rejects.toThrow(staleProjectionWith('pending-edits'));
 
     expect(readFileSync(identityFile, 'utf-8')).toBe('original\n');
     expect(state.stagedEdits.size).toBe(1);
@@ -187,7 +197,9 @@ describe('PromptEditorState', () => {
     const preview = state.preview();
     state.stage(state.generation, regionId, 'changed again');
 
-    await expect(state.apply(state.generation, preview.draftRevision)).rejects.toThrow(StaleProjectionError);
+    await expect(state.apply(state.generation, preview.draftRevision)).rejects.toThrow(
+      staleProjectionWith('preview-required'),
+    );
     expect(readFileSync(identityFile, 'utf-8')).toBe('original\n');
   });
 
@@ -226,6 +238,6 @@ describe('PromptEditorState', () => {
     const { state, identityFile } = await identityEditor();
 
     expect(state.sourcePath(realpathSync(identityFile))).toBe(realpathSync(identityFile));
-    expect(() => state.sourcePath(join(root, 'other.md'))).toThrow(StaleProjectionError);
+    expect(() => state.sourcePath(join(root, 'other.md'))).toThrow(staleProjectionWith('source-not-editable'));
   });
 });

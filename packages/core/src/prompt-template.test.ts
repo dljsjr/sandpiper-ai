@@ -38,7 +38,7 @@ describe('prompt templates', () => {
     const template = parsePromptTemplate('/t.md', 'Hello {{nmae}}');
 
     expect(() => renderPromptTemplate(template, { name: 'x' })).toThrow(
-      expect.objectContaining({ cause: { path: '/t.md', placeholder: 'nmae' } }),
+      expect.objectContaining({ templatePath: '/t.md', placeholder: 'nmae' }),
     );
   });
 

@@ -84,6 +84,15 @@ export function joinRendered(parts: readonly TemplateValue[], separator = ''): R
   return { text, spans };
 }
 
+class UnknownPlaceholderError extends Error {
+  constructor(
+    readonly templatePath: string,
+    readonly placeholder: string,
+  ) {
+    super(`${templatePath}: unknown placeholder {{${placeholder}}}`);
+  }
+}
+
 export function renderPromptTemplate(
   template: PromptTemplate,
   values: Readonly<Record<string, TemplateValue>>,
@@ -93,9 +102,7 @@ export function renderPromptTemplate(
       if (chunk.kind === 'literal') return sourcedText(chunk.text, template.path, chunk.sourceStart);
       const value = values[chunk.name];
       if (value === undefined) {
-        throw new Error(`${template.path}: unknown placeholder {{${chunk.name}}}`, {
-          cause: { path: template.path, placeholder: chunk.name },
-        });
+        throw new UnknownPlaceholderError(template.path, chunk.name);
       }
       return value;
     }),
