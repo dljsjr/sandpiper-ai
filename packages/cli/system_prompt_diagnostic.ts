@@ -26,6 +26,7 @@ import {
 } from '@earendil-works/pi-coding-agent';
 import type { OnePasswordStartup } from '../../extensions/onepassword/startup.js';
 import { createReporter } from '../../extensions/system/reporter.js';
+import type { TattlerTransport } from '../../extensions/tattler/tattler-ipc.js';
 import type { Host } from '../core/src/host.js';
 import { type EditableSpan, type RenderedText, verifyEditableSpans } from '../core/src/prompt-template.js';
 import type { SandpiperAppendSystemPromptPart } from '../core/src/system-prompt.js';
@@ -42,6 +43,7 @@ export interface SystemPromptDiagnosticOptions {
   readonly cwd: string;
   readonly agentDir: string;
   readonly tattlerRuntimeDir: string | undefined;
+  readonly tattlerTransport: TattlerTransport;
 }
 
 export interface SystemPromptDiagnosticSources {
@@ -170,7 +172,7 @@ export async function renderSystemPrompt(
   const warnings = parsed.diagnostics
     .filter((diagnostic) => diagnostic.type === 'warning')
     .map((diagnostic) => diagnostic.message);
-  const { host, agentDir, tattlerRuntimeDir, onePassword } = options;
+  const { host, agentDir, tattlerRuntimeDir, tattlerTransport, onePassword } = options;
   const settingsManager = SettingsManager.create(options.cwd, agentDir, {
     projectTrusted: resolveProjectTrust(options.cwd, agentDir, parsed.projectTrustOverride),
   });
@@ -194,6 +196,7 @@ export async function renderSystemPrompt(
       onePassword,
       agentDir,
       tattlerRuntimeDir,
+      tattlerTransport,
       // One render sends one prompt, so the warning about a prompt that changed mid-session cannot fire.
       promptChangeDiffDir: undefined,
       reporter: createReporter((message) => {

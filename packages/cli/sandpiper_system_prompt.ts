@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { nodeTattlerTransport } from '../../extensions/tattler/tattler-ipc.js';
 import { resolveTattlerRuntimeDir } from '../../extensions/tattler/tattler-runtime-dir.js';
 import { createNodeHost } from '../core/src/node-host.js';
 import { loadPiCli } from './deferred_pi_import.js';
@@ -81,6 +82,7 @@ parts are staged, previewed as diffs, and written to their files. Editor options
   --edit-subtitle <text>  header subtitle`);
 }
 
+const processTitle = 'sandpiper-system-prompt';
 const host = createNodeHost();
 const args = host.argv.slice(2);
 if (args.includes('--help') || args.includes('-h')) {
@@ -88,7 +90,7 @@ if (args.includes('--help') || args.includes('-h')) {
 } else {
   try {
     clearInheritedSecretExports(host.env);
-    host.setTitle('sandpiper-system-prompt');
+    host.setTitle(processTitle);
     host.env.AI_AGENT = 'sandpiper';
     host.env.PI_OFFLINE = '1';
     const scriptDir = dirname(fileURLToPath(import.meta.url));
@@ -130,7 +132,7 @@ if (args.includes('--help') || args.includes('-h')) {
       const tattlerRuntimeDir = await resolveTattlerRuntimeDir(
         host,
         {
-          processTitle: 'sandpiper-system-prompt',
+          processTitle,
           userRunDir: host.uid === undefined ? undefined : join('/run/user', String(host.uid)),
           fallbackTmpDir: '/tmp',
         },
@@ -144,6 +146,7 @@ if (args.includes('--help') || args.includes('-h')) {
           agentDir,
           onePassword: createOnePasswordStartup(host),
           tattlerRuntimeDir,
+          tattlerTransport: nodeTattlerTransport,
         }),
       );
       for (const warning of result.warnings) {

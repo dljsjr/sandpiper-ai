@@ -12,6 +12,7 @@ import { MAX_MESSAGE_BYTES, TATTLER_ID_ENTRY_KEY } from './tattler-protocol.js';
 async function startTattler(options: {
   box: Sandbox;
   fixture?: ReturnType<typeof createTestTattlerTransport>;
+  fake?: ReturnType<typeof createTestHost>;
   model?: ReturnType<typeof createModelScript>;
   name?: string;
   session?: 'new-file' | { open: string };
@@ -20,12 +21,12 @@ async function startTattler(options: {
   const {
     box,
     fixture = createTestTattlerTransport(),
+    fake = createTestHost({ pid: 123, now: Date.now() }),
     name = 'agent',
     model = createModelScript(),
     session,
     tools,
   } = options;
-  const fake = createTestHost({ pid: 123, now: Date.now() });
   let bus: HasPiEventBus | undefined;
   const proc = await testSession(box, model, {
     session,
@@ -128,19 +129,21 @@ it('reopens the endpoint for /new and persists the same flag in the new session'
   expect(fixture.starts).toEqual([original.socketPath, next.socketPath]);
 });
 
-it('keeps a live session’s name and falls back when another process asks for it', async () => {
+it('keeps both endpoints independent when two factories claim the same name in one process', async () => {
   const box = await testSandbox();
   const live = await startTattler({ box, name: 'chosen' });
-  const other = await startTattler({ box, fixture: live.fixture, name: 'chosen' });
+  const other = await startTattler({ box, fake: live.fake, fixture: live.fixture, name: 'chosen' });
   const owner = await live.ownIdentity();
   const fallback = await other.ownIdentity();
   expect(fallback.name).toBe(`session:${fallback.shortId}`);
   expect(JSON.parse(readFileSync(join(box.runtimeDir, 'chosen.id'), 'utf8'))).toMatchObject({
     socketPath: owner.socketPath,
   });
-  expect(other.fake.exitHandlerCount).toBe(1);
+  expect(live.fake.exitHandlerCount).toBe(2);
   await live.proc.dispose();
   expect(other.fake.exitHandlerCount).toBe(1);
+  expect(live.fixture.closes).toEqual([owner.socketPath]);
+  await expect(live.fixture.transport.probeSocket(fallback.socketPath)).resolves.toBe('alive');
   expect(existsSync(fallback.socketPath)).toBe(true);
 });
 

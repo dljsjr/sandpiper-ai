@@ -38,7 +38,7 @@ export interface NeutralCapabilityExtensionOptions {
   readonly tattlerRuntimeDir: string | undefined;
   readonly credentialPromptSources?: CredentialPromptSources;
   readonly skillLoading?: SkillLoadingToolOperations;
-  readonly tattlerTransport?: TattlerTransport;
+  readonly tattlerTransport: TattlerTransport;
   readonly webFetch?: Omit<WebFetchExtensionDependencies, 'host'>;
   readonly webSearch?: Omit<WebSearchExtensionDependencies, 'host' | 'agentDir'>;
 }

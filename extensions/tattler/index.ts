@@ -22,7 +22,7 @@ import { createTattlerPendingInbox, TATTLER_PENDING_INBOX_ENTRY_KEY } from './ta
 import { registerTattlerPendingInboxHooks } from './tattler-inbox-hooks';
 import { createTattlerPendingInboxSnapshot, restoreTattlerPendingInboxFromSession } from './tattler-inbox-persistence';
 import { registerTattlerPendingBatchRenderer } from './tattler-inbox-renderer';
-import { nodeTattlerTransport, type TattlerListener, type TattlerTransport } from './tattler-ipc';
+import type { TattlerListener, TattlerTransport } from './tattler-ipc';
 import { createTattlerPendingInboxNotifier, trackAgentRun } from './tattler-pending-cue';
 import { onListPeersRequest, onOwnIdentityRequest, onTattlerPendingMessageQueueRequest } from './tattler-pi-events';
 import {
@@ -200,7 +200,7 @@ function registerSendMessageTool(
 export function createTattlerExtension(
   host: Pick<Host, 'onExit' | 'now' | 'pid'>,
   tattlerRuntimeDir: string,
-  transport: TattlerTransport = nodeTattlerTransport,
+  transport: TattlerTransport,
 ): ExtensionFactory {
   let server: TattlerListener | undefined;
   let ownEndpoint: OwnEndpoint | undefined;

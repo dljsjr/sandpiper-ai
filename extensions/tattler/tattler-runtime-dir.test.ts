@@ -24,6 +24,19 @@ it('prefers the explicit XDG directory and environment namespace, even on macOS'
   expect(warn).not.toHaveBeenCalled();
 });
 
+it('uses the system temporary directory on macOS without an XDG override', async () => {
+  const box = await testSandbox();
+  const tmpDir = join(box.root, 'os-tmp');
+  const { host } = createTestHost({ platform: 'darwin', tmpDir });
+  const paths = { processTitle: 'fixture', userRunDir: box.runtimeDir, fallbackTmpDir: join(box.root, 'fallback') };
+  const warn = vi.fn();
+
+  expect(await resolveTattlerRuntimeDir(host, paths, warn)).toBe(join(tmpDir, 'fixture'));
+  expect(existsSync(join(tmpDir, 'fixture'))).toBe(true);
+  expect(existsSync(join(box.runtimeDir, 'fixture'))).toBe(false);
+  expect(warn).not.toHaveBeenCalled();
+});
+
 it('uses the provided fallback on Linux when the per-user directory is unavailable', async () => {
   const box = await testSandbox();
   const { host } = createTestHost({ platform: 'linux' });

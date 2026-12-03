@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it, onTestFinished } from 'vitest';
 import { createModelScript, createSandbox, startProcess } from '../../devtools/testing/session-harness.js';
+import { createTestTattlerTransport } from '../../devtools/testing/tattler-transport.js';
 import { createTestHost } from '../../devtools/testing/test-host.js';
 import { createOnePasswordStartup } from '../../extensions/onepassword/startup.js';
 import { createNeutralCapabilityExtensionFactories, createSandpiperExtensionFactories } from './sandpiper_resources.js';
@@ -32,6 +33,7 @@ it('loads custom skills, prompts and themes without bundled resources', async ()
       onePassword: createOnePasswordStartup(host),
       agentDir: box.agentDir,
       tattlerRuntimeDir: undefined,
+      tattlerTransport: createTestTattlerTransport().transport,
     }),
     resources: {
       additionalSkillPaths: [customSkills],
@@ -63,6 +65,7 @@ it('loads the other Sandpiper extensions when no Tattler runtime directory is av
       onePassword: createOnePasswordStartup(host),
       agentDir: box.agentDir,
       tattlerRuntimeDir: undefined,
+      tattlerTransport: createTestTattlerTransport().transport,
       promptChangeDiffDir: undefined,
       reporter: { report: () => {} },
     }),

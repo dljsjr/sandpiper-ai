@@ -4,6 +4,7 @@ import { readFileSync, writeSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createReporter } from '../../extensions/system/reporter.js';
+import { nodeTattlerTransport } from '../../extensions/tattler/tattler-ipc.js';
 import { resolveTattlerRuntimeDir } from '../../extensions/tattler/tattler-runtime-dir.js';
 import { createNodeHost } from '../core/src/node-host.js';
 import {
@@ -32,14 +33,15 @@ function writeStderr(message: string): void {
   writeSync(process.stderr.fd, `${message}\n`);
 }
 
+const processTitle = 'sandpiper';
 const host = createNodeHost();
 clearInheritedSecretExports(host.env);
-host.setTitle('sandpiper');
+host.setTitle(processTitle);
 // Pi's own cli.ts/rpc-entry.ts set AI_AGENT="pi" for child-process attribution, but this
 // standalone entry calls main() directly and never goes through either -- set our own
 // equivalent here so spawned children (e.g. the bash tool) can still detect they're running
 // under an AI coding agent.
-host.env.AI_AGENT = 'sandpiper';
+host.env.AI_AGENT = processTitle;
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const standalonePaths = resolveStandalonePaths({
@@ -89,10 +91,11 @@ await pi.main(args, {
     host,
     onePassword,
     agentDir,
+    tattlerTransport: nodeTattlerTransport,
     tattlerRuntimeDir: await resolveTattlerRuntimeDir(
       host,
       {
-        processTitle: 'sandpiper',
+        processTitle,
         userRunDir: host.uid === undefined ? undefined : join('/run/user', String(host.uid)),
         fallbackTmpDir: '/tmp',
       },

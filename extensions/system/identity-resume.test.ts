@@ -12,6 +12,7 @@ import {
   type Sandbox,
   startProcess,
 } from '../../devtools/testing/session-harness.js';
+import { createTestTattlerTransport } from '../../devtools/testing/tattler-transport.js';
 import { createTestHost } from '../../devtools/testing/test-host.js';
 import { createSandpiperExtensionFactories } from '../../packages/cli/sandpiper_resources.js';
 import { createOnePasswordStartup } from '../onepassword/startup.js';
@@ -51,6 +52,7 @@ function identityProcess(
     onePassword: createOnePasswordStartup(host),
     agentDir: box.agentDir,
     tattlerRuntimeDir: undefined,
+    tattlerTransport: createTestTattlerTransport().transport,
     promptChangeDiffDir: undefined,
     reporter: {
       report: (_ctx, outcome) => {
