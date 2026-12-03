@@ -183,7 +183,8 @@ export function startProcess(
 - `Sandbox` creates temporary directories for the project, the agent directory, and the session files. The harness passes them to Pi and to Sandpiper's extension factories as parameters, such as `agentDir` for `createAgentSessionServices` and `createSandpiperExtensionFactories`. It stubs no environment variables (D13).
 - `ModelScript` wraps `fauxProvider()` from pi-ai. It records each model request with its system prompt, tools, and messages, and it answers from a queue of scripted steps. An unscripted request fails the test. `registerFauxProvider()` is not used, because it writes to a process-wide registry that `reload()` resets.
 - `startProcess` is one simulated CLI invocation. It takes the extension factories, flag values, a session source (memory, new file, or open file), the mode, scripted dialog answers, and settings. It registers `setRebindSession` and binds `commandContextActions` to the runtime (constraint 4). It binds a recording UI and collects `ExtensionError` values.
-- `HarnessProcess` exposes `prompt`, `command`, `trigger`, `newSession`, `switchSession`, `fork`, `navigateTree`, `reload`, the recorded UI events, lifecycle events, errors, session entries, tool results, and `print()`. `print()` runs Pi's real `runPrintMode` over the runtime and returns the exit code and the printed reply. Print mode is the one place where the printed text is the product, so `print()` returns it as a named `reply` field, not as process output.
+- `HarnessProcess` exposes `prompt`, `command`, `trigger`, `newSession`, `switchSession`, `fork`, `navigateTree`, `reload`, the recorded UI events, lifecycle events, errors, session entries, and tool results.
+- `runPrint` starts a runtime and lets Pi's real `runPrintMode` bind and dispose it. A local Pi patch gives this function an output port. It returns the exit code and the printed reply. Print mode is the one place where the printed text is the product, so `print()` returns it as a named `reply` field, not as process output.
 
 The full API sketch is in `harness.md` section 4. The harness replaces `extensions/system/prompt-recording-harness.ts`, the session builder in `extensions/tattler/tattler-pending-cue.session.test.ts`, and the session builder in `packages/cli/standalone_resource_discovery.test.ts`.
 
@@ -226,7 +227,7 @@ The suite has no global environment sandbox (D13). A test run inherits the envir
 
 - Code that reads or writes a file takes the path as a parameter. Production passes the real location, such as `$HOME` or the agent directory. A test passes a temporary directory.
 - Code that needs anything else from the process takes it as a dependency, through the `Host` or a narrower parameter. A test passes a fake.
-- A test can stub an environment variable that its code reads, with `vi.stubEnv`, and restore it when the test ends. Session harness tests stub the variables that Pi reads (constraint 2).
+- A test can stub an environment variable that its code reads, with `vi.stubEnv`, and restore it when the test ends. The session harness does not change the environment.
 
 Bun fixes `os.homedir()` when a process starts, so a test that stubs `HOME` does not move it. Code must take paths as parameters and not derive them from `homedir()`.
 
@@ -283,7 +284,7 @@ The composition root resolves the agent directory, the home directory, and the r
 
 ### D5. The production environment is the real `process.env`
 
-Children must inherit exported secrets, and Pi reads the global environment (constraints 1 and 2). `Host.env` is that object in production. Tests of Sandpiper code pass a plain object. Session harness tests stub the variables that Pi reads, through the sandbox.
+Children must inherit exported secrets, and Pi reads the global environment (constraints 1 and 2). `Host.env` is that object in production. Tests of Sandpiper code pass a plain object. The session harness passes temporary paths and in-memory settings to Pi.
 
 ### D6. The session harness runs real Pi sessions, not stubs of `ExtensionAPI`
 
