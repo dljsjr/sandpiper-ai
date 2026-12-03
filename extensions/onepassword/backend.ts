@@ -28,7 +28,12 @@ export interface LoadedOnePasswordEnvironment {
   readonly resolveSecret: (reference: string) => Promise<string>;
 }
 
-export function createOnePasswordLoader(host: Pick<Host, 'run' | 'homeDir'>) {
+const createSdkClient: OnePasswordDependencies['createClient'] = async (token) => {
+  const { createClient } = await import('@1password/sdk');
+  return createClient({ auth: token, integrationName: 'Sandpiper', integrationVersion: version });
+};
+
+export function createOnePasswordLoader(host: Pick<Host, 'run' | 'homeDir'>, createClient = createSdkClient) {
   const keychain = join(host.homeDir, 'Library', 'Keychains', 'login.keychain-db');
   return (config: OnePasswordConfig) =>
     loadOnePasswordEnvironment(config, {
@@ -44,10 +49,7 @@ export function createOnePasswordLoader(host: Pick<Host, 'run' | 'homeDir'>) {
         if (exitCode !== 0) throw new Error('Keychain lookup failed');
         return stdout.trim();
       },
-      async createClient(token) {
-        const { createClient } = await import('@1password/sdk');
-        return createClient({ auth: token, integrationName: 'Sandpiper', integrationVersion: version });
-      },
+      createClient,
     });
 }
 

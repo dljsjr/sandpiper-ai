@@ -22,19 +22,31 @@ afterEach(() => {
 });
 
 describe('1Password backend', () => {
-  it('looks up the key in the requested home without inheriting exported credentials', async () => {
-    const fake = createTestHost({ homeDir: '/fixture/home', env: { SECRET: 'do not inherit' } });
-    const args = [
-      'find-generic-password',
-      '-s',
-      config.keychainService,
-      '-w',
-      '/fixture/home/Library/Keychains/login.keychain-db',
-    ];
-    fake.command('/usr/bin/security', args, { exitCode: 1 });
-    await expect(createOnePasswordLoader(fake.host)(config)).rejects.toBeInstanceOf(Error);
-    expect(fake.commands).toEqual([{ command: '/usr/bin/security', args, options: { env: {}, timeoutMs: 5_000 } }]);
-  });
+  it.each([0, 1])(
+    'looks up the key in an isolated environment and uses it only on success (exit %d)',
+    async (exitCode) => {
+      const fake = createTestHost({ homeDir: '/fixture/home', env: { SECRET: 'do not inherit' } });
+      const args = [
+        'find-generic-password',
+        '-s',
+        config.keychainService,
+        '-w',
+        '/fixture/home/Library/Keychains/login.keychain-db',
+      ];
+      const { createClient } = createFakeBackend();
+      fake.command('/usr/bin/security', args, { exitCode, stdout: `${token}\n` });
+      const load = createOnePasswordLoader(fake.host, createClient)(config);
+
+      if (exitCode === 0) {
+        await expect(load).resolves.toMatchObject({ variables });
+        expect(createClient).toHaveBeenCalledExactlyOnceWith(token);
+      } else {
+        await expect(load).rejects.toBeInstanceOf(Error);
+        expect(createClient).not.toHaveBeenCalled();
+      }
+      expect(fake.commands).toEqual([{ command: '/usr/bin/security', args, options: { env: {}, timeoutMs: 5_000 } }]);
+    },
+  );
 
   it('reads the selected Keychain item and passes the token directly to the client', async () => {
     const fake = createFakeBackend();
