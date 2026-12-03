@@ -1,6 +1,6 @@
-import { promptEditorPage } from '../../../devtools/build/prompt-editor-page.js' with { type: 'macro' };
 import type { Host } from '../../core/src/host.js';
 import { getSandpiperUserProfilePath } from '../../core/src/user-profile.js';
+import { promptEditorPage } from '../build/prompt-editor-page.js' with { type: 'macro' };
 import { runPromptDiagnostic } from './diagnostic.js';
 import { loadGlimpse, openGlimpseWindow } from './glimpse.js';
 import { parsePromptEditorOptions } from './options.js';
@@ -42,7 +42,7 @@ export async function runPromptEditor(
     },
     identity: { key: options.title.toLowerCase(), name: options.title, job: options.subtitle ?? options.title },
   });
-  const window = openGlimpseWindow(glimpse, promptEditorPage(), {
+  const window = openGlimpseWindow(glimpse, await promptEditorPage(), {
     width: 1280,
     height: 900,
     title: `${options.title} · System Prompt Editor`,

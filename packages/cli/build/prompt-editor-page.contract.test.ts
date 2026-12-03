@@ -16,7 +16,7 @@ it('builds the Markdown editor into the page without external script references'
       `
     import { promptEditorPage } from ${JSON.stringify(module.href)};
     import { writeFileSync } from 'node:fs';
-    writeFileSync(${JSON.stringify(output)}, promptEditorPage());`,
+    writeFileSync(${JSON.stringify(output)}, await promptEditorPage());`,
     ],
     {
       cwd,
