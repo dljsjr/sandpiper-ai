@@ -18,24 +18,23 @@ export {
 } from './neutral-capability-extension.js';
 
 export interface SandpiperIdentityExtensionOptions {
-  readonly dumpSystemPrompt?: boolean;
+  readonly agentDir: string;
+  readonly promptChangeDiffDir: string | undefined;
   readonly systemPromptDiagnostic?: StartupPromptDiagnosticCommand;
   readonly credentialPromptSources?: CredentialPromptSources;
 }
 
 const identityFlags: IdentityFlagApplications = { bySession: new Map() };
 
-export function createSandpiperIdentityExtension(options: SandpiperIdentityExtensionOptions = {}): ExtensionFactory {
-  const dumpSystemPrompt = options.dumpSystemPrompt ?? process.env.SANDPIPER_DUMP_SYSTEM_PROMPT === '1';
-
+export function createSandpiperIdentityExtension(options: SandpiperIdentityExtensionOptions): ExtensionFactory {
   return (pi: ExtensionAPI) => {
-    registerStartupPromptHooks(
-      pi,
-      dumpSystemPrompt,
-      options.systemPromptDiagnostic,
-      identityFlags,
-      options.credentialPromptSources,
-    );
+    registerStartupPromptHooks(pi, {
+      agentDir: options.agentDir,
+      promptChangeDiffDir: options.promptChangeDiffDir,
+      diagnosticCommand: options.systemPromptDiagnostic,
+      applications: identityFlags,
+      credentialSources: options.credentialPromptSources,
+    });
     registerSessionContinuityHooks(pi);
     registerStartupHeader(pi);
     registerDeferredToolHooks(pi);

@@ -74,5 +74,8 @@ if (agentDirArgs.kind === 'ok') {
 }
 
 await pi.main(args, {
-  extensionFactories: createSandpiperExtensionFactories(),
+  extensionFactories: createSandpiperExtensionFactories({
+    agentDir: pi.getAgentDir(),
+    promptChangeDiffDir: process.env.HOME,
+  }),
 });

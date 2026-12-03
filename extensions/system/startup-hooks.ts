@@ -1,15 +1,12 @@
 import { appendFileSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { join, normalize, resolve } from 'node:path';
-import { getCurrentSystemPrompt } from '@earendil-works/pi-ai';
-import {
-  type BuildSystemPromptOptions,
-  type CustomEntry,
-  type ExtensionAPI,
-  type ExtensionContext,
-  getAgentDir,
-  type SessionEntry,
+import { join, resolve } from 'node:path';
+import type {
+  BuildSystemPromptOptions,
+  CustomEntry,
+  ExtensionAPI,
+  ExtensionContext,
+  SessionEntry,
 } from '@earendil-works/pi-coding-agent';
 import { createTwoFilesPatch } from 'diff';
 import type { RenderedText } from '../../packages/core/src/prompt-template.js';
@@ -142,13 +139,18 @@ export interface CredentialPromptSources {
   onePasswordEnvironmentLoaded?: () => boolean;
 }
 
-export function registerStartupPromptHooks(
-  pi: ExtensionAPI,
-  dumpSystemPrompt?: boolean,
-  diagnosticCommand?: StartupPromptDiagnosticCommand,
-  applications: IdentityFlagApplications = { bySession: new Map() },
-  credentialSources?: CredentialPromptSources,
-): void {
+export interface StartupPromptHookOptions {
+  readonly agentDir: string;
+  /** The directory for the diff of an unexpected system prompt change. Without it, Sandpiper writes no diff. */
+  readonly promptChangeDiffDir: string | undefined;
+  readonly diagnosticCommand?: StartupPromptDiagnosticCommand;
+  readonly applications?: IdentityFlagApplications;
+  readonly credentialSources?: CredentialPromptSources;
+}
+
+export function registerStartupPromptHooks(pi: ExtensionAPI, options: StartupPromptHookOptions): void {
+  const { agentDir, promptChangeDiffDir, diagnosticCommand, credentialSources } = options;
+  const applications: IdentityFlagApplications = options.applications ?? { bySession: new Map() };
   // First-turn-only: contributions are collected during session_start and folded into the
   // cached prompt once at before_agent_start. They never re-apply per turn, so this does not
   // reintroduce the across-turns mutation eff4bda53 removed. External consumers (e.g. pi-yaams's
@@ -271,13 +273,13 @@ export function registerStartupPromptHooks(
         }))();
       }
       versionControl ??= detectVersionControl(cwd);
-      userProfile ??= readSandpiperUserProfile({ agentDir: getAgentDir() });
+      userProfile ??= readSandpiperUserProfile({ agentDir });
       templates ??= loadSystemPromptTemplates();
     }
-    const prompt = await buildSandpiperStartupPrompt({
+    const prompt = buildSandpiperStartupPrompt({
       versionControl,
       userProfile,
-      agentDir: getAgentDir(),
+      agentDir,
       cwd,
       systemPromptOptions,
       identityContent: resolvedIdentity.data?.text,
@@ -287,7 +289,6 @@ export function registerStartupPromptHooks(
       templates,
       sessionStartDate,
       credentials: await initialCredentials,
-      dumpSystemPrompt,
     });
     return {
       prompt,
@@ -318,26 +319,6 @@ export function registerStartupPromptHooks(
     });
   }
 
-  if (dumpSystemPrompt) {
-    // Dump at request time rather than in before_agent_start, so the output includes the sections
-    // Pi renders after Sandpiper's prompt (tools, rules, cwd, and extension sections).
-    let dumped = false;
-    pi.on('context_with_system', (event, ctx) => {
-      if (dumped || ctx.signal?.aborted) return;
-      dumped = true;
-      console.error('system prompt:\n', getCurrentSystemPrompt(event.messages));
-      ctx.shutdown();
-      // ctx.shutdown() only exits reliably in modes that wire a real shutdown
-      // handler (tui, rpc). Pi's print mode -- forced whenever stdin/stdout
-      // isn't a TTY, i.e. every headless/scripted/CI invocation -- never
-      // registers one, so shutdown() silently no-ops there and execution
-      // would otherwise fall through into a real agent turn. Hard-exit
-      // shortly after as a fallback for that case; harmless when shutdown()
-      // already worked, since the process is gone before this fires.
-      setTimeout(() => process.exit(0), 200);
-    });
-  }
-
   pi.on('before_agent_start', async (event, ctx) => {
     try {
       const result = await buildEffectiveSystemPrompt(ctx, event.systemPromptOptions);
@@ -355,14 +336,17 @@ export function registerStartupPromptHooks(
       }
       lastKnownSystemPrompt ??= finalSystemPrompt;
       if (lastKnownSystemPrompt !== finalSystemPrompt) {
-        const outFilePath = normalize(join(homedir(), `${Date.now()}-CHANGED-SYSPROMPT.diff`));
-        ctx.ui.notify(`unexpected system prompt change! Check ${outFilePath}`, 'warning');
-
-        appendFileSync(
-          outFilePath,
-          `${createTwoFilesPatch('previousPrompt', 'newPrompt', lastKnownSystemPrompt, finalSystemPrompt)}`,
-          { encoding: 'utf8' },
-        );
+        if (promptChangeDiffDir === undefined) {
+          ctx.ui.notify('unexpected system prompt change!', 'warning');
+        } else {
+          const outFilePath = join(promptChangeDiffDir, `${Date.now()}-CHANGED-SYSPROMPT.diff`);
+          ctx.ui.notify(`unexpected system prompt change! Check ${outFilePath}`, 'warning');
+          appendFileSync(
+            outFilePath,
+            createTwoFilesPatch('previousPrompt', 'newPrompt', lastKnownSystemPrompt, finalSystemPrompt),
+            { encoding: 'utf8' },
+          );
+        }
       }
 
       // Own the prompt through Pi's custom base prompt so the transcript records it; a returned

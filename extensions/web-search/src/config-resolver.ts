@@ -19,7 +19,6 @@
 import { execSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { getAgentDir } from '@earendil-works/pi-coding-agent';
 
 // ---------------------------------------------------------------------------
 // Shell-command cache
@@ -95,25 +94,16 @@ export function resolveConfigValue(config: string | undefined): string | undefin
 export interface SettingsContext {
   readonly cwd: string;
   readonly projectTrusted: boolean;
+  readonly agentDir: string;
 }
 
 /**
  * Settings.json locations to check, in priority order (trusted project wins over global).
- * Global lives at the agent dir: SANDPIPER_CODING_AGENT_DIR or ~/.sandpiper/agent
- * (NOT ~/.sandpiper). Project-local is .sandpiper/settings.json relative to cwd.
+ * Project-local is .sandpiper/settings.json relative to cwd; global is settings.json in the agent dir.
  */
 function settingsPaths(context: SettingsContext): string[] {
-  // Project-local first (cwd), then the global agent-dir settings. Pi's getAgentDir()
-  // resolves the correct dir (~/.sandpiper/agent, honoring SANDPIPER_CODING_AGENT_DIR and
-  // branding) — the canonical source rather than a hand-rolled home path.
-  const paths: string[] = context.projectTrusted ? [join(context.cwd, '.sandpiper', 'settings.json')] : [];
-  try {
-    const dir = getAgentDir();
-    if (dir) paths.push(join(dir, 'settings.json'));
-  } catch {
-    // getAgentDir unavailable (e.g. Pi config not initialized in a bare test context).
-  }
-  return paths;
+  const global = join(context.agentDir, 'settings.json');
+  return context.projectTrusted ? [join(context.cwd, '.sandpiper', 'settings.json'), global] : [global];
 }
 
 /**

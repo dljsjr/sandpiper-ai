@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -7,6 +7,7 @@ import { initTheme } from '@earendil-works/pi-coding-agent';
 import { KeybindingsManager, setKeybindings } from '@earendil-works/pi-tui';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import {
+  createSkillLoadingOperations,
   executeSkillTool,
   recordSkillActivationCount,
   registerSkillLoadingTool,
@@ -195,7 +196,7 @@ describe('registerSkillLoadingTool', () => {
   it('registers skill with prompt guidance for model-driven skill loading', () => {
     const { pi, tools } = createToolRegistrationStub([]);
 
-    registerSkillLoadingTool(pi);
+    registerSkillLoadingTool(pi, createReadOperations({}));
 
     expect(tools).toHaveLength(1);
     expect(tools[0]).toMatchObject({
@@ -355,29 +356,14 @@ describe('registerSkillLoadingTool', () => {
     expect(result.details).toMatchObject({ name: 'jj', path: skillPath });
   });
 
-  it('records skill activations in the session agent directory, not the home directory', async () => {
-    const tempDir = mkdtempSync(join(tmpdir(), 'sandpiper-skill-metrics-agent-dir-'));
-    const homeDir = join(tempDir, 'home');
-    const agentDir = join(tempDir, 'agent');
-    mkdirSync(homeDir);
-    vi.stubEnv('HOME', homeDir);
-    // Pi reads <APP_NAME>_CODING_AGENT_DIR, and APP_NAME is sandpiper when PI_PACKAGE_DIR points at
-    // Sandpiper's package, so stub both names.
-    vi.stubEnv('PI_CODING_AGENT_DIR', agentDir);
-    vi.stubEnv('SANDPIPER_CODING_AGENT_DIR', agentDir);
-    vi.resetModules();
+  it('records skill activations in the agent directory it is given', async () => {
+    const agentDir = mkdtempSync(join(tmpdir(), 'sandpiper-skill-metrics-agent-dir-'));
     try {
-      // Import after stubbing HOME so a path captured at module load could not reach the real home.
-      const { recordSkillActivationCount: record } = await import('./skill-loading-tool.js');
-
-      record({ name: 'jj', source: 'filesystem' });
+      await createSkillLoadingOperations(agentDir).recordSkillActivation?.({ name: 'jj', source: 'filesystem' });
 
       expect(existsSync(join(agentDir, 'skill_metrics.sqlite3'))).toBe(true);
-      expect(existsSync(join(homeDir, '.sandpiper'))).toBe(false);
     } finally {
-      vi.unstubAllEnvs();
-      vi.resetModules();
-      rmSync(tempDir, { recursive: true, force: true });
+      rmSync(agentDir, { recursive: true, force: true });
     }
   });
 

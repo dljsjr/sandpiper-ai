@@ -127,7 +127,7 @@ const deferredProbeExtension: ExtensionFactory = (pi) => {
 };
 
 const sandpiperExtensions: readonly ExtensionFactory[] = [
-  (pi) => registerStartupPromptHooks(pi),
+  (pi) => registerStartupPromptHooks(pi, { agentDir: join(root, 'agent'), promptChangeDiffDir: undefined }),
   (pi) => registerDeferredToolHooks(pi),
   createToolSearchExtension(),
   deferredProbeExtension,

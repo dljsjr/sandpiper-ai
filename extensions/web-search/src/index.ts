@@ -20,15 +20,20 @@ import { executeWebSearchTool as defaultExecuteWebSearchTool, type WebSearchTool
 import { MAX_RESULT_COUNT, type SearchAdapter } from './types.js';
 
 interface WebSearchExtensionDependencies {
+  readonly agentDir: string;
   /** Override the search provider. Defaults to Brave when a key resolves, else the no-key fallback. */
   readonly adapter?: SearchAdapter;
   readonly executeWebSearchTool?: typeof defaultExecuteWebSearchTool;
 }
 
-export default async function init(pi: ExtensionAPI, dependencies: WebSearchExtensionDependencies = {}) {
+export default async function init(pi: ExtensionAPI, dependencies: WebSearchExtensionDependencies) {
   let adapter = dependencies.adapter;
   const getAdapter = (ctx: ExtensionContext) => {
-    adapter ??= selectSearchAdapter({ cwd: ctx.cwd, projectTrusted: ctx.isProjectTrusted() });
+    adapter ??= selectSearchAdapter({
+      cwd: ctx.cwd,
+      projectTrusted: ctx.isProjectTrusted(),
+      agentDir: dependencies.agentDir,
+    });
     return adapter;
   };
   const executeWebSearchTool = dependencies.executeWebSearchTool ?? defaultExecuteWebSearchTool;

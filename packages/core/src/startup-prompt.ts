@@ -35,7 +35,6 @@ export interface StartupPromptInput {
   readonly systemPromptOptions: Parameters<BuildSystemPrompt>[1];
   readonly sessionStartDate?: string;
   readonly credentials?: CredentialPromptCapabilities;
-  readonly dumpSystemPrompt?: boolean;
 }
 
 type ResolvedStartupPromptDependencies = Required<StartupPromptDependencies>;
@@ -56,10 +55,10 @@ function resolveStartupPromptDependencies(dependencies: StartupPromptDependencie
   };
 }
 
-export async function buildSandpiperStartupPrompt(
+export function buildSandpiperStartupPrompt(
   input: StartupPromptInput,
   dependencies: StartupPromptDependencies = {},
-): Promise<RenderedText | undefined> {
+): RenderedText | undefined {
   if (input.systemPromptOptions.customPrompt) {
     return undefined;
   }
@@ -88,7 +87,6 @@ export async function buildSandpiperStartupPrompt(
       templates: input.templates,
       sessionStartDate: input.sessionStartDate,
       credentials: input.credentials,
-      dumpSystemPrompt: input.dumpSystemPrompt,
     },
     input.systemPromptOptions,
   );

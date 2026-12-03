@@ -1,5 +1,5 @@
 language js
 
 `globalThis.process` where {
-  register_diagnostic(span=$match, message="globalThis.process is the global process. Use the Host port, or the test sandbox in tests.")
+  register_diagnostic(span=$match, message="globalThis.process is the global process. Use the Host port, or pass a fake in tests.")
 }

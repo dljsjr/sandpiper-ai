@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EditableSpan, RenderedText } from '../../packages/core/src/prompt-template.js';
 import { registerBackgroundProcessLifecycleHooks } from './background-process-hooks.js';
@@ -6,7 +9,6 @@ import { registerSessionContinuityHooks, registerStartupPromptHooks } from './st
 import { createBackgroundLifecycleProcessManagerStub, createEventStub } from './test-helpers.js';
 
 const mockBuildSandpiperStartupPrompt = vi.hoisted(() => vi.fn());
-const mockGetAgentDir = vi.hoisted(() => vi.fn(() => '/agent'));
 
 type TestEventHandler = (...args: readonly unknown[]) => unknown;
 type TestBusHandler = (payload: unknown) => unknown;
@@ -86,14 +88,6 @@ function createPromptSessionContext(entries: readonly unknown[] = []) {
   };
 }
 
-vi.mock('@earendil-works/pi-coding-agent', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@earendil-works/pi-coding-agent')>();
-  return {
-    ...actual,
-    getAgentDir: mockGetAgentDir,
-  };
-});
-
 vi.mock('../../packages/core/src/startup-prompt.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../packages/core/src/startup-prompt.js')>();
   return {
@@ -103,10 +97,11 @@ vi.mock('../../packages/core/src/startup-prompt.js', async (importOriginal) => {
 });
 
 describe('startup hooks', () => {
+  let agentDir: string;
+
   beforeEach(() => {
-    mockGetAgentDir.mockClear();
-    mockGetAgentDir.mockReturnValue('/agent');
-    mockBuildSandpiperStartupPrompt.mockImplementation(async (input: { agentDir?: string; cwd: string }) =>
+    agentDir = mkdtempSync(join(tmpdir(), 'sandpiper-startup-hooks-'));
+    mockBuildSandpiperStartupPrompt.mockImplementation((input: { agentDir?: string; cwd: string }) =>
       rendered(
         JSON.stringify({
           agentDir: input.agentDir,
@@ -119,11 +114,12 @@ describe('startup hooks', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
+    rmSync(agentDir, { recursive: true, force: true });
   });
 
   it('builds startup prompt from agentDir and cwd on before_agent_start', async () => {
     const { pi, handlers, sessionEntries } = createStartupPromptHookStub();
-    registerStartupPromptHooks(pi);
+    registerStartupPromptHooks(pi, { agentDir, promptChangeDiffDir: undefined });
 
     const handler = handlers.get('before_agent_start');
     if (!handler) {
@@ -134,16 +130,17 @@ describe('startup hooks', () => {
     const result = await handler(event, createPromptSessionContext(sessionEntries));
 
     expect(result).toBeUndefined();
-    expect(event.systemPromptOptions.customPrompt).toContain('"agentDir":"/agent"');
+    expect(event.systemPromptOptions.customPrompt).toContain(`"agentDir":${JSON.stringify(agentDir)}`);
     expect(event.systemPromptOptions.customPrompt).toContain('"cwd":"/repo"');
-    expect(mockGetAgentDir).toHaveBeenCalled();
   });
 
   it('aborts before Pi can send a request when prompt construction throws', async () => {
     const abort = vi.fn();
     const { pi, handlers, sessionEntries } = createStartupPromptHookStub();
-    registerStartupPromptHooks(pi);
-    mockBuildSandpiperStartupPrompt.mockRejectedValueOnce(new Error('could not render the prompt'));
+    registerStartupPromptHooks(pi, { agentDir, promptChangeDiffDir: undefined });
+    mockBuildSandpiperStartupPrompt.mockImplementationOnce(() => {
+      throw new Error('could not render the prompt');
+    });
 
     const ctx = { ...createPromptSessionContext(sessionEntries), abort };
     await expect(handlers.get('before_agent_start')?.(beforeAgentStartEvent(), ctx)).rejects.toThrow(
@@ -158,7 +155,7 @@ describe('startup hooks', () => {
       [],
       [{ name: 'skill', exposure: 'direct' }],
     );
-    registerStartupPromptHooks(pi);
+    registerStartupPromptHooks(pi, { agentDir, promptChangeDiffDir: undefined });
     const event = beforeAgentStartEvent({
       selectedTools: ['read', 'skill'],
       appendSystemPrompt: 'appended',
@@ -180,7 +177,7 @@ describe('startup hooks', () => {
       [],
       [{ name: 'skill', exposure: 'deferred' }],
     );
-    registerStartupPromptHooks(pi);
+    registerStartupPromptHooks(pi, { agentDir, promptChangeDiffDir: undefined });
     const event = beforeAgentStartEvent({ selectedTools: ['read', 'tool_search'], skills: [{ name: 'jj' }] });
 
     await handlers.get('before_agent_start')?.(event, createPromptSessionContext(sessionEntries));
@@ -201,7 +198,7 @@ describe('startup hooks', () => {
     async (_label, options, exposure) => {
       const tools = exposure === undefined ? [] : [{ name: 'skill', exposure }];
       const { pi, handlers, sessionEntries } = createStartupPromptHookStub({}, [], tools);
-      registerStartupPromptHooks(pi);
+      registerStartupPromptHooks(pi, { agentDir, promptChangeDiffDir: undefined });
       const skills = [{ name: 'jj' }];
       const event = beforeAgentStartEvent({
         ...options,
@@ -221,7 +218,7 @@ describe('startup hooks', () => {
     try {
       vi.setSystemTime(new Date(2026, 8, 9, 10, 0, 0));
       const { pi, handlers, appendedEntries, sessionEntries } = createStartupPromptHookStub();
-      registerStartupPromptHooks(pi);
+      registerStartupPromptHooks(pi, { agentDir, promptChangeDiffDir: undefined });
       const sessionContext = createPromptSessionContext(sessionEntries);
 
       await handlers.get('session_start')?.({ reason: 'startup' }, sessionContext);
@@ -258,7 +255,7 @@ describe('startup hooks', () => {
         data: { version: 1, date: '2026-09-08' },
       },
     ]);
-    registerStartupPromptHooks(pi);
+    registerStartupPromptHooks(pi, { agentDir, promptChangeDiffDir: undefined });
     const sessionContext = createPromptSessionContext(sessionEntries);
 
     await handlers.get('session_start')?.({ reason: 'resume' }, sessionContext);
@@ -278,10 +275,10 @@ describe('startup hooks', () => {
   // removed again — the exact regression eff4bda53 introduced when the collector was swept up as
   // "dead code" (no *internal* emitters) and no test guarded it.
   it('appends prompt contributions registered on the contribution channel (first-turn only)', async () => {
-    mockBuildSandpiperStartupPrompt.mockResolvedValueOnce(rendered('<system_prompt>sandpiper</system_prompt>'));
+    mockBuildSandpiperStartupPrompt.mockReturnValueOnce(rendered('<system_prompt>sandpiper</system_prompt>'));
 
     const { pi, handlers, events, sessionEntries } = createStartupPromptHookStub();
-    registerStartupPromptHooks(pi);
+    registerStartupPromptHooks(pi, { agentDir, promptChangeDiffDir: undefined });
     const sessionContext = createPromptSessionContext(sessionEntries);
 
     const onStart = handlers.get('session_start');
@@ -305,13 +302,17 @@ describe('startup hooks', () => {
   });
 
   it('renders the contributed prompt from an extension command without starting an agent turn', async () => {
-    mockBuildSandpiperStartupPrompt.mockResolvedValueOnce(rendered('<system_prompt>sandpiper</system_prompt>'));
+    mockBuildSandpiperStartupPrompt.mockReturnValueOnce(rendered('<system_prompt>sandpiper</system_prompt>'));
 
     const onPrompt = vi.fn();
     const { pi, handlers, commands, events, sessionEntries } = createStartupPromptHookStub();
-    registerStartupPromptHooks(pi, undefined, {
-      commandName: '__sandpiper-system-prompt',
-      onPrompt,
+    registerStartupPromptHooks(pi, {
+      agentDir,
+      promptChangeDiffDir: undefined,
+      diagnosticCommand: {
+        commandName: '__sandpiper-system-prompt',
+        onPrompt,
+      },
     });
 
     const sessionContext = createPromptSessionContext(sessionEntries);
@@ -340,14 +341,18 @@ describe('startup hooks', () => {
 
   it('hands the diagnostic the preamble with its spans shifted past prepended contributions', async () => {
     const span: EditableSpan = { start: 15, end: 24, path: '/t.md', sourceStart: 0, sourceEnd: 9 };
-    mockBuildSandpiperStartupPrompt.mockResolvedValueOnce(rendered('<system_prompt>sandpiper</system_prompt>', [span]));
+    mockBuildSandpiperStartupPrompt.mockReturnValueOnce(rendered('<system_prompt>sandpiper</system_prompt>', [span]));
 
     const onPreamble = vi.fn();
     const { pi, handlers, events, sessionEntries } = createStartupPromptHookStub();
-    registerStartupPromptHooks(pi, undefined, {
-      commandName: '__sandpiper-system-prompt',
-      onPrompt: vi.fn(),
-      onPreamble,
+    registerStartupPromptHooks(pi, {
+      agentDir,
+      promptChangeDiffDir: undefined,
+      diagnosticCommand: {
+        commandName: '__sandpiper-system-prompt',
+        onPrompt: vi.fn(),
+        onPreamble,
+      },
     });
     const sessionContext = createPromptSessionContext(sessionEntries);
 
@@ -369,10 +374,14 @@ describe('startup hooks', () => {
   it("passes the diagnostic's appended prompt parts into prompt construction", async () => {
     const parts = [{ content: 'appended', path: '/append.md' }];
     const { pi, handlers, sessionEntries } = createStartupPromptHookStub();
-    registerStartupPromptHooks(pi, undefined, {
-      commandName: '__sandpiper-system-prompt',
-      onPrompt: vi.fn(),
-      appendSystemPromptParts: () => parts,
+    registerStartupPromptHooks(pi, {
+      agentDir,
+      promptChangeDiffDir: undefined,
+      diagnosticCommand: {
+        commandName: '__sandpiper-system-prompt',
+        onPrompt: vi.fn(),
+        appendSystemPromptParts: () => parts,
+      },
     });
 
     await handlers.get('before_agent_start')?.(beforeAgentStartEvent(), createPromptSessionContext(sessionEntries));
@@ -383,10 +392,10 @@ describe('startup hooks', () => {
   });
 
   it('dedupes prompt contributions by id and preserves prepend/append phases', async () => {
-    mockBuildSandpiperStartupPrompt.mockResolvedValueOnce(rendered('<system_prompt>sandpiper</system_prompt>'));
+    mockBuildSandpiperStartupPrompt.mockReturnValueOnce(rendered('<system_prompt>sandpiper</system_prompt>'));
 
     const { pi, handlers, events, sessionEntries } = createStartupPromptHookStub();
-    registerStartupPromptHooks(pi);
+    registerStartupPromptHooks(pi, { agentDir, promptChangeDiffDir: undefined });
     const sessionContext = createPromptSessionContext(sessionEntries);
 
     await handlers.get('session_start')?.({ reason: 'startup' }, sessionContext);

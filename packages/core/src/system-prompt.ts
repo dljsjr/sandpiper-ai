@@ -1,7 +1,5 @@
 import { existsSync } from 'node:fs';
-import { appendFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { dirname, join, normalize } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   joinRendered,
@@ -88,7 +86,6 @@ export interface SandpiperSystemPromptOptions {
   readonly skillToolExposure?: string;
   readonly sessionStartDate?: string;
   readonly credentials?: CredentialPromptCapabilities;
-  readonly dumpSystemPrompt?: boolean;
   /** Defaults to the templates shipped in packages/core/system-prompt/, read on each call. */
   readonly templates?: SystemPromptTemplates;
 }
@@ -288,24 +285,10 @@ function appendedPromptData({ options, promptOptions }: SystemPromptInput): Temp
   };
 }
 
-async function dumpSystemPromptParts(parts: Readonly<Record<string, TemplateValue>>, prompt: string): Promise<void> {
-  const outFilePath = normalize(join(homedir(), `${Date.now()}-SYSPROMPT-DUMP.txt`));
-  for (const [key, part] of Object.entries(parts)) {
-    const text = typeof part === 'string' ? part : part.text;
-    const buffer = `${`
--------- begin ${key} ---------
-${text}
---------  end ${key}  ---------`.trim()}\n\n`;
-    await appendFile(outFilePath, buffer, { encoding: 'utf8' });
-  }
-
-  await appendFile(outFilePath, `\n\n${prompt}`, { encoding: 'utf8' });
-}
-
-export async function buildSandpiperSystemPrompt(
+export function buildSandpiperSystemPrompt(
   options: SandpiperSystemPromptOptions,
   promptOptions: SandpiperBaseSystemPromptOptions,
-): Promise<RenderedText> {
+): RenderedText {
   const input: SystemPromptInput = {
     options,
     promptOptions,
@@ -313,31 +296,18 @@ export async function buildSandpiperSystemPrompt(
   };
   const sections = SECTIONS.flatMap(({ template, data }) => {
     const values = data(input);
-    return values === undefined ? [] : [[template, renderPromptTemplate(input.templates[template], values)] as const];
+    return values === undefined
+      ? []
+      : [joinRendered(['\n', renderPromptTemplate(input.templates[template], values), '\n'])];
   });
-  const parts = {
+  return renderPromptTemplate(input.templates.system_prompt, {
     identity: identity(input),
-    sections: joinRendered(sections.map(([, section]) => joinRendered(['\n', section, '\n']))),
+    sections: joinRendered(sections),
     system_notification_protocol: renderPromptTemplate(input.templates.system_notification_protocol, {}),
     environment: environmentBlock({
       sessionStartDate: options.sessionStartDate ?? formatLocalDate(new Date()),
       platform: options.platform ?? process.platform,
       versionControl: options.versionControl,
     }),
-  };
-  const prompt = renderPromptTemplate(input.templates.system_prompt, parts);
-
-  if (options.dumpSystemPrompt) {
-    await dumpSystemPromptParts(
-      {
-        identity: parts.identity,
-        ...Object.fromEntries(sections),
-        system_notification_protocol: parts.system_notification_protocol,
-        environment: parts.environment,
-      },
-      prompt.text,
-    );
-  }
-
-  return prompt;
+  });
 }

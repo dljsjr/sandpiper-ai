@@ -203,7 +203,7 @@ Otherwise Sandpiper leaves `systemPromptOptions.skills` intact and Pi renders it
 
 - Pi package path and version from `PI_CODING_AGENT_PACKAGE` / `PI_CODING_AGENT_VERSION`
 - Sandpiper package path from `SANDPIPER_CODING_AGENT_PACKAGE`
-- user profile content from `USER.md` in the agent directory resolved by Pi's `getAgentDir()`, when present
+- user profile content from `USER.md` in the agent directory, when present. The entry point resolves the agent directory with Pi's `getAgentDir()` and passes it to the system extension.
 - session-start VCS detection (`jj`, `git`, or `none`)
 - the first-prompt credential snapshot, after the GitHub activation gate and 1Password startup. If the GitHub identity changes later, Sandpiper sends a model-visible system notification without changing this snapshot.
 
@@ -244,8 +244,7 @@ Custom providers, such as `pi-claude-code-cli-provider`, receive a `TranscriptCo
 ## Diagnostics
 
 - `sandpiper-system-prompt` (`packages/cli/system_prompt_diagnostic.ts`) runs one turn against an in-process capture provider and prints the first request's system prompt: the prompt Pi sends, including Pi's sections, with no credentials, network, or provider request. `--json` adds source metadata and [editable spans](#editable-spans). It loads Pi's `tool_search` as a built-in extension, as Pi's CLI does, so the output shows the `<deferred_tools>` block. It does not load Pi's other built-in extensions (MCP, codemode, and llama.cpp), so `<mcp_servers>` never appears in its output. It decides project trust the way a Pi session that cannot prompt does: `--approve` or `--no-approve` first, then a saved decision. With neither, a project without trust-requiring resources is trusted, and one with them is trusted only when `defaultProjectTrust` is `always`. It runs no `project_trust` extension handlers.
-- When the system extension is created with dump mode enabled, or when `SANDPIPER_DUMP_SYSTEM_PROMPT=1`, a `context_with_system` hook prints the same request-time prompt and shuts the session down.
-- The prompt is expected to stay the same for a whole session, so the system extension compares each prompt it renders with the session's first. When they differ, it warns "unexpected system prompt change!" with `ctx.ui.notify` and appends a unified diff to `<home directory>/<timestamp>-CHANGED-SYSPROMPT.diff`.
+- The prompt is expected to stay the same for a whole session, so the system extension compares each prompt it renders with the session's first. When they differ, it warns "unexpected system prompt change!" with `ctx.ui.notify`. If the entry point gives it a diff directory, it also appends a unified diff to `<directory>/<timestamp>-CHANGED-SYSPROMPT.diff` and names that file in the warning. `sandpiper` gives `$HOME`. `sandpiper-system-prompt` gives no directory, so it writes no diff.
 
 ### Prompt editor
 

@@ -102,7 +102,7 @@
               "level": "error",
               "options": {
                 "deniedGlobals": {
-                  "process": "Unit tests use a fake Host or the test sandbox, not the real process.",
+                  "process": "Unit tests use a fake Host, not the real process.",
                   "Bun": "Unit tests do not use runtime APIs. Use a fake Host, or move the test to the contract or e2e lane."
                 }
               }
@@ -113,8 +113,8 @@
                 "paths": {
                   "node:child_process": "Unit tests do not start processes. Use a fake Host, or move the test to the contract or e2e lane.",
                   "child_process": "Unit tests do not start processes. Use a fake Host, or move the test to the contract or e2e lane.",
-                  "node:process": "Unit tests use a fake Host or the test sandbox, not the real process.",
-                  "process": "Unit tests use a fake Host or the test sandbox, not the real process."
+                  "node:process": "Unit tests use a fake Host, not the real process.",
+                  "process": "Unit tests use a fake Host, not the real process."
                 }
               }
             }
@@ -134,7 +134,6 @@
         "!extensions/chorus/chorus-runtime.ts",
         "!extensions/onepassword/index.ts",
         "!extensions/system/prompt-contributions.ts",
-        "!extensions/system/startup-hooks.ts",
         "!extensions/tattler/index.ts",
         "!extensions/tattler/tattler-identity.ts",
         "!extensions/tattler/tattler-ipc.ts",
@@ -182,7 +181,6 @@
     {
       "includes": [
         "**/*.test.ts",
-        "!extensions/system/prompt-ownership.test.ts",
         "!packages/cli/onepassword_bootstrap.test.ts"
       ],
       "plugins": ["./devtools/lint/no-console-spies.grit"]
@@ -244,10 +242,7 @@
       }
     },
     {
-      "includes": [
-        "extensions/system/skill-loading-tool.ts",
-        "packages/cli/system_prompt_diagnostic.ts"
-      ],
+      "includes": ["packages/cli/system_prompt_diagnostic.ts"],
       "linter": {
         "rules": {
           "style": {
@@ -280,7 +275,7 @@
         "extensions/github/identity.ts",
         "extensions/github/index.ts",
         "extensions/onepassword/startup.ts",
-        "extensions/system/extension-factories.ts",
+        "extensions/system/startup-hooks.ts",
         "extensions/tattler/index.ts",
         "extensions/tattler/tattler-identity.ts",
         "extensions/web-fetch/src/renderer-extensions.ts",
@@ -289,7 +284,8 @@
         "packages/cli/sandpiper_standalone.ts",
         "packages/cli/sandpiper_system_prompt.ts",
         "packages/cli/standalone_bootstrap.ts",
-        "packages/core/src/startup-prompt.ts"
+        "packages/core/src/startup-prompt.ts",
+        "packages/core/src/system-prompt.ts"
       ],
       "linter": {
         "rules": {
@@ -309,6 +305,7 @@
     {
       "includes": [
         "extensions/github/jj.ts",
+        "extensions/web-search/src/config-resolver.ts",
         "packages/cli/prompt_editor/page_assets.ts",
         "packages/cli/prompt_editor/session.ts",
         "packages/core/src/process-manager.ts"
@@ -350,44 +347,9 @@
       }
     },
     {
-      "includes": ["extensions/web-search/src/config-resolver.ts"],
-      "linter": {
-        "rules": {
-          "style": {
-            "noRestrictedGlobals": {
-              "level": "error",
-              "options": {
-                "deniedGlobals": {
-                  "Bun": "Production code runs on Node and Bun, so it does not use Bun APIs."
-                }
-              }
-            },
-            "noRestrictedImports": {
-              "level": "error",
-              "options": {
-                "paths": {
-                  "node:process": "Production code reaches the process through the Host port.",
-                  "process": "Production code reaches the process through the Host port.",
-                  "node:os": {
-                    "allowImportNames": ["constants"],
-                    "message": "Production code gets the home and temporary directories from the Host."
-                  },
-                  "os": {
-                    "allowImportNames": ["constants"],
-                    "message": "Production code gets the home and temporary directories from the Host."
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    {
       "includes": [
         "extensions/github/vcs.ts",
-        "extensions/tattler/tattler-runtime-dir.ts",
-        "packages/core/src/system-prompt.ts"
+        "extensions/tattler/tattler-runtime-dir.ts"
       ],
       "linter": {
         "rules": {
@@ -412,34 +374,6 @@
                     "importNames": ["getAgentDir"],
                     "message": "The composition root resolves the agent directory once and passes it on."
                   }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "includes": ["extensions/system/startup-hooks.ts"],
-      "linter": {
-        "rules": {
-          "style": {
-            "noRestrictedGlobals": {
-              "level": "error",
-              "options": {
-                "deniedGlobals": {
-                  "Bun": "Production code runs on Node and Bun, so it does not use Bun APIs."
-                }
-              }
-            },
-            "noRestrictedImports": {
-              "level": "error",
-              "options": {
-                "paths": {
-                  "node:child_process": "Production code starts processes through Host.run or Host.spawn.",
-                  "child_process": "Production code starts processes through Host.run or Host.spawn.",
-                  "node:process": "Production code reaches the process through the Host port.",
-                  "process": "Production code reaches the process through the Host port."
                 }
               }
             }
@@ -536,8 +470,8 @@
               "level": "error",
               "options": {
                 "paths": {
-                  "node:process": "Unit tests use a fake Host or the test sandbox, not the real process.",
-                  "process": "Unit tests use a fake Host or the test sandbox, not the real process."
+                  "node:process": "Unit tests use a fake Host, not the real process.",
+                  "process": "Unit tests use a fake Host, not the real process."
                 }
               }
             }

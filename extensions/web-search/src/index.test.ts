@@ -37,7 +37,7 @@ describe('web-search extension', () => {
       }),
     } as unknown as ExtensionAPI;
 
-    await init(pi);
+    await init(pi, { agentDir: '/unused-agent-dir' });
 
     expect(mocks.selectSearchAdapter).not.toHaveBeenCalled();
 
@@ -46,7 +46,11 @@ describe('web-search extension', () => {
     await registeredTool?.execute('call-2', { query: 'second' }, undefined, undefined, ctx);
 
     expect(mocks.selectSearchAdapter).toHaveBeenCalledTimes(1);
-    expect(mocks.selectSearchAdapter).toHaveBeenCalledWith({ cwd: '/project', projectTrusted: false });
+    expect(mocks.selectSearchAdapter).toHaveBeenCalledWith({
+      cwd: '/project',
+      projectTrusted: false,
+      agentDir: '/unused-agent-dir',
+    });
     expect(adapter.search).toHaveBeenCalledTimes(2);
   });
 });

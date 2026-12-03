@@ -4,12 +4,12 @@ import { registerBackgroundProcessLifecycleHooks } from './background-process-ho
 import { createBackgroundProcessOutputBuffer, registerBackgroundProcessTools } from './background-process-tools.js';
 import { registerClockHooks } from './clock.js';
 import { registerContextManagementHooks } from './context-management.js';
-import { registerSkillLoadingTool } from './skill-loading-tool.js';
+import { createSkillLoadingOperations, registerSkillLoadingTool } from './skill-loading-tool.js';
 import { registerTurnControlTool } from './turn-control-tool.js';
 
-export function createSkillLoadingExtension(): ExtensionFactory {
+export function createSkillLoadingExtension(agentDir: string): ExtensionFactory {
   return (pi: ExtensionAPI) => {
-    registerSkillLoadingTool(pi);
+    registerSkillLoadingTool(pi, createSkillLoadingOperations(agentDir));
   };
 }
 

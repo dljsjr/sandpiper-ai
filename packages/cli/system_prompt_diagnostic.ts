@@ -183,6 +183,9 @@ export async function renderSystemPrompt(
     // tools as it does there. The other built-ins (MCP, codemode, llama.cpp) are not loaded.
     { name: 'tool-search', factory: createToolSearchExtension(), replaceable: true, builtin: true },
     ...createSandpiperExtensionFactories({
+      agentDir,
+      // One render sends one prompt, so the warning about a prompt that changed mid-session cannot fire.
+      promptChangeDiffDir: undefined,
       systemPromptDiagnostic: {
         commandName: DIAGNOSTIC_COMMAND,
         onPrompt: (_prompt, sources) => {

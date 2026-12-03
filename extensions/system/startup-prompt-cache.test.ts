@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -13,14 +13,9 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type IdentityFlagApplications, registerStartupPromptHooks } from './startup-hooks.js';
 
-const mockGetAgentDir = vi.hoisted(() => vi.fn());
 const templateDir = vi.hoisted((): { current?: string } => ({}));
 const shippedTemplateDir = join(dirname(fileURLToPath(import.meta.url)), '../../packages/core/system-prompt');
 
-vi.mock('@earendil-works/pi-coding-agent', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@earendil-works/pi-coding-agent')>()),
-  getAgentDir: mockGetAgentDir,
-}));
 vi.mock('node:child_process', async (importOriginal) => ({
   ...(await importOriginal<typeof import('node:child_process')>()),
   execFileSync: vi.fn(),
@@ -42,7 +37,12 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return { ...actual, stat: vi.fn(actual.stat), readFile: vi.fn(actual.readFile) };
 });
 
-function createPromptSession(cwd: string, identity?: string, mode: 'tui' | 'print' | 'json' = 'tui') {
+function createPromptSession(
+  cwd: string,
+  identity?: string,
+  mode: 'tui' | 'print' | 'json' = 'tui',
+  promptChangeDiffDir?: string,
+) {
   type Handler = (...args: readonly unknown[]) => unknown;
   const handlers = new Map<string, Handler>();
   const notify = vi.fn();
@@ -83,7 +83,7 @@ function createPromptSession(cwd: string, identity?: string, mode: 'tui' | 'prin
       sessionManager = nextSession;
       if (reason === 'startup') applications = { bySession: new Map() };
       handlers.clear();
-      registerStartupPromptHooks(pi, undefined, undefined, applications);
+      registerStartupPromptHooks(pi, { agentDir: cwd, promptChangeDiffDir, applications });
       return handlers.get('session_start')?.({ type: 'session_start', reason }, ctx);
     },
     build: async (options: Partial<BuildSystemPromptOptions> = {}) => {
@@ -107,7 +107,6 @@ describe('session-scoped startup prompt inputs', () => {
 
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), 'sandpiper-prompt-cache-'));
-    mockGetAgentDir.mockReturnValue(root);
     vi.mocked(execFileSync).mockReset();
     vi.mocked(appendFileSync).mockClear();
   });
@@ -479,15 +478,19 @@ describe('session-scoped startup prompt inputs', () => {
 
   it('still rebuilds from Pi options and reports changes against the first prompt of the session', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(123);
-    const session = createPromptSession(root);
+    const diffDir = join(root, 'diffs');
+    const session = createPromptSession(root, undefined, 'tui', diffDir);
     await session.start('startup');
     const first = await session.build({ appendSystemPrompt: 'First Pi append' });
     const second = await session.build({ appendSystemPrompt: 'Changed Pi append' });
     expect(second).not.toBe(first);
     expect(second).toContain('Changed Pi append');
-    expect(session.notify).toHaveBeenCalledWith(expect.stringContaining('CHANGED-SYSPROMPT.diff'), 'warning');
+    expect(session.notify).toHaveBeenCalledWith(
+      expect.stringContaining(join(diffDir, '123-CHANGED-SYSPROMPT.diff')),
+      'warning',
+    );
     expect(appendFileSync).toHaveBeenCalledWith(
-      join(homedir(), '123-CHANGED-SYSPROMPT.diff'),
+      join(diffDir, '123-CHANGED-SYSPROMPT.diff'),
       expect.stringContaining('-<content>First Pi append</content>'),
       { encoding: 'utf8' },
     );
@@ -498,5 +501,15 @@ describe('session-scoped startup prompt inputs', () => {
       expect.stringContaining('-<content>First Pi append</content>'),
       { encoding: 'utf8' },
     );
+  });
+
+  it('warns about a prompt change without writing a diff when it has no diff directory', async () => {
+    const session = createPromptSession(root);
+    await session.start('startup');
+    await session.build({ appendSystemPrompt: 'First Pi append' });
+
+    expect(await session.build({ appendSystemPrompt: 'Changed Pi append' })).toContain('Changed Pi append');
+    expect(session.notify).toHaveBeenCalledWith(expect.not.stringContaining('CHANGED-SYSPROMPT'), 'warning');
+    expect(appendFileSync).not.toHaveBeenCalled();
   });
 });

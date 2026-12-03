@@ -10,7 +10,7 @@ import type {
   Theme,
   ToolDefinition,
 } from '@earendil-works/pi-coding-agent';
-import { getAgentDir, keyHint, parseFrontmatter } from '@earendil-works/pi-coding-agent';
+import { keyHint, parseFrontmatter } from '@earendil-works/pi-coding-agent';
 import { Text } from '@earendil-works/pi-tui';
 import { Type } from 'typebox';
 
@@ -104,16 +104,16 @@ export interface SkillLoadingToolOperations {
   readonly recordSkillActivation?: (event: SkillActivationEvent) => Promise<void> | void;
 }
 
-const defaultOperations: SkillLoadingToolOperations = {
-  readFile: (path) => readFile(path, 'utf-8'),
-  readDir: (path) => readdir(path, { withFileTypes: true }) as Promise<readonly Dirent[]>,
-  recordSkillActivation: recordSkillActivationCount,
-};
+export function createSkillLoadingOperations(agentDir: string): SkillLoadingToolOperations {
+  const dbPath = join(agentDir, 'skill_metrics.sqlite3');
+  return {
+    readFile: (path) => readFile(path, 'utf-8'),
+    readDir: (path) => readdir(path, { withFileTypes: true }) as Promise<readonly Dirent[]>,
+    recordSkillActivation: (event) => recordSkillActivationCount(event, dbPath),
+  };
+}
 
-export function recordSkillActivationCount(
-  event: SkillActivationEvent,
-  dbPath = join(getAgentDir(), 'skill_metrics.sqlite3'),
-): void {
+export function recordSkillActivationCount(event: SkillActivationEvent, dbPath: string): void {
   mkdirSync(dirname(dbPath), { recursive: true });
 
   const database = new DatabaseSync(dbPath);
@@ -653,7 +653,7 @@ async function executeFilesystemSkillTool(
 export async function executeSkillTool(
   pi: Pick<ExtensionAPI, 'getCommands'>,
   params: SkillToolParams,
-  operations: SkillLoadingToolOperations = defaultOperations,
+  operations: SkillLoadingToolOperations,
 ): Promise<AgentToolResult<SkillToolDetails>> {
   const source = params.source ?? 'catalog';
   const result =
@@ -667,7 +667,7 @@ export async function executeSkillTool(
 
 export function registerSkillLoadingTool(
   pi: Pick<ExtensionAPI, 'getCommands' | 'registerTool'>,
-  operations: SkillLoadingToolOperations = defaultOperations,
+  operations: SkillLoadingToolOperations,
 ): void {
   const parameters = Type.Object({
     source: Type.Optional(

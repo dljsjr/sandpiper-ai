@@ -1,6 +1,6 @@
 # Test-suite overhaul: work plan
 
-Status: agreed by the maintainer on 2026-12-02. Phase 1 in progress. Task: AGENT-347. Requirements: [prd.md](prd.md). Design: [sdd.md](sdd.md).
+Status: agreed by the maintainer on 2026-12-02. Phase 1 complete on 2026-12-03. Task: AGENT-347. Requirements: [prd.md](prd.md). Design: [sdd.md](sdd.md).
 
 ## Baseline
 
@@ -233,7 +233,7 @@ None. The maintainer answered the runtime question on 2026-12-02 (SDD D12).
 
 ### Phase 1 (AGENT-348)
 
-Built on 2026-12-02 as five jj changes: `zxknzyuv`, `zroyuttx`, `mypktpxx`, `qmqqrlsm`, `mrrktppx`. A reviewer agent approved after two rounds. `bun check` is clean, and `bun run test` passes: 106 files and 1051 tests on Bun, then 5 files and 56 tests of the contract lane on Node. A unit test that imports `node:child_process` fails `bun check`.
+Accepted by the maintainer on 2026-12-03, with the new testing guidance. Built on 2026-12-02 and 2026-12-03 as six jj changes: `zxknzyuv`, `zroyuttx`, `mypktpxx`, `qmqqrlsm`, `mrrktppx`, and the follow-up `lxzluovr`. A reviewer agent approved after two rounds. `bun check` is clean, and `bun run test` passes: 106 files and 1051 tests on Bun, then 5 files and 56 tests of the contract lane on Node. A unit test that imports `node:child_process` fails `bun check`.
 
 A follow-up change removed the global environment sandbox (see "Differences from the plan"). After it, `bun run test` passes with 105 files and 1048 tests on Bun. The unit lane has 87 files and 923 of these tests. The contract lane then passes on Node with the same 5 files and 56 tests. The table below shows the numbers from before the follow-up.
 
@@ -252,10 +252,10 @@ Phase 1 moved files between lanes. It did not change the counts of files that st
 
 Differences from the plan:
 
-- The lane timeouts replace the area timeouts (5 s unit, 15 s contract, 30 s end-to-end). The maintainer has not confirmed this yet.
+- The lane timeouts replace the area timeouts (5 s unit, 15 s contract, 30 s end-to-end). The maintainer accepted this on 2026-12-03.
 - `identity-resume.e2e.test.ts` now runs with the 30 s end-to-end timeout, so AGENT-346 does not show until Phase 2 moves the file to the unit lane.
 - Phase 1 first built a Vitest global setup that cleaned the environment and pointed `HOME` and the agent directory at a temporary directory. The maintainer rejected it (SDD D13), and a follow-up change removed it. The test scripts set the Git and jj configuration variables again, as they did before Phase 1.
-- The follow-up change also did Phase 2 work: the startup hooks take the agent directory and the directory for the prompt change diff as parameters. `sandpiper` passes Pi's agent directory and `$HOME`. `sandpiper-system-prompt` passes its agent directory and no diff directory, so it writes no diff.
+- The follow-up change also did Phase 2 and Phase 3 work. The startup hooks take the agent directory and the directory for the prompt change diff as parameters. The skill tool writes its metrics to the agent directory it is given, and web-search reads its settings from the agent directory it is given. `sandpiper` passes Pi's agent directory and `$HOME`. `sandpiper-system-prompt` passes its agent directory and no diff directory, so it writes no diff. No unit test now reads or writes the real agent directory through these modules.
 - The follow-up change removed the environment variable that made Sandpiper dump its system prompt to stderr and to a file in the home directory, then exit. `sandpiper-system-prompt` replaces it.
 - The gate denies the `Bun` global in production code, because the CLI must run on Node.
 - Mixed files stay in the unit lane. "Unit-lane exceptions" lists them.

@@ -155,7 +155,7 @@ If a contribution block is correctly assembled in `before_agent_start`, it is vi
 For verification, use:
 
 - `YAAMS_BOOTSTRAP_DEBUG_FILE` — pi-yaams writes the computed block (or skip reason) to this file
-- `SANDPIPER_DUMP_SYSTEM_PROMPT` — Sandpiper dumps the final assembled prompt and exits
+- `sandpiper-system-prompt` — prints the prompt Sandpiper sends, contributions included, without a provider request
 - A `before_provider_request` hook that captures the actual provider payload — this is the strongest proof, since it shows the exact bytes sent to the model
 
 ### Turns started by extensions

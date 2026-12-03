@@ -11,7 +11,8 @@ import { registerStartupPromptHooks } from './startup-hooks.js';
 
 const SANDPIPER_PROMPT_START = '<system_prompt>';
 
-const sandpiperPromptExtension: ExtensionFactory = (pi) => registerStartupPromptHooks(pi);
+const sandpiperPromptExtension: ExtensionFactory = (pi) =>
+  registerStartupPromptHooks(pi, { agentDir: join(root, 'agent'), promptChangeDiffDir: undefined });
 
 let root: string;
 let open: PromptRecordingSession[] = [];
@@ -60,7 +61,6 @@ afterEach(() => {
   for (const recording of open) recording.dispose();
   open = [];
   vi.unstubAllEnvs();
-  vi.restoreAllMocks();
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -300,21 +300,5 @@ describe("Pi's tools and rules sections under the Sandpiper prompt", () => {
     expect(section(last?.systemPrompt ?? '', 'tools')).not.toContain('- write:');
     expect(getCurrentTools(last?.messages ?? []).map((tool) => tool.name)).not.toContain('write');
     expect(isSandpiperPrompt(last?.systemPrompt ?? '')).toBe(true);
-  });
-});
-
-describe('SANDPIPER_DUMP_SYSTEM_PROMPT', () => {
-  it('dumps the prompt the provider receives, including the sections Pi adds', async () => {
-    const dumped: string[] = [];
-    vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
-      dumped.push(args.map(String).join(' '));
-    });
-    vi.spyOn(process, 'exit').mockImplementation(() => undefined as never);
-    const recording = await startSession({ extensions: [(pi) => registerStartupPromptHooks(pi, true)] });
-
-    await recording.prompt('hello');
-
-    expect(dumped).toEqual([`system prompt:\n ${recording.requests[0]?.systemPrompt}`]);
-    expect(dumped[0]).toContain(`<cwd>\n${join(root, 'project')}\n</cwd>`);
   });
 });

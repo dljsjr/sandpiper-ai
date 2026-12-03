@@ -25,17 +25,18 @@ function inlineExtension(name: string, factory: ExtensionFactory): InlineExtensi
 }
 
 export interface NeutralCapabilityExtensionOptions {
+  readonly agentDir: string;
   readonly diagnostic?: boolean;
   readonly credentialPromptSources?: CredentialPromptSources;
 }
 
 export function createNeutralCapabilityExtensionFactories(
-  options: NeutralCapabilityExtensionOptions = {},
+  options: NeutralCapabilityExtensionOptions,
 ): readonly InlineExtension[] {
   return [
     inlineExtension('onepassword', createOnePasswordExtension(options)),
     inlineExtension('github', createGitHubExtension(options)),
-    inlineExtension('skill-loading', createSkillLoadingExtension()),
+    inlineExtension('skill-loading', createSkillLoadingExtension(options.agentDir)),
     inlineExtension('turn-control', createTurnControlExtension()),
     inlineExtension('context-management', createContextManagementExtension()),
     inlineExtension('clock', createClockExtension()),
@@ -43,25 +44,26 @@ export function createNeutralCapabilityExtensionFactories(
     inlineExtension('web-fetch', webFetchExtension),
     inlineExtension('web-fetch-lightpanda', lightpandaRendererExtension),
     inlineExtension('web-fetch-obscura', obscuraRendererExtension),
-    inlineExtension('web-search', webSearchExtension),
+    inlineExtension('web-search', (pi) => webSearchExtension(pi, { agentDir: options.agentDir })),
     inlineExtension('autotoon', autotoonExtension),
     inlineExtension('tattler', tattlerExtension),
   ];
 }
 
 function createSandpiperIdentityExtensionFactories(
-  options: SandpiperIdentityExtensionOptions = {},
+  options: SandpiperIdentityExtensionOptions,
 ): readonly InlineExtension[] {
   return [inlineExtension('sandpiper-core', createSandpiperIdentityExtension(options))];
 }
 
 export function createSandpiperExtensionFactories(
-  identityOptions: SandpiperIdentityExtensionOptions = {},
+  identityOptions: SandpiperIdentityExtensionOptions,
 ): InlineExtension[] {
   const credentialPromptSources: CredentialPromptSources = {};
   return [
     ...createSandpiperIdentityExtensionFactories({ ...identityOptions, credentialPromptSources }),
     ...createNeutralCapabilityExtensionFactories({
+      agentDir: identityOptions.agentDir,
       diagnostic: identityOptions.systemPromptDiagnostic !== undefined,
       credentialPromptSources,
     }),

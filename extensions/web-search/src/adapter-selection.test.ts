@@ -18,7 +18,7 @@ import { ParallelMcpSearchAdapter } from './parallel-adapter.js';
 
 const mockReadSettings = vi.mocked(readSettingsKey);
 const savedEnvKey = process.env.BRAVE_API_KEY;
-const context = { cwd: '/unused', projectTrusted: true };
+const context = { cwd: '/unused', projectTrusted: true, agentDir: '/unused-agent-dir' };
 
 beforeEach(() => {
   mockReadSettings.mockReset();

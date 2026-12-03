@@ -118,7 +118,7 @@ const CASES: readonly PromptCase[] = [
 ];
 
 async function renderPrompt({ options, promptOptions }: PromptCase): Promise<string> {
-  const { text } = await buildSandpiperSystemPrompt(
+  const { text } = buildSandpiperSystemPrompt(
     { platform: 'darwin', sessionStartDate: '2026-09-08', ...options },
     promptOptions,
   );

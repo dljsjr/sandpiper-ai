@@ -59,7 +59,7 @@ describe('system prompt source map', () => {
       skills: [{ name: 'jj', description: 'Jujutsu', filePath: '/skills/jj/SKILL.md' }],
     };
 
-    const { text, spans } = await buildSandpiperSystemPrompt(options, promptOptions);
+    const { text, spans } = buildSandpiperSystemPrompt(options, promptOptions);
 
     expect(verifyEditableSpans(text, spans)).toEqual(spans);
     expect(uncovered(text, spans)).toEqual([
@@ -109,7 +109,7 @@ describe('system prompt source map', () => {
   it('maps credential section prose to the templates without mapping the bot name', async () => {
     const templates = loadSystemPromptTemplates();
     const botName = 'fixture-app[bot]';
-    const { text, spans } = await buildSandpiperSystemPrompt(
+    const { text, spans } = buildSandpiperSystemPrompt(
       { templates, credentials: { githubBotName: botName, onePasswordEnvironmentLoaded: true } },
       {},
     );
@@ -124,8 +124,8 @@ describe('system prompt source map', () => {
     const identity = '<identity>from file</identity>\n';
     writeFileSync(identityPath, identity);
 
-    const fromFile = await buildSandpiperSystemPrompt({ identityOverride: identity, identityPath }, {});
-    const raw = await buildSandpiperSystemPrompt({ identityOverride: identity }, {});
+    const fromFile = buildSandpiperSystemPrompt({ identityOverride: identity, identityPath }, {});
+    const raw = buildSandpiperSystemPrompt({ identityOverride: identity }, {});
 
     expect(verifyEditableSpans(fromFile.text, fromFile.spans)).toContainEqual({
       start: '<system_prompt>'.length,
@@ -143,11 +143,11 @@ describe('system prompt source map', () => {
     writeFileSync(appendPath, 'From file\n');
     const appendSystemPromptParts = [{ content: 'From file\n', path: appendPath }, { content: '<raw>text</raw>' }];
 
-    const mapped = await buildSandpiperSystemPrompt(
+    const mapped = buildSandpiperSystemPrompt(
       { ...RENDER_DEFAULTS, appendSystemPromptParts },
       { appendSystemPrompt: 'From file\n\n\n<raw>text</raw>' },
     );
-    const mismatched = await buildSandpiperSystemPrompt(
+    const mismatched = buildSandpiperSystemPrompt(
       { ...RENDER_DEFAULTS, appendSystemPromptParts },
       { appendSystemPrompt: 'Something else' },
     );
@@ -174,7 +174,7 @@ describe('system prompt source map', () => {
       readFileSync(identityPath, 'utf-8').replace('an expert software engineer', 'an edited engineer'),
     );
 
-    const { text, spans } = await buildSandpiperSystemPrompt(
+    const { text, spans } = buildSandpiperSystemPrompt(
       { ...RENDER_DEFAULTS, templates: loadSystemPromptTemplates(templateDir) },
       {},
     );
@@ -183,16 +183,16 @@ describe('system prompt source map', () => {
     expect(verifyEditableSpans(text, spans).filter((span) => span.path === identityPath)).toHaveLength(1);
   });
 
-  it('fails loudly on a placeholder no section provides', async () => {
+  it('fails loudly on a placeholder no section provides', () => {
     const templateDir = join(root, 'templates');
     cpSync(dirname(loadSystemPromptTemplates().system_prompt.path), templateDir, { recursive: true });
     writeFileSync(join(templateDir, 'harness_docs.md'), 'Pi version: {{piVersoin}}\n');
 
-    await expect(
+    expect(() =>
       buildSandpiperSystemPrompt(
         { ...RENDER_DEFAULTS, piCodingAgentPackage: '/opt/pi', templates: loadSystemPromptTemplates(templateDir) },
         {},
       ),
-    ).rejects.toThrow('harness_docs.md: unknown placeholder {{piVersoin}}');
+    ).toThrow('harness_docs.md: unknown placeholder {{piVersoin}}');
   });
 });

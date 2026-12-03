@@ -3,17 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ExtensionAPI, ExtensionToolContext } from '@earendil-works/pi-coding-agent';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import init from './index.js';
 import type { WebSearchToolInput, WebSearchToolResult } from './tool-operation.js';
 import type { SearchAdapter } from './types.js';
-
-const mocks = vi.hoisted(() => ({ agentDir: '' }));
-
-vi.mock('@earendil-works/pi-coding-agent', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@earendil-works/pi-coding-agent')>()),
-  getAgentDir: () => mocks.agentDir,
-}));
-
-import init from './index.js';
 
 interface RegisteredWebSearchTool {
   execute(
@@ -27,13 +19,14 @@ interface RegisteredWebSearchTool {
 
 let root: string;
 let cwd: string;
+let agentDir: string;
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'web-search-trust-'));
   cwd = join(root, 'project');
-  mocks.agentDir = join(root, 'agent');
+  agentDir = join(root, 'agent');
   mkdirSync(join(cwd, '.sandpiper'), { recursive: true });
-  mkdirSync(mocks.agentDir);
+  mkdirSync(agentDir);
   vi.stubEnv('BRAVE_API_KEY', '');
   vi.spyOn(process, 'cwd').mockReturnValue(cwd);
 });
@@ -55,7 +48,7 @@ async function runSearch(trusted: boolean) {
     content: [],
     details: { query: 'test', provider: adapter.name, resultCount: 0 },
   }));
-  await init(pi, { executeWebSearchTool: execute });
+  await init(pi, { agentDir, executeWebSearchTool: execute });
   const ctx = { cwd, isProjectTrusted: () => trusted } as ExtensionToolContext;
   await tool?.execute('call', { query: 'test' }, undefined, undefined, ctx);
   return execute;
@@ -91,7 +84,7 @@ describe('web-search project trust', () => {
     const projectMarker = join(root, 'project-command-ran');
     const agentMarker = join(root, 'agent-command-ran');
     writeKey(join(cwd, '.sandpiper'), `!printf ran > '${projectMarker}'; printf project-key`);
-    writeKey(mocks.agentDir, `!printf ran > '${agentMarker}'; printf agent-key`);
+    writeKey(agentDir, `!printf ran > '${agentMarker}'; printf agent-key`);
 
     const execute = await runSearch(false);
 
@@ -105,7 +98,7 @@ describe('web-search project trust', () => {
     const settingsMarker = join(root, 'settings-command-ran');
     vi.stubEnv('BRAVE_API_KEY', `!printf ran > '${envMarker}'; printf env-key`);
     writeKey(join(cwd, '.sandpiper'), `!printf ran > '${settingsMarker}'; printf project-key`);
-    writeKey(mocks.agentDir, `!printf ran > '${settingsMarker}'; printf agent-key`);
+    writeKey(agentDir, `!printf ran > '${settingsMarker}'; printf agent-key`);
 
     const execute = await runSearch(false);
 

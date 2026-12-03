@@ -1,3 +1,5 @@
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -7,6 +9,8 @@ import {
   createSkillLoadingExtension,
   createTurnControlExtension,
 } from './extension-factories.js';
+
+const agentDir = join(tmpdir(), 'sandpiper-extension-factories-agent');
 
 function createExtensionCapture(): {
   readonly pi: Pick<
@@ -55,7 +59,7 @@ function createExtensionCapture(): {
 describe('system extension factory split', () => {
   it('registers each neutral capability as an independent extension', () => {
     const skillLoading = createExtensionCapture();
-    createSkillLoadingExtension()(skillLoading.pi as ExtensionAPI);
+    createSkillLoadingExtension('/unused-agent-dir')(skillLoading.pi as ExtensionAPI);
     expect(skillLoading.tools).toEqual(['skill']);
     expect(skillLoading.events).toEqual([]);
 
@@ -87,6 +91,8 @@ describe('system extension factory split', () => {
     const { pi, commands } = createExtensionCapture();
 
     createSandpiperIdentityExtension({
+      agentDir,
+      promptChangeDiffDir: undefined,
       systemPromptDiagnostic: {
         commandName: '__sandpiper-system-prompt',
         onPrompt: vi.fn(),
@@ -99,7 +105,7 @@ describe('system extension factory split', () => {
   it('registers Sandpiper identity behavior separately from neutral tools', () => {
     const { pi, commands, events, flags, tools } = createExtensionCapture();
 
-    createSandpiperIdentityExtension({ dumpSystemPrompt: false })(pi as ExtensionAPI);
+    createSandpiperIdentityExtension({ agentDir, promptChangeDiffDir: undefined })(pi as ExtensionAPI);
 
     expect(tools).toEqual([]);
     expect(commands).toEqual([]);

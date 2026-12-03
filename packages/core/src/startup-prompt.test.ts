@@ -4,7 +4,7 @@ import { loadSystemPromptTemplates } from './system-prompt.js';
 
 function createDependencies(overrides: Partial<StartupPromptDependencies> = {}): StartupPromptDependencies {
   return {
-    buildSystemPrompt: vi.fn(async (options) => ({ text: JSON.stringify(options), spans: [] })),
+    buildSystemPrompt: vi.fn((options) => ({ text: JSON.stringify(options), spans: [] })),
     detectVersionControl: vi.fn(() => ({ system: 'none' as const, detection: 'session_start' as const })),
     env: {
       PI_CODING_AGENT_PACKAGE: '/pi/package',
@@ -20,7 +20,7 @@ function createDependencies(overrides: Partial<StartupPromptDependencies> = {}):
 
 describe('startup prompt operations', () => {
   it('returns undefined for custom prompts', async () => {
-    const prompt = await buildSandpiperStartupPrompt(
+    const prompt = buildSandpiperStartupPrompt(
       { cwd: '/repo', systemPromptOptions: { cwd: '/repo', customPrompt: 'custom' } },
       createDependencies(),
     );
@@ -38,7 +38,7 @@ describe('startup prompt operations', () => {
       fileExists: vi.fn(() => true),
     });
 
-    const prompt = await buildSandpiperStartupPrompt(
+    const prompt = buildSandpiperStartupPrompt(
       {
         agentDir: '/agent',
         cwd: '/repo',
@@ -61,7 +61,7 @@ describe('startup prompt operations', () => {
 
   it('builds from supplied session inputs without detecting VCS or reading even an empty profile again', async () => {
     const dependencies = createDependencies();
-    const prompt = await buildSandpiperStartupPrompt(
+    const prompt = buildSandpiperStartupPrompt(
       {
         agentDir: '/agent',
         cwd: '/repo',
@@ -83,7 +83,7 @@ describe('startup prompt operations', () => {
       readUserProfile: vi.fn(() => '# User\nLikes plans'),
     });
 
-    const prompt = await buildSandpiperStartupPrompt(
+    const prompt = buildSandpiperStartupPrompt(
       { agentDir: '/agent', cwd: '/repo', systemPromptOptions: { cwd: '/repo' } },
       dependencies,
     );
@@ -100,7 +100,7 @@ describe('startup prompt operations', () => {
     const templates = loadSystemPromptTemplates();
     const dependencies = createDependencies();
 
-    await buildSandpiperStartupPrompt(
+    buildSandpiperStartupPrompt(
       {
         cwd: '/repo',
         systemPromptOptions: { cwd: '/repo' },

@@ -72,7 +72,7 @@ describe('standalone Sandpiper resource discovery', () => {
         additionalSkillPaths: [customSkills],
         additionalPromptTemplatePaths: [customPrompts],
         additionalThemePaths: [customThemes],
-        extensionFactories: [...createNeutralCapabilityExtensionFactories()],
+        extensionFactories: [...createNeutralCapabilityExtensionFactories({ agentDir })],
         noExtensions: true,
         noSkills: true,
         noPromptTemplates: false,
