@@ -1,6 +1,6 @@
 # Test-suite overhaul: work plan
 
-Status: agreed by the maintainer on 2026-12-02. Phases 1, 2 and 3 complete on 2026-12-03. Phase 4 implemented and verified on 2026-12-03. Task: AGENT-347. Requirements: [prd.md](prd.md). Design: [sdd.md](sdd.md).
+Status: agreed by the maintainer on 2026-12-02. Phases 1 to 4 complete on 2026-12-03. Task: AGENT-347. Requirements: [prd.md](prd.md). Design: [sdd.md](sdd.md).
 
 ## Baseline
 
@@ -378,6 +378,8 @@ The GitHub lifecycle cases check that notifications do not disclose private file
 After the fixes, `bun check` passed with no warnings. `bun run test` passed 120 files and 1,068 tests on Bun in 28.48 s, including four expected failures. Node passed 11 files and 88 contract tests in 1.44 s. The marker run passed 96 unit files and 947 tests in 4.18 s, with no changes across 9,146 paths.
 
 ### Phase 4 integration with the Pi 1.8.0 upgrade (AGENT-355)
+
+The maintainer accepted Phase 4 and the Pi 1.8.0 upgrade on 2026-12-03.
 
 A reviewer agent approved Phase 4 after two rounds. The first round found that the split of the GitHub identity tests had dropped the check that failure notices do not leak secret or raw content. The check is back, and four leak mutations each fail it. The review also added tests for five startup behaviours that no test pinned, kept Pi's subcommands ahead of Sandpiper's `--version`, and made the sandbox fail loudly when nested sandboxes close out of order.
 
