@@ -1,5 +1,10 @@
 import { StringEnum } from '@earendil-works/pi-ai';
-import { type ExtensionAPI, formatSize, OutputAccumulator } from '@earendil-works/pi-coding-agent';
+import {
+  type AgentToolResult,
+  type ExtensionAPI,
+  formatSize,
+  OutputAccumulator,
+} from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
 import {
   checkBackgroundProcess,
@@ -18,6 +23,8 @@ import {
   SystemNotificationSourceType,
   sendSystemNotification,
 } from '../../packages/core/src/system-notification.js';
+
+import { type BackgroundProcessOutcome, renderBackgroundProcessOutcome } from './background-process-outcome.js';
 
 const BACKGROUND_PROCESS_COMPLETION_INSTRUCTIONS =
   'A background process started with start_background_process completed. Use check_background_process if you need its final output before continuing.';
@@ -61,6 +68,18 @@ export function formatStreamOutput(label: string, output: ProcessOutput): string
         ? ` Full output: ${file.path}`
         : ` Could not save the full output: ${file.error}`;
   return `${header}\n\n[Showing lines ${output.totalLines - shownLines + 1}-${output.totalLines} of ${output.totalLines}.${fullOutput}]`;
+}
+
+function toolFailure(outcome: BackgroundProcessOutcome) {
+  return {
+    content: [{ type: 'text' as const, text: renderBackgroundProcessOutcome(outcome) }],
+    details: outcome,
+    isError: true,
+  };
+}
+
+function notFound(id: string) {
+  return toolFailure({ domain: 'background-process', kind: 'not-found', level: 'error', id });
 }
 
 export function registerBackgroundProcessTools(pi: ExtensionAPI, processManager: ProcessManager): void {
@@ -111,11 +130,13 @@ export function registerBackgroundProcessTools(pi: ExtensionAPI, processManager:
       });
 
       if (!result.ok) {
-        return {
-          content: [{ type: 'text' as const, text: `Failed to start background process: ${result.error}` }],
-          details: { error: result.error },
-          isError: true,
-        };
+        return toolFailure({
+          domain: 'background-process',
+          kind: 'start-failed',
+          level: 'error',
+          id: params.id,
+          cause: result.error,
+        });
       }
 
       const managed = processManager.get(result.process.id);
@@ -166,7 +187,7 @@ export function registerBackgroundProcessTools(pi: ExtensionAPI, processManager:
         }),
       ),
     }),
-    async execute(_toolCallId, params) {
+    async execute(_toolCallId, params): Promise<AgentToolResult<ProcessInfo | BackgroundProcessOutcome>> {
       const result = await checkBackgroundProcess(processManager, {
         id: params.id,
         includeStdout: params.include_stdout,
@@ -175,13 +196,7 @@ export function registerBackgroundProcessTools(pi: ExtensionAPI, processManager:
         clearBuffer: params.clear_buffer,
       });
 
-      if (!result.found) {
-        return {
-          content: [{ type: 'text' as const, text: `No background process found with ID "${params.id}".` }],
-          details: { id: params.id, pid: undefined, running: false, exitCode: null, exitSignal: null },
-          isError: true,
-        };
-      }
+      if (!result.found) return notFound(result.id);
 
       const parts: string[] = [];
       const process = result.process;
@@ -223,25 +238,27 @@ export function registerBackgroundProcessTools(pi: ExtensionAPI, processManager:
         }),
       ),
     }),
-    async execute(_toolCallId, params) {
+    async execute(_toolCallId, params): Promise<AgentToolResult<ProcessInfo | BackgroundProcessOutcome>> {
       const signal = STOP_SIGNALS.find((name) => name === params.signal) ?? 'SIGTERM';
       const managed = processManager.get(params.id);
       if (managed?.running) stopRequested.add(managed);
       const result = await stopBackgroundProcess(processManager, { id: params.id, signal, timeoutMs: STOP_WAIT_MS });
 
-      if (!result.found) {
-        return {
-          content: [{ type: 'text' as const, text: `No background process found with ID "${params.id}".` }],
-          details: { id: params.id, pid: undefined, running: false, exitCode: null, exitSignal: null },
-          isError: true,
-        };
+      if (!result.found) return notFound(result.id);
+      if (!result.exited) {
+        return toolFailure({
+          domain: 'background-process',
+          kind: 'stop-timed-out',
+          level: 'error',
+          id: params.id,
+          signal,
+          timeoutMs: STOP_WAIT_MS,
+        });
       }
 
       const text = !result.wasRunning
         ? `Background process "${params.id}" had already exited (${describeExit(result.process)}).`
-        : result.exited
-          ? `Background process "${params.id}" stopped (${describeExit(result.process)}).`
-          : `Sent ${signal} to background process "${params.id}", but it is still running after ${STOP_WAIT_MS / 1000} seconds. Call stop_background_process again with signal SIGKILL to force it.`;
+        : `Background process "${params.id}" stopped (${describeExit(result.process)}).`;
       return { content: [{ type: 'text' as const, text }], details: result.process };
     },
   });

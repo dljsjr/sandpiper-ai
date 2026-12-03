@@ -14,7 +14,7 @@ const CHECK = 'check_background_process';
 const STOP = 'stop_background_process';
 const request = { id: 'dev-server', command: 'server', args: ['--dev'] };
 
-async function open(model: ReturnType<typeof createModelScript>) {
+async function open(model: ReturnType<typeof createModelScript>, { exitsOnSignal = true } = {}) {
   const box = await testSandbox();
   const fake = createTestHost({ env: { EXPORTED_TOKEN: 'fixture' } });
   const child = createTestChild(42);
@@ -22,7 +22,7 @@ async function open(model: ReturnType<typeof createModelScript>) {
     ...child.process,
     kill(signal) {
       const accepted = child.process.kill(signal);
-      queueMicrotask(() => child.close(null, signal));
+      if (exitsOnSignal) queueMicrotask(() => child.close(null, signal));
       return accepted;
     },
   });
@@ -96,11 +96,12 @@ it('reports duplicate starts and missing lookups as tool errors', async () => {
   expect(
     proc
       .toolResults()
-      .slice(2)
+      .slice(1)
       .map(({ result }) => result.details),
-  ).toEqual([
-    { id: 'missing', running: false, exitCode: null, exitSignal: null },
-    { id: 'missing', running: false, exitCode: null, exitSignal: null },
+  ).toMatchObject([
+    { domain: 'background-process', kind: 'start-failed', id: request.id, level: 'error' },
+    { domain: 'background-process', kind: 'not-found', id: 'missing', level: 'error' },
+    { domain: 'background-process', kind: 'not-found', id: 'missing', level: 'error' },
   ]);
 });
 
@@ -122,6 +123,34 @@ it('reports a requested stop itself without a second exit notification', async (
         (entry) => entry.type === 'custom_message' && entry.customType === SANDPIPER_SYSTEM_NOTIFICATION_CUSTOM_TYPE,
       ),
   ).toBe(false);
+});
+
+it('reports a stop timeout as a tool failure', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    const model = createModelScript(start, { toolCall: STOP, arguments: { id: request.id } }, { text: 'done' });
+    const { proc, child } = await open(model, { exitsOnSignal: false });
+    const turn = proc.prompt('run');
+    await vi.waitFor(() => expect(child.signals).toEqual(['SIGTERM']));
+    await vi.advanceTimersByTimeAsync(5_000);
+    await turn;
+    expect(proc.toolResults()[1]).toMatchObject({
+      isError: true,
+      result: {
+        details: {
+          domain: 'background-process',
+          kind: 'stop-timed-out',
+          level: 'error',
+          id: request.id,
+          signal: 'SIGTERM',
+          timeoutMs: 5_000,
+        },
+      },
+    });
+    child.close(null, 'SIGTERM');
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('kills the owned child on session shutdown', async () => {
