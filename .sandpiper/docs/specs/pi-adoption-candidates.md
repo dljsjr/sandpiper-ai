@@ -2,10 +2,10 @@
 
 - **Diátaxis mode**: Reference
 - **Status**: Ideas, not authorized tasks. Each needs Doug's go-ahead before it becomes a task.
-- **Checked against**: Pi 1.7.0 and the source tree on 2026-11-28.
+- **Checked against**: Pi 1.8.0 and the source tree on 2026-12-03.
 - **Related**: [Sandpiper system prompt architecture](sandpiper-system-prompt.md), [Pi system prompt sections](pi-prompt-sections.md)
 
-Pi features that Sandpiper could adopt but has not. They come from the Pi 1.0 migration and the Pi 1.5 update audit, both archived. Each entry gives the idea, its current state in the code, and what would make it worth doing.
+Pi features that Sandpiper could adopt but has not. They come from the archived Pi 1.0 migration and later Pi update audits. Each entry gives the idea, its current state in the code, and what would make it worth doing.
 
 When a candidate becomes a task, or is rejected, remove it from this list. After a Pi update, check each state again.
 
@@ -25,7 +25,7 @@ When a candidate becomes a task, or is rejected, remove it from this list. After
 
 **Idea**: declare `outputSchema` and return `structuredContent` from Sandpiper tools that return data, such as `web_search`, `web_fetch`, `check_background_process`, and `list_peers`.
 
-**State**: not adopted. No Sandpiper tool declares `outputSchema` or returns `structuredContent`. In Pi 1.7.0, a tool that declares `outputSchema` should always set `structuredContent`, and codemode scripts then receive it in place of the text content. AutoTOON already keeps a result's `structuredContent` when it rewrites the text (`extensions/autotoon/autotoon.ts`).
+**State**: not adopted. No Sandpiper tool declares `outputSchema` or returns `structuredContent`. A tool that declares `outputSchema` should always set `structuredContent`. Codemode scripts receive it in place of the text content. AutoTOON already keeps a result's `structuredContent` when it rewrites the text (`extensions/autotoon/autotoon.ts`).
 
 **Trigger**: a codemode script or another tool that needs to read a Sandpiper tool's result as data rather than parse its text.
 
@@ -33,7 +33,7 @@ When a candidate becomes a task, or is rejected, remove it from this list. After
 
 **Idea**: add `annotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) to Sandpiper tools.
 
-**State**: not adopted. No Sandpiper tool sets `annotations`. In Pi 1.7.0 they are unverified hints from the tool's author, with the meaning of MCP tool annotations. Permission extensions can use them to decide which calls to confirm.
+**State**: not adopted. No Sandpiper tool sets `annotations`. These are unverified hints from the tool's author, with the meaning of MCP tool annotations. Permission extensions can use them to decide which calls to confirm.
 
 **Trigger**: a permission or confirmation extension in use that reads the annotations.
 
@@ -41,7 +41,7 @@ When a candidate becomes a task, or is rejected, remove it from this list. After
 
 **Idea**: register `done` with `exposure: "model-only"`, so that the model can call it but codemode scripts cannot.
 
-**State**: not adopted. `extensions/system/turn-control-tool.ts` registers `done` with the default `direct` exposure, so a codemode script can call it. A call from a script returns to the script, so its `terminate` does not end the turn. Pi 1.7.0 offers `model-only`: declared to the model while active, never callable from other tools. The migration spec also named `tattler_receive`. That tool is now `deferred`, which excludes `model-only`, so it is no longer a candidate.
+**State**: not adopted. `extensions/system/turn-control-tool.ts` registers `done` with the default `direct` exposure, so a codemode script can call it. A call from a script returns to the script, so its `terminate` does not end the turn. Pi offers `model-only`: declared to the model while active, never callable from other tools. The migration spec also named `tattler_receive`. That tool is now `deferred`, which excludes `model-only`, so it is no longer a candidate.
 
 **Trigger**: codemode scripts calling `done` becomes a measured problem.
 
@@ -49,7 +49,7 @@ When a candidate becomes a task, or is rejected, remove it from this list. After
 
 **Idea**: in the `skill` and `web_fetch` result renderers, use the `keyText()` and `keyHint()` that Pi passes on the tool render context, instead of importing `keyHint` from `@earendil-works/pi-coding-agent`.
 
-**State**: not adopted. `formatExpandHint()` in `extensions/system/skill-loading-tool.ts` and `renderWebFetchResult()` in `extensions/web-fetch/src/tool-rendering.ts` import `keyHint`. Pi 1.7.0's `ToolRenderContext` extends `KeybindingHints`, and Pi's types tell extensions to use those functions: an import can resolve to another copy of Pi, which does not see the host's keybindings. The import works for Sandpiper's bundled extensions, which share Pi's module instance (an inference from the audit, not a test). `extensions/system/startup-header.ts` also imports the hint functions, but a header has no render context, so it is not part of this candidate.
+**State**: not adopted. `formatExpandHint()` in `extensions/system/skill-loading-tool.ts` and `renderWebFetchResult()` in `extensions/web-fetch/src/tool-rendering.ts` import `keyHint`. Pi's `ToolRenderContext` extends `KeybindingHints`, and Pi's types tell extensions to use those functions: an import can resolve to another copy of Pi, which does not see the host's keybindings. The import works for Sandpiper's bundled extensions, which share Pi's module instance (an inference from the audit, not a test). `extensions/system/startup-header.ts` also imports the hint functions, but a header has no render context, so it is not part of this candidate.
 
 **Trigger**: either extension loading with its own copy of Pi, for example as a separately installed Pi package, or the next change to either renderer.
 
@@ -57,10 +57,26 @@ When a candidate becomes a task, or is rejected, remove it from this list. After
 
 **Idea**: use the helpers that Pi 1.5.1 moved into `@earendil-works/pi-mcp`, such as `limitMcpContent()` and `MCP_OUTPUT_MAX_BYTES`, in `extensions/web-search/src/parallel-adapter.ts`.
 
-**State**: not adopted, and none fits the adapter today. It imports only `McpClient` and `StreamableHttpTransport` from `pi-mcp` 1.7.0.
+**State**: not adopted, and none fits the adapter today. It imports only `McpClient` and `StreamableHttpTransport` from `pi-mcp`.
 
 - `limitMcpContent()` cuts long model-facing MCP text in the middle. The adapter never passes MCP text to the model: it parses Parallel's JSON text into at most 20 rows and formats its own result, so cutting the raw text would break the parse.
 - `createMcpToolName()` and `validateMcpServerConfig()` serve registered MCP tools and configured servers. The adapter registers no MCP tools and reads no server configuration.
 - The authentication support serves servers that need sign-in. Parallel's search server is anonymous.
 
 **Trigger**: the adapter passing MCP content to the model, a second MCP-backed search provider, or a provider that needs sign-in.
+
+## Record model usage outside the session's messages
+
+**Idea**: use `pi.appendUsage(record)` when Sandpiper makes model calls of its own. Pi counts the usage in the footer and session statistics without adding it to the model context or the visible transcript.
+
+**State**: not adopted. Sandpiper's bundled extensions do not record usage with this API.
+
+**Trigger**: a Sandpiper feature that makes a model call whose usage is not already on a session message.
+
+## Check for a custom session directory in the harness
+
+**Idea**: use `SessionManager.getCustomSessionDir()` when a test needs to tell whether a session uses an explicit storage directory. It returns that directory, or `undefined` for the working directory's default storage. `getSessionDir()` instead returns the effective storage directory for a persisted session.
+
+**State**: not adopted. `devtools/testing/session-harness.ts` already passes its sandbox directory to `SessionManager.create()` and `SessionManager.open()`. Pi 1.8.0 uses the working directory's default for new sessions if a file is opened without a custom directory. The harness should keep passing its explicit directory.
+
+**Trigger**: a harness test or transition helper that needs to distinguish a custom directory from Pi's default.

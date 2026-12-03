@@ -241,21 +241,21 @@ index 3b2f9558ea44c0abfb73ec32ecd721c7950be976..d5f8dff13eb3a4d45217be81e9f6e399
  - \`await tools.<name>({ ...args })\` resolves to a string, or an object if the tool's declaration says so, and rejects with an Error on failure. A tool whose declaration returns an object resolves on failure too when it returned that object; check its fields. Calls still running when the script ends are cancelled.
  - Optional first line: \`// @options: {"max_output_tokens": 10000, "timeout_ms": 60000}\``;
 diff --git a/dist/extensions/mcp/runtime.js b/dist/extensions/mcp/runtime.js
-index bad9188620334cb89268bff888f8117d075d1660..813fb7529df28cd43719ffa003d7c01a9b7063e6 100644
+index 2041fff32a8634f18ea095cf613debbe4b92023e..02c3bdd7620726a6f3bae7bb6d6f3b4e68cfbf7e 100644
 --- a/dist/extensions/mcp/runtime.js
 +++ b/dist/extensions/mcp/runtime.js
-@@ -280,7 +280,8 @@ export class McpServerConnection {
-     async connectOnce() {
+@@ -310,7 +310,8 @@ export class McpServerConnection {
+         const log = this.log;
          const client = new McpClient({
              name: "pi",
 -            version: VERSION,
 +            // Sandpiper local patch: identify as the Pi version; VERSION is the product package version.
 +            version: process.env.PI_CODING_AGENT_VERSION || VERSION,
+             protocol,
              requestTimeoutMs: this.timeoutMs,
-             roots: [{ uri: pathToFileURL(this.cwd).href, name: basename(this.cwd) }],
-         });
+             ...(connectTimeoutMs === undefined ? {} : { connectTimeoutMs: Math.min(connectTimeoutMs, this.timeoutMs) }),
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index bb8acdb1b034f89e8fcb86a5933fa513d49a8ef3..4701b9aa81ff3dad3358731d6c3632e0cead7b24 100644
+index 69cd52b208d7bd8f22e4f71178f0ab80a3185493..22733ee2ae4474e1402a3f74d66573afdbd9a5c0 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
 @@ -1,3 +1,5 @@
@@ -276,7 +276,7 @@ index bb8acdb1b034f89e8fcb86a5933fa513d49a8ef3..4701b9aa81ff3dad3358731d6c3632e0
  export { ModelRegistry } from "./core/model-registry.ts";
  export { type ModelScopeDiagnostic, type ResolveCliModelResult, type ResolveModelScopeResult, resolveCliModel, resolveModelScopeWithDiagnostics, type ScopedModel, } from "./core/model-resolver.ts";
 diff --git a/dist/index.js b/dist/index.js
-index ab5cfccc3a90939e533b9118122189507a7af326..b27a29355f56671088589cf46fff4a6fa6b4a8e5 100644
+index 592c645290d721f2d9ac5b854a1c2b4e9db069eb..9cc304a003791a062e91102bcf7e0a568dd93bae 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -1,4 +1,6 @@
@@ -318,7 +318,7 @@ index 203e9bdb75c6645e47db66f763d3a3d4982a4a86..4325d7cbfc800a73fa704e095ce7cc0b
  //# sourceMappingURL=diagnostics-stderr.js.map
 \ No newline at end of file
 diff --git a/dist/modes/interactive/interactive-mode.js b/dist/modes/interactive/interactive-mode.js
-index 6d5d2e04ac777588e2e405dbfaeb4e23ae2474c7..97a7f946d5e906178d8279d842bb2c3d0f5d8617 100644
+index ef880e8198828e4c4a9e2c5046fd1c4b17ea67fe..3040b44447a7360b79fa22961671ef9c78f1dba4 100644
 --- a/dist/modes/interactive/interactive-mode.js
 +++ b/dist/modes/interactive/interactive-mode.js
 @@ -11,7 +11,8 @@ import * as TuiLayouts from "@earendil-works/pi-tui";
@@ -328,10 +328,10 @@ index 6d5d2e04ac777588e2e405dbfaeb4e23ae2474c7..97a7f946d5e906178d8279d842bb2c3d
 -import { APP_NAME, APP_TITLE, CONFIG_DIR_NAME, detectInstallChange, getAgentDir, getAuthPath, getDebugLogPath, getDocsPath, usesDefaultAgentDir, VERSION, } from "../../config.js";
 +// Sandpiper local patch: resolve the login dialog’s provider guide relative to the Pi package.
 +import { APP_NAME, APP_TITLE, CONFIG_DIR_NAME, detectInstallChange, getAgentDir, getAuthPath, getDebugLogPath, resolveCodingAgentPackagePath, usesDefaultAgentDir, VERSION, } from "../../config.js";
- import { parseSkillBlock } from "../../core/agent-session.js";
+ import { parseSkillBlock, resolveTreeNavigationTarget, } from "../../core/agent-session.js";
  import { SessionImportFileNotFoundError } from "../../core/agent-session-runtime.js";
  import { CACHE_TTL_MS, collectCacheMisses, computeCacheWaste, detectCacheMiss, } from "../../core/cache-stats.js";
-@@ -938,7 +939,8 @@ export class InteractiveMode {
+@@ -951,7 +952,8 @@ export class InteractiveMode {
                  .finally(() => clearTimeout(timeout));
          }
          // Start version check asynchronously
@@ -341,7 +341,7 @@ index 6d5d2e04ac777588e2e405dbfaeb4e23ae2474c7..97a7f946d5e906178d8279d842bb2c3d
              if (newRelease) {
                  this.showNewVersionNotification(newRelease);
              }
-@@ -5379,7 +5381,8 @@ export class InteractiveMode {
+@@ -5429,7 +5431,8 @@ export class InteractiveMode {
              dialog.showDetails([
                  theme.fg("text", "You can also use an AWS profile, IAM keys, or role-based credentials."),
                  theme.fg("muted", "See:"),

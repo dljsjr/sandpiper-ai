@@ -175,10 +175,10 @@ console.log(JSON.stringify(jiti.options.fsCache));`,
       expect(packagedManifest).not.toHaveProperty('workspaces');
       expect(packagedManifest.dependencies).toEqual({
         '@1password/sdk': '0.6.0',
-        '@earendil-works/pi-ai': '1.7.0',
-        '@earendil-works/pi-coding-agent': '1.7.0',
-        '@earendil-works/pi-mcp': '1.7.0',
-        '@earendil-works/pi-tui': '1.7.0',
+        '@earendil-works/pi-ai': '1.8.0',
+        '@earendil-works/pi-coding-agent': '1.8.0',
+        '@earendil-works/pi-mcp': '1.8.0',
+        '@earendil-works/pi-tui': '1.8.0',
         jsdom: '30.0.1',
       });
       expect([...packagedManifest.bundledDependencies].sort()).toEqual(
@@ -224,7 +224,7 @@ console.log(JSON.stringify({ resolved, client: typeof McpClient, transport: type
       expect(
         JSON.parse(readFileSync(join(installed, 'node_modules', '@earendil-works', 'pi-mcp', 'package.json'), 'utf8'))
           .version,
-      ).toBe('1.7.0');
+      ).toBe('1.8.0');
       const stockThemes = execFileSync(
         bun,
         [

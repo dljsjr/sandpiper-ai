@@ -49,9 +49,9 @@ One root `vitest.config.ts` defines one project for each test lane: unit, contra
 
 ## Local Pi patch
 
-Sandpiper carries a local patch of `@earendil-works/pi-coding-agent`. The patch is stored under `patches/` and applied by `bun install` through `patchedDependencies` in the root `package.json`.
+Sandpiper carries a local patch of `@earendil-works/pi-coding-agent` in `patches/@earendil-works%2Fpi-coding-agent@1.8.0.patch`. `bun install` applies it through `patchedDependencies` in the root `package.json`.
 
-The patch changes twelve Pi modules:
+The patch changes twelve JavaScript modules and three TypeScript declaration files:
 
 - `dist/cli/agent-dir-arg.js` keeps `PI_CODING_AGENT_DIR` equal to `SANDPIPER_CODING_AGENT_DIR` when `--agent-dir` sets the profile.
 - `dist/core/system-prompt.js` links the default prompt to Pi's README, docs, and examples. It preserves the tools and rules sections when Sandpiper supplies a custom prompt. It also adds a `deferredTools` option. When `tool_search` is declared, the tools section lists the deferred tools that are not loaded yet in a `<deferred_tools>` block. `dist/core/system-prompt.d.ts` declares the option.
@@ -59,7 +59,7 @@ The patch changes twelve Pi modules:
 - `dist/config.js` resolves themes, UI assets, HTML export templates, and Pi's docs and examples from `PI_CODING_AGENT_PACKAGE`. Product metadata and Sandpiper's docs still come from `PI_PACKAGE_DIR`.
 - `dist/extensions/codemode/tool.js` and `dist/core/auth-guidance.js` link to the codemode, providers, and models guides in the Pi package.
 - `dist/modes/interactive/interactive-mode.js` links its sign-in dialog to Pi's providers guide. It gives Pi's update check the Pi version from `PI_CODING_AGENT_VERSION` instead of the product version from `PI_PACKAGE_DIR`.
-- `dist/modes/print-mode.js` prints the final content of the current invocation's reply when given input. If the input produces no reply or a context edit removes it, it prints nothing instead of echoing an earlier reply. It also takes an optional output port so in-process tests can read the reply without replacing stdout or stderr. `dist/modes/print-mode.d.ts` declares the port. `dist/modes/diagnostics-stderr.js` sends diagnostics through the port when the caller supplies one.
+- `dist/modes/print-mode.js` prints the final content of the current invocation's reply when given input. If the input produces no reply or a context edit removes it, it prints nothing instead of echoing an earlier reply. It also takes an optional output port so in-process tests can capture replies and errors. `dist/modes/print-mode.d.ts` declares the port, and `dist/modes/diagnostics-stderr.js` sends diagnostics through it. Without a port, Pi still writes to stdout and stderr.
 - `dist/utils/pi-user-agent.js`, `dist/core/client-identity.js`, and `dist/extensions/mcp/runtime.js` identify Pi by the Pi version from `PI_CODING_AGENT_VERSION`. This covers the `User-Agent` of requests to pi.dev, GitHub, and model providers, and the client information sent to MCP servers. Unpatched, they send the product version.
 
 The patch applies during dependency installation. The packed CLI includes the patched dependency through `bundledDependencies`. Consumer installations do not inherit root patch declarations.
