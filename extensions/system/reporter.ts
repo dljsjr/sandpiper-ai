@@ -8,6 +8,7 @@ import { type BackgroundProcessOutcome, renderBackgroundProcessOutcome } from '.
 import { type DeferredToolOutcome, renderDeferredToolOutcome } from './deferred-tool-outcome.js';
 import { type IdentityOutcome, renderIdentityOutcome } from './identity-outcome.js';
 import { type PromptOutcome, renderPromptOutcome } from './prompt-outcome.js';
+import { formatSkillLoadFailure, type SkillOutcome } from './skill-outcome.js';
 
 export type Outcome =
   | IdentityOutcome
@@ -18,7 +19,8 @@ export type Outcome =
   | DeferredToolOutcome
   | BackgroundProcessOutcome
   | WebFetchOutcome
-  | WebSearchOutcome;
+  | WebSearchOutcome
+  | SkillOutcome;
 
 export interface Reporter {
   report(ctx: ExtensionContext | undefined, outcome: Outcome): void;
@@ -44,6 +46,8 @@ function renderOutcome(outcome: Outcome): string {
       return renderWebFetchOutcome(outcome);
     case 'web-search':
       return renderWebSearchOutcome(outcome);
+    case 'skill':
+      return formatSkillLoadFailure(outcome);
   }
 }
 

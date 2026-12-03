@@ -13,6 +13,8 @@ import type {
 import { keyHint, parseFrontmatter } from '@earendil-works/pi-coding-agent';
 import { Text } from '@earendil-works/pi-tui';
 import { Type } from 'typebox';
+import { errorMessage } from '../../packages/core/src/utils.js';
+import { formatSkillLoadFailure, type SkillLoadFailure, type SkillOutcome } from './skill-outcome.js';
 
 const SKILL_COMMAND_PREFIX = 'skill:';
 const SKILL_FILE_NAME = 'SKILL.md';
@@ -170,10 +172,6 @@ function toSkillCommand(command: SlashCommandInfo): SkillCommand | undefined {
     name: command.name.slice(SKILL_COMMAND_PREFIX.length),
     filePath: command.sourceInfo.path,
   };
-}
-
-function formatAvailableSkills(names: readonly string[]): string {
-  return names.length > 0 ? names.join(', ') : '(none)';
 }
 
 function optionalFrontmatterString(value: unknown): string | undefined {
@@ -417,14 +415,6 @@ async function findInvocableSkillNames(
   return [...names].sort((left, right) => left.localeCompare(right));
 }
 
-export type SkillLoadFailure =
-  | { readonly kind: 'missing-name'; readonly availableSkills: readonly string[] }
-  | { readonly kind: 'not-found'; readonly name: string; readonly availableSkills: readonly string[] }
-  | { readonly kind: 'disabled'; readonly name: string }
-  | { readonly kind: 'missing-path' }
-  | { readonly kind: 'missing-description'; readonly name: string; readonly path: string }
-  | { readonly kind: 'read-failed'; readonly nameOrPath: string; readonly path: string; readonly cause: unknown };
-
 type SkillLoadOutcome =
   | { readonly kind: 'loaded'; readonly result: AgentToolResult<SkillToolDetails> }
   | SkillLoadFailure;
@@ -432,25 +422,6 @@ type SkillLoadOutcome =
 type SkillReadOutcome =
   | { readonly kind: 'read'; readonly content: string }
   | Extract<SkillLoadFailure, { kind: 'read-failed' }>;
-
-export function formatSkillLoadFailure(failure: SkillLoadFailure): string {
-  switch (failure.kind) {
-    case 'missing-name':
-      return `Parameter "name" must be a non-empty skill name.\nAvailable skills: ${formatAvailableSkills(failure.availableSkills)}`;
-    case 'not-found':
-      return `Skill "${failure.name}" not found.\nAvailable skills: ${formatAvailableSkills(failure.availableSkills)}`;
-    case 'disabled':
-      return `Skill "${failure.name}" cannot be loaded by the model because disable-model-invocation is true.`;
-    case 'missing-path':
-      return 'Parameter "path" must be a non-empty filesystem path.';
-    case 'missing-description':
-      return `Filesystem skill "${failure.name}" from ${failure.path} cannot be loaded because description is missing.`;
-    case 'read-failed': {
-      const message = failure.cause instanceof Error ? failure.cause.message : String(failure.cause);
-      return `Failed to read skill "${failure.nameOrPath}" from ${failure.path}: ${message}`;
-    }
-  }
-}
 
 function plural(count: number, singular: string, pluralForm = `${singular}s`): string {
   return `${count} ${count === 1 ? singular : pluralForm}`;
@@ -574,13 +545,13 @@ function formatSkillExpandedResult(result: AgentToolResult<SkillToolDetails>, th
 }
 
 export function formatSkillResultForDisplay(
-  result: AgentToolResult<SkillToolDetails>,
+  result: AgentToolResult<SkillToolDetails | SkillOutcome>,
   expanded: boolean,
   isError: boolean,
   theme: SkillRenderTheme,
 ): string {
-  if (isError) return extractTextContent(result);
-  if (expanded) return formatSkillExpandedResult(result, theme);
+  if (isError || 'domain' in result.details) return extractTextContent(result);
+  if (expanded) return formatSkillExpandedResult({ ...result, details: result.details }, theme);
   return formatSkillRenderHeader(result.details.name, result.details.additionalContent, false, theme);
 }
 
@@ -592,7 +563,7 @@ async function readSkillFile(
   try {
     return { kind: 'read', content: await operations.readFile(filePath) };
   } catch (cause) {
-    return { kind: 'read-failed', nameOrPath: skillNameOrPath, path: filePath, cause };
+    return { kind: 'read-failed', nameOrPath: skillNameOrPath, path: filePath, cause: errorMessage(cause) };
   }
 }
 
@@ -723,7 +694,7 @@ export function registerSkillLoadingTool(
     ),
   });
 
-  const tool: ToolDefinition<typeof parameters, SkillToolDetails> = {
+  const tool: ToolDefinition<typeof parameters, SkillToolDetails | SkillOutcome> = {
     name: 'skill',
     label: 'Skill',
     description:
@@ -746,10 +717,14 @@ export function registerSkillLoadingTool(
       text.setText(formatSkillResultForDisplay(result, options.expanded, context.isError, theme));
       return text;
     },
-    async execute(_toolCallId, params): Promise<AgentToolResult<SkillToolDetails>> {
+    async execute(_toolCallId, params): Promise<AgentToolResult<SkillToolDetails | SkillOutcome>> {
       const outcome = await executeSkillTool(() => pi.getCommands(), params, operations);
-      if (outcome.kind !== 'loaded') throw new Error(formatSkillLoadFailure(outcome));
-      return outcome.result;
+      if (outcome.kind === 'loaded') return outcome.result;
+      return {
+        content: [{ type: 'text', text: formatSkillLoadFailure(outcome) }],
+        details: { domain: 'skill', level: 'error', ...outcome },
+        isError: true,
+      };
     },
   };
 

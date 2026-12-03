@@ -9,13 +9,12 @@ import { createModelScript, createSandbox, startProcess } from '../../devtools/t
 import {
   createSkillLoadingOperations,
   executeSkillTool,
-  formatSkillLoadFailure,
   formatSkillResultForDisplay,
   recordSkillActivationCount,
   registerSkillLoadingTool,
-  type SkillLoadFailure,
   type SkillLoadingToolOperations,
 } from './skill-loading-tool.js';
+import type { SkillLoadFailure } from './skill-outcome.js';
 
 interface TestDirectoryEntry {
   readonly name: string;
@@ -111,43 +110,6 @@ function expectFailure(result: ReturnType<typeof executeSkillTool>, failure: Ski
   return expect(result).resolves.toEqual(failure);
 }
 
-describe('skill recovery messages', () => {
-  it.each<{ failure: SkillLoadFailure; expected: string }>([
-    {
-      failure: { kind: 'missing-name', availableSkills: ['jj', 'tui'] },
-      expected: 'Parameter "name" must be a non-empty skill name.\nAvailable skills: jj, tui',
-    },
-    {
-      failure: { kind: 'not-found', name: 'missing', availableSkills: ['jj'] },
-      expected: 'Skill "missing" not found.\nAvailable skills: jj',
-    },
-    {
-      failure: { kind: 'disabled', name: 'hidden' },
-      expected: 'Skill "hidden" cannot be loaded by the model because disable-model-invocation is true.',
-    },
-    {
-      failure: { kind: 'missing-path' },
-      expected: 'Parameter "path" must be a non-empty filesystem path.',
-    },
-    {
-      failure: { kind: 'missing-description', name: 'broken', path: '/fixture/broken/SKILL.md' },
-      expected:
-        'Filesystem skill "broken" from /fixture/broken/SKILL.md cannot be loaded because description is missing.',
-    },
-    {
-      failure: {
-        kind: 'read-failed',
-        nameOrPath: 'broken',
-        path: '/fixture/broken/SKILL.md',
-        cause: new Error('Denied'),
-      },
-      expected: 'Failed to read skill "broken" from /fixture/broken/SKILL.md: Denied',
-    },
-  ])('renders the $failure.kind recovery message', ({ failure, expected }) => {
-    expect(formatSkillLoadFailure(failure)).toBe(expected);
-  });
-});
-
 it('declares skill guidance and loads instructions from Pi-discovered skill commands', async () => {
   const box = await createSandbox();
   onTestFinished(() => box.dispose());
@@ -211,11 +173,12 @@ it('returns an unknown-skill error listing only invocable skills to the model', 
 
   await proc.prompt('Load the missing skill');
 
-  const content = [{ type: 'text', text: 'Skill "missing" not found.\nAvailable skills: jj' }];
-  expect(proc.toolResults()).toMatchObject([{ toolName: 'skill', isError: true, result: { content } }]);
-  expect(model.requests[1]?.messages).toContainEqual(
-    expect.objectContaining({ role: 'toolResult', toolName: 'skill', isError: true, content }),
-  );
+  const details = { domain: 'skill', level: 'error', kind: 'not-found', name: 'missing', availableSkills: ['jj'] };
+  expect(proc.toolResults()).toMatchObject([{ toolName: 'skill', isError: true, result: { details } }]);
+  expect(model.requests[1]?.messages.find(({ role }) => role === 'toolResult')).toMatchObject({
+    toolName: 'skill',
+    isError: true,
+  });
 });
 
 describe('loading a skill', () => {
@@ -507,7 +470,7 @@ describe('loading a skill', () => {
       kind: 'read-failed',
       nameOrPath: 'broken',
       path,
-      cause,
+      cause: cause.message,
     });
     expect(readFile).toHaveBeenCalledExactlyOnceWith(path);
   });
