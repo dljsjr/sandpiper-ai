@@ -251,7 +251,9 @@ console.log([dark.name, light.name].join(','));`,
           timeout: 30_000,
           maxBuffer: 2 * 1024 * 1024,
         });
-      expect(run('sandpiper', ['--version']).trim()).toBe(manifest.version);
+      expect(run('sandpiper', ['--version']).trim()).toBe(
+        `Sandpiper ${manifest.version}\nPi ${packagedManifest.dependencies['@earendil-works/pi-coding-agent']}`,
+      );
       expect(
         run('sandpiper', ['--help'])
           .split('\n')

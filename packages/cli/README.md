@@ -4,18 +4,13 @@ Sandpiper-branded CLI runtime around [pi-coding-agent](https://github.com/badlog
 
 ## How It Works
 
-`sandpiper_standalone.ts` is the normal `sandpiper` runtime. It:
-
-1. Resolves the root product package without writing to the installation.
-2. Configures `PI_PACKAGE_DIR`, `PI_CODING_AGENT_PACKAGE`, `PI_CODING_AGENT_VERSION`, `SANDPIPER_CODING_AGENT_PACKAGE`, and mirrored user-facing `SANDPIPER_*` env vars before importing Pi.
-3. Imports Pi through `deferred_pi_import.ts`.
-4. Calls `main(args, { extensionFactories })` with Sandpiper identity/capability factories and explicit resource discovery.
+`sandpiper_standalone.ts` connects the runtime to `main(deps)` in `standalone_main.ts`. The main function resolves the product package and sets the Pi environment variables before loading Pi. It then gives Pi the Sandpiper extension factories and returns the exit code.
 
 This path does not install Sandpiper into Pi to load its own behavior.
 
 Sandpiper stores the resolved `--identity` and `--tattler-id` values with the session. A resume restores both without the flags. An explicit `--identity` at process startup replaces the stored override.
 
-Set `SANDPIPER_PRINT_PI_VERSION=1` to write the active Pi version to stderr before Sandpiper starts.
+Run `sandpiper --version` to print both the Sandpiper and Pi versions.
 
 ## Build
 
@@ -82,15 +77,16 @@ birdup roux --runner "$PWD/packages/cli/bin/sandpiper-system-prompt" > /tmp/roux
 
 ## Key Files
 
-| File                          | Purpose                                                                                                                             |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `sandpiper_standalone.ts`     | Normal runtime entrypoint that selects installed package metadata before loading Pi and registers built-in extensions and resources |
-| `sandpiper_system_prompt.ts`  | Diagnostic entrypoint that configures the Sandpiper runtime and renders the prompt without a model request                          |
-| `system_prompt_diagnostic.ts` | SDK-based diagnostic session orchestration                                                                                          |
-| `prompt_editor/`              | `sandpiper-system-prompt --edit`: maps the rendered prompt to its files, and serves the editor page in a Glimpse window             |
-| `bin/sandpiper`               | Stable workspace bin shim for the normal runtime                                                                                    |
-| `bin/sandpiper-system-prompt` | Stable workspace bin shim for the system prompt diagnostic                                                                          |
-| `deferred_pi_import.ts`       | Load-order shim so Sandpiper imports Pi only after package metadata env vars are set                                                |
+| File                          | Purpose                                                                                                                 |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `sandpiper_standalone.ts`     | Runtime shim that passes real dependencies to `main(deps)`                                                              |
+| `standalone_main.ts`          | Configures the Sandpiper runtime and starts Pi                                                                          |
+| `sandpiper_system_prompt.ts`  | Diagnostic entrypoint that configures the Sandpiper runtime and renders the prompt without a model request              |
+| `system_prompt_diagnostic.ts` | SDK-based diagnostic session orchestration                                                                              |
+| `prompt_editor/`              | `sandpiper-system-prompt --edit`: maps the rendered prompt to its files, and serves the editor page in a Glimpse window |
+| `bin/sandpiper`               | Stable workspace bin shim for the normal runtime                                                                        |
+| `bin/sandpiper-system-prompt` | Stable workspace bin shim for the system prompt diagnostic                                                              |
+| `deferred_pi_import.ts`       | Load-order shim so Sandpiper imports Pi only after package metadata env vars are set                                    |
 
 ## Pi asset resolution
 

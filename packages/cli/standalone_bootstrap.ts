@@ -1,5 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { Host } from '../core/src/host.js';
 import {
   GITHUB_CONFIG_PATHS,
   GITHUB_EXPORTS_ENV,
@@ -17,6 +19,18 @@ export interface StandalonePaths {
 export interface ResolveStandalonePathsOptions {
   readonly startDir: string;
   readonly env: NodeJS.ProcessEnv;
+}
+
+export interface PiMetadata {
+  readonly packageDir: string;
+  readonly version: string;
+}
+
+export function resolvePiMetadata(): PiMetadata {
+  const piDistDir = dirname(fileURLToPath(import.meta.resolve('@earendil-works/pi-coding-agent')));
+  const packageDir = dirname(piDistDir);
+  const { version } = JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf-8')) as { version: string };
+  return { packageDir, version };
 }
 
 export interface PiEnvironmentOptions {
@@ -140,6 +154,16 @@ export function configurePiEnvironment(options: PiEnvironmentOptions, env: NodeJ
   env.PI_PACKAGE_DIR = options.packageDir;
   env.AGENT_JOURNAL_DIR ??= resolve(options.cwd, '.sandpiper');
   env.SANDPIPER_CODING_AGENT_PACKAGE = options.packageDir;
+}
+
+export function configureCliPackageEnvironment(
+  host: Pick<Host, 'cwd' | 'env'>,
+  startDir: string,
+  pi: PiMetadata,
+): void {
+  const { packageDir } = resolveStandalonePaths({ startDir, env: host.env });
+  configurePiEnvironment({ cwd: host.cwd, packageDir, piPackageDir: pi.packageDir, piVersion: pi.version }, host.env);
+  mirrorPiSandpiperEnvironment(host.env);
 }
 
 export function mirrorPiSandpiperEnvironment(env: NodeJS.ProcessEnv): void {

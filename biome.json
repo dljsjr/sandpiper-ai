@@ -161,7 +161,6 @@
         "!extensions/tattler/index.ts",
         "!extensions/tattler/tattler-identity.ts",
         "!extensions/tattler/tattler-ipc.ts",
-        "!packages/cli/sandpiper_standalone.ts",
         "!packages/cli/sandpiper_system_prompt.ts"
       ],
       "plugins": ["./devtools/lint/no-console.grit"]

@@ -9,13 +9,25 @@ import {
   type ExtensionAPI,
   type ExtensionContext,
   ProjectTrustStore,
+  parseArgs,
   SessionManager,
 } from '@earendil-works/pi-coding-agent';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createOnePasswordExtension } from '../../extensions/onepassword/index.js';
 import { OnePasswordStartup } from '../../extensions/onepassword/startup.js';
 import { requestSecret } from '../core/src/secret-channel.js';
-import { bootstrapOnePassword } from './onepassword_bootstrap.js';
+import { bootstrapOnePassword as bootstrap } from './onepassword_bootstrap.js';
+
+function bootstrapOnePassword(
+  args: string[],
+  cwd: string,
+  agentDir: string,
+  startup: OnePasswordStartup,
+  env: NodeJS.ProcessEnv,
+) {
+  const offline = args.includes('--offline') || /^(1|true|yes)$/i.test(env.PI_OFFLINE ?? '');
+  return bootstrap({ offline, parsed: parseArgs(args) }, cwd, agentDir, startup);
+}
 
 const envName = 'SANDPIPER_TEST_ONEPASSWORD_KEY';
 const reference = 'op://test/item/password';

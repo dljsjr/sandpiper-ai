@@ -1,0 +1,109 @@
+import type { InlineExtension } from '@earendil-works/pi-coding-agent';
+import type { OnePasswordStartup } from '../../extensions/onepassword/startup.js';
+import { createReporter } from '../../extensions/system/reporter.js';
+import type { TattlerTransport } from '../../extensions/tattler/tattler-ipc.js';
+import type { Host } from '../core/src/host.js';
+import type { OutputPort } from './cli_output.js';
+import { type CliStartupFailure, reportStartupFailure, startupFailure } from './cli_startup_failure.js';
+import type { bootstrapOnePassword } from './onepassword_bootstrap.js';
+import type { SandpiperExtensionDeps } from './sandpiper_resources.js';
+import {
+  clearInheritedSecretExports,
+  configureCliPackageEnvironment,
+  type PiMetadata,
+} from './standalone_bootstrap.js';
+
+type Pi = typeof import('@earendil-works/pi-coding-agent');
+
+type PiCliSurface = Pick<Pi, 'applyAgentDirArg' | 'getAgentDir' | 'parseArgs' | 'VERSION'> & {
+  main(args: string[], options: { extensionFactories: InlineExtension[] }): Promise<number>;
+};
+
+export interface StandaloneDeps {
+  readonly host: Host;
+  readonly output: OutputPort;
+  readonly startDir: string;
+  readonly resolvePiMetadata: () => PiMetadata;
+  readonly loadPi: () => Promise<PiCliSurface>;
+  readonly onePassword: OnePasswordStartup;
+  readonly bootstrapOnePassword: typeof bootstrapOnePassword;
+  readonly createExtensionFactories: (deps: SandpiperExtensionDeps) => Promise<InlineExtension[]>;
+  readonly tattlerTransport: TattlerTransport;
+  readonly resolveTattlerRuntimeDir: (warn: (message: string) => void) => Promise<string | undefined>;
+}
+
+type Startup =
+  | CliStartupFailure
+  | { readonly kind: 'version'; readonly sandpiper: string; readonly pi: string }
+  | { readonly kind: 'ready'; readonly run: () => Promise<number> };
+
+function warnAtSessionStart(message: string, output: OutputPort): InlineExtension {
+  let reported = false;
+  return {
+    name: 'sandpiper-startup-warning',
+    factory(pi) {
+      pi.on('session_start', (_event, ctx) => {
+        if (reported) return;
+        reported = true;
+        if (ctx.hasUI) ctx.ui.notify(message, 'warning');
+        else output.writeStderr(message);
+      });
+    },
+  };
+}
+
+async function prepare(deps: StandaloneDeps): Promise<Startup> {
+  const { host, output, onePassword } = deps;
+  clearInheritedSecretExports(host.env);
+  host.setTitle('sandpiper');
+  host.env.AI_AGENT = 'sandpiper';
+  const piMetadata = deps.resolvePiMetadata();
+  configureCliPackageEnvironment(host, deps.startDir, piMetadata);
+
+  const pi = await deps.loadPi();
+  const args = host.argv.slice(2);
+  const agentDirArgs = pi.applyAgentDirArg([...args]);
+  if (agentDirArgs.kind === 'error') return startupFailure(agentDirArgs.message);
+  const parsed = pi.parseArgs(agentDirArgs.args);
+  if (parsed.version && !parsed.diagnostics.some(({ type }) => type === 'error')) {
+    return { kind: 'version', sandpiper: pi.VERSION, pi: piMetadata.version };
+  }
+  const agentDir = pi.getAgentDir();
+  const offline = agentDirArgs.args.includes('--offline') || /^(1|true|yes)$/i.test(host.env.PI_OFFLINE ?? '');
+  await deps.bootstrapOnePassword({ parsed, offline }, host.cwd, agentDir, onePassword);
+  if (onePassword.error !== undefined) {
+    host.onExit(() => {
+      const error = onePassword.takeError();
+      if (error !== undefined) output.writeStderr(error);
+    });
+  }
+
+  let tattlerWarning: string | undefined;
+  const tattlerRuntimeDir = await deps.resolveTattlerRuntimeDir((message) => {
+    tattlerWarning = message;
+  });
+  const extensionFactories = await deps.createExtensionFactories({
+    host,
+    onePassword,
+    agentDir,
+    tattlerRuntimeDir,
+    tattlerTransport: deps.tattlerTransport,
+    promptChangeDiffDir: host.env.HOME,
+    reporter: createReporter(output.writeStderr),
+  });
+  if (tattlerWarning !== undefined) extensionFactories.push(warnAtSessionStart(tattlerWarning, output));
+  return { kind: 'ready', run: () => pi.main(args, { extensionFactories }) };
+}
+
+export async function main(deps: StandaloneDeps): Promise<number> {
+  const outcome = await prepare(deps).catch(startupFailure);
+  switch (outcome.kind) {
+    case 'startup-failed':
+      return reportStartupFailure(deps.output, outcome);
+    case 'version':
+      await deps.output.writeStdout(`Sandpiper ${outcome.sandpiper}\nPi ${outcome.pi}`);
+      return 0;
+    case 'ready':
+      return outcome.run();
+  }
+}

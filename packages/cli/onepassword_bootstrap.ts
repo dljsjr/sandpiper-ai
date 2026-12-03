@@ -1,17 +1,19 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { CONFIG_DIR_NAME, ProjectTrustStore, parseArgs, SettingsManager } from '@earendil-works/pi-coding-agent';
+import { type Args, CONFIG_DIR_NAME, ProjectTrustStore, SettingsManager } from '@earendil-works/pi-coding-agent';
 import type { OnePasswordStartup } from '../../extensions/onepassword/startup.js';
 
 export async function bootstrapOnePassword(
-  args: string[],
+  args: {
+    readonly offline: boolean;
+    readonly parsed: Pick<Args, 'help' | 'version' | 'diagnostics' | 'projectTrustOverride'>;
+  },
   cwd: string,
   agentDir: string,
   startup: OnePasswordStartup,
-  env: NodeJS.ProcessEnv,
 ): Promise<void> {
-  if (args.includes('--offline') || /^(1|true|yes)$/i.test(env.PI_OFFLINE ?? '')) return;
-  const parsed = parseArgs(args);
+  const { offline, parsed } = args;
+  if (offline) return;
   if (parsed.help || parsed.version || parsed.diagnostics.some(({ type }) => type === 'error')) return;
 
   await startup.initialize(() => {
