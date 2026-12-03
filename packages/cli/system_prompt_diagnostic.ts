@@ -29,7 +29,7 @@ import { createReporter } from '../../extensions/system/reporter.js';
 import type { TattlerTransport } from '../../extensions/tattler/tattler-ipc.js';
 import type { Host } from '../core/src/host.js';
 import { type EditableSpan, type RenderedText, verifyEditableSpans } from '../core/src/prompt-template.js';
-import type { SandpiperAppendSystemPromptPart } from '../core/src/system-prompt.js';
+import type { SandpiperAppendSystemPromptPart, SystemPromptBlock } from '../core/src/system-prompt.js';
 import { createSandpiperExtensionFactories } from './sandpiper_resources.js';
 
 const DIAGNOSTIC_COMMAND = '__sandpiper-system-prompt';
@@ -59,7 +59,8 @@ export interface SystemPromptDiagnosticResult {
   readonly sources: SystemPromptDiagnosticSources;
   /** Runs of `prompt` copied verbatim from a template or user file, with their offsets in that file. */
   readonly editableSpans: readonly EditableSpan[];
-  readonly json: boolean;
+  readonly format: 'text' | 'json' | 'blocks';
+  readonly blocks: readonly SystemPromptBlock[];
 }
 
 // Match Pi's resolveProjectTrusted() without a prompt or project_trust handlers.
@@ -159,6 +160,7 @@ function createPromptCaptureExtension(onPrompt: (prompt: string) => void): Exten
 
 export async function renderSystemPrompt(
   options: SystemPromptDiagnosticOptions,
+  createExtensions = createSandpiperExtensionFactories,
 ): Promise<SystemPromptDiagnosticResult> {
   const parsed = parseArgs([...options.args]);
   const errors = parsed.diagnostics.filter((diagnostic) => diagnostic.type === 'error');
@@ -184,6 +186,7 @@ export async function renderSystemPrompt(
   });
   let renderedPrompt: string | undefined;
   let preamble: RenderedText | undefined;
+  let blocks: readonly SystemPromptBlock[] = [];
   let identitySource: string | undefined;
   let sessionResources: ResourceLoader | undefined;
   const extensionErrors = new Set<string>();
@@ -191,7 +194,7 @@ export async function renderSystemPrompt(
     // Pi's CLI loads tool_search as a built-in extension in this shape, so the prompt lists deferred
     // tools as it does there. The other built-ins (MCP, codemode, llama.cpp) are not loaded.
     { name: 'tool-search', factory: createToolSearchExtension(), replaceable: true, builtin: true },
-    ...createSandpiperExtensionFactories({
+    ...createExtensions({
       host,
       onePassword,
       agentDir,
@@ -207,8 +210,9 @@ export async function renderSystemPrompt(
         onPrompt: (_prompt, sources) => {
           identitySource = sources.identity;
         },
-        onPreamble: (rendered) => {
+        onPreamble: (rendered, renderedBlocks) => {
           preamble = rendered;
+          blocks = renderedBlocks;
         },
         appendSystemPromptParts: () => appendSystemPromptParts(sessionResources),
       },
@@ -272,7 +276,7 @@ export async function renderSystemPrompt(
     sessionManager: SessionManager.inMemory(options.cwd),
   });
 
-  let json = false;
+  let format: SystemPromptDiagnosticResult['format'];
   try {
     for (const diagnostic of runtime.diagnostics) {
       if (diagnostic.type === 'error') {
@@ -287,7 +291,8 @@ export async function renderSystemPrompt(
         extensionErrors.add(`Extension error (${error.extensionPath}): ${error.error}`);
       },
     });
-    json = runtime.session.extensionRunner.getFlagValues().get('json') === true;
+    const flags = runtime.session.extensionRunner.getFlagValues();
+    format = flags.get('json') === true ? 'json' : flags.get('blocks') === true ? 'blocks' : 'text';
     await runtime.session.prompt(`/${DIAGNOSTIC_COMMAND}`);
     const captureModel = runtime.session.modelRuntime.getModel(CAPTURE_PROVIDER, CAPTURE_MODEL);
     if (!captureModel) {
@@ -316,6 +321,7 @@ export async function renderSystemPrompt(
       contextFiles: resourceLoader.getAgentsFiles().agentsFiles.map(({ path }) => path),
     },
     editableSpans: editableSpans(renderedPrompt, preamble),
-    json,
+    format,
+    blocks,
   };
 }

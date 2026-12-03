@@ -160,8 +160,7 @@
         "!extensions/system/prompt-contributions.ts",
         "!extensions/tattler/index.ts",
         "!extensions/tattler/tattler-identity.ts",
-        "!extensions/tattler/tattler-ipc.ts",
-        "!packages/cli/sandpiper_system_prompt.ts"
+        "!extensions/tattler/tattler-ipc.ts"
       ],
       "plugins": ["./devtools/lint/no-console.grit"]
     },
@@ -184,8 +183,7 @@
       "includes": [
         "**/*.test.ts",
         "**/test-helpers.ts",
-        "!extensions/chorus.test.ts",
-        "!packages/cli/onepassword_bootstrap.test.ts"
+        "!extensions/chorus.test.ts"
       ],
       "plugins": ["./devtools/lint/no-extension-api-stubs.grit"]
     },
@@ -193,17 +191,12 @@
       "includes": [
         "**/*.test.ts",
         "!**/*.contract.test.ts",
-        "!**/*.e2e.test.ts",
-        "!packages/cli/onepassword_bootstrap.test.ts",
-        "!packages/cli/system_prompt_diagnostic.test.ts"
+        "!**/*.e2e.test.ts"
       ],
       "plugins": ["./devtools/lint/no-output-assertions.grit"]
     },
     {
-      "includes": [
-        "**/*.test.ts",
-        "!packages/cli/onepassword_bootstrap.test.ts"
-      ],
+      "includes": ["**/*.test.ts"],
       "plugins": ["./devtools/lint/no-console-spies.grit"]
     },
     {
@@ -237,36 +230,6 @@
               "options": {
                 "deniedGlobals": {
                   "Bun": "Unit tests do not use runtime APIs. Use a fake Host, or move the test to the contract or e2e lane."
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "includes": [
-        "packages/cli/onepassword_bootstrap.test.ts",
-        "packages/cli/standalone_bootstrap.test.ts",
-        "packages/cli/system_prompt_diagnostic.test.ts"
-      ],
-      "linter": {
-        "rules": {
-          "style": {
-            "noRestrictedGlobals": {
-              "level": "error",
-              "options": {
-                "deniedGlobals": {
-                  "Bun": "Unit tests do not use runtime APIs. Use a fake Host, or move the test to the contract or e2e lane."
-                }
-              }
-            },
-            "noRestrictedImports": {
-              "level": "error",
-              "options": {
-                "paths": {
-                  "node:process": "Unit tests use a fake Host, not the real process.",
-                  "process": "Unit tests use a fake Host, not the real process."
                 }
               }
             }

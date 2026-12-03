@@ -54,7 +54,7 @@ it.each([true, false])(
     });
     const { extensionRunner } = proc.session;
     expect(extensionRunner.getAllRegisteredTools()).toEqual([]);
-    expect([...extensionRunner.getFlags().keys()]).toEqual(diagnostic ? ['identity', 'json'] : ['identity']);
+    expect([...extensionRunner.getFlags().keys()]).toEqual(diagnostic ? ['identity', 'json', 'blocks'] : ['identity']);
     expect(Boolean(extensionRunner.getCommand('describe-prompt'))).toBe(diagnostic);
     if (diagnostic) {
       await proc.command('describe-prompt');

@@ -21,7 +21,7 @@ import {
 const dateEntry = 'sandpiper:session-start-date';
 const text = '<system_prompt>sandpiper</system_prompt>';
 const build = (result: RenderedText = { text, spans: [] }) =>
-  vi.fn<NonNullable<StartupPromptDependencies['buildSystemPrompt']>>(() => result);
+  vi.fn<NonNullable<StartupPromptDependencies['buildSystemPrompt']>>(() => ({ ...result, blocks: [] }));
 
 async function open(
   box: Sandbox,
@@ -184,9 +184,12 @@ it('runs the diagnostic command without a model request and maps spans past prep
   expect(onPrompt).toHaveBeenCalledExactlyOnceWith(`<header/>\n\n${text}`, { identity: undefined });
   expect(model.requests).toEqual([]);
   await proc.prompt('send');
-  expect(onPreamble).toHaveBeenCalledExactlyOnceWith({
-    text: `<header/>\n\n${text}`,
-    spans: [{ ...span, start: 26, end: 35 }],
-  });
+  expect(onPreamble).toHaveBeenCalledExactlyOnceWith(
+    {
+      text: `<header/>\n\n${text}`,
+      spans: [{ ...span, start: 26, end: 35 }],
+    },
+    [],
+  );
   expect(buildSystemPrompt.mock.calls.map(([input]) => input.appendSystemPromptParts)).toEqual([parts, parts]);
 });

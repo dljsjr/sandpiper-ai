@@ -1,5 +1,5 @@
 import type { Host } from './host.js';
-import type { RenderedText } from './prompt-template.js';
+
 import {
   buildSandpiperSystemPrompt,
   type CredentialPromptCapabilities,
@@ -54,7 +54,7 @@ export function buildSandpiperStartupPrompt(
   input: StartupPromptInput,
   host: Pick<Host, 'env' | 'platform'>,
   dependencies: StartupPromptDependencies = {},
-): RenderedText | undefined {
+): ReturnType<BuildSystemPrompt> | undefined {
   if (input.systemPromptOptions.customPrompt) {
     return undefined;
   }

@@ -65,17 +65,20 @@ async function prepare(deps: StandaloneDeps): Promise<Startup> {
   const agentDirArgs = pi.applyAgentDirArg([...args]);
   if (agentDirArgs.kind === 'error') return startupFailure(agentDirArgs.message);
   const parsed = pi.parseArgs(agentDirArgs.args);
-  if (parsed.version && !parsed.diagnostics.some(({ type }) => type === 'error')) {
+  const invalidArgs = parsed.diagnostics.some(({ type }) => type === 'error');
+  if (parsed.version && !invalidArgs) {
     return { kind: 'version', sandpiper: pi.VERSION, pi: piMetadata.version };
   }
   const agentDir = pi.getAgentDir();
   const offline = agentDirArgs.args.includes('--offline') || /^(1|true|yes)$/i.test(host.env.PI_OFFLINE ?? '');
-  await deps.bootstrapOnePassword({ parsed, offline }, host.cwd, agentDir, onePassword);
-  if (onePassword.error !== undefined) {
-    host.onExit(() => {
-      const error = onePassword.takeError();
-      if (error !== undefined) output.writeStderr(error);
-    });
+  if (!parsed.help && !invalidArgs && !offline) {
+    await deps.bootstrapOnePassword(host.cwd, agentDir, parsed.projectTrustOverride, onePassword);
+    if (onePassword.error !== undefined) {
+      host.onExit(() => {
+        const error = onePassword.takeError();
+        if (error !== undefined) output.writeStderr(error);
+      });
+    }
   }
 
   let tattlerWarning: string | undefined;

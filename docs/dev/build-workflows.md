@@ -76,11 +76,13 @@ This test installs offline with an empty npm cache and disabled scripts. It runs
 ## Smoke-test built commands
 
 ```sh
-packages/cli/bin/sandpiper --help
+packages/cli/bin/sandpiper --version
 packages/cli/bin/sandpiper-system-prompt --help
 ```
 
-These stable launchers load the same root output paths in the checkout and installed product.
+These launchers use the same layout in the checkout and in the installed product. `--version` prints both Sandpiper's version and Pi's version.
+
+If you need to test startup without your own configuration, run the commands from a temporary project. Set `HOME`, `SANDPIPER_CODING_AGENT_DIR`, and `XDG_RUNTIME_DIR` to separate directories under that project. Run `sandpiper-system-prompt --json` to test machine-readable output or `--blocks` to test the labeled prompt blocks.
 
 ## Repair common problems
 

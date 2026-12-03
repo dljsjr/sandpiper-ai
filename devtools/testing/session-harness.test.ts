@@ -23,6 +23,33 @@ it('writes fixtures under the sandbox and removes them on disposal', async () =>
   expect(existsSync(box.root)).toBe(false);
 });
 
+it('discovers skills under the sandbox home and restores the previous home on disposal', async () => {
+  const outer = await sandbox();
+  outer.write(
+    'home/.agents/skills/parent-skill/SKILL.md',
+    '---\nname: parent-skill\ndescription: Parent fixture\n---\n',
+  );
+  const inner = await sandbox();
+  inner.write(
+    'home/.agents/skills/sandbox-skill/SKILL.md',
+    '---\nname: sandbox-skill\ndescription: Inner fixture\n---\n',
+  );
+
+  const entered = await startProcess(inner, createModelScript(), { resources: { noSkills: false } });
+  onTestFinished(() => entered.dispose());
+  expect(entered.runtime.services.resourceLoader.getSkills().skills.map((skill) => skill.name)).toEqual([
+    'sandbox-skill',
+  ]);
+  await entered.dispose();
+  await inner.dispose();
+
+  const restored = await startProcess(outer, createModelScript(), { resources: { noSkills: false } });
+  onTestFinished(() => restored.dispose());
+  expect(restored.runtime.services.resourceLoader.getSkills().skills.map((skill) => skill.name)).toEqual([
+    'parent-skill',
+  ]);
+});
+
 it('records requests and tool results from real Pi turns', async () => {
   const box = await sandbox();
   const model = createModelScript({ toolCall: 'probe', arguments: { n: 5 } }, { text: 'answer' }, { text: 'wake' });

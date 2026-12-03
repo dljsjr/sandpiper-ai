@@ -18,13 +18,14 @@ Bundling is a size choice, not a requirement. Running the source TypeScript dire
 | -------------------------------------------------- | -------------------------------------------------------------------------------- |
 | `package.json`                                     | Product identity, version, runtime dependencies, file list, and both bin entries |
 | `dist/`                                            | Built runtime, system prompt diagnostic, and shared chunks                       |
-| `packages/cli/bin/`                                | Stable launchers that load root output                                           |
+| `packages/cli/bin/`                                | Stable launchers that load the bundles in root `dist/`                           |
+| `packages/cli/sandpiper_*.ts`                      | Bundle entry shims that pass the real dependencies to each `main(deps)`          |
 | `packages/core/system-prompt/`                     | System prompt templates, read at run time                                        |
 | `docs/`, `README.md`, `CONTRIBUTING.md`, `LICENSE` | Root-owned documentation and license, packed directly                            |
 
 The CLI bundles its built-in extensions. Pi loads additional user and project extensions from TypeScript through jiti. Core and extension-local modules use source TypeScript. They need no separate JavaScript or declaration build.
 
-Both source and built entrypoints read metadata from the root product package. A local Pi patch resolves Pi-owned assets from the coding-agent dependency instead. Startup creates no package sidecar and does not write into the installation.
+The source shims also run directly in development. Each main function sets the Pi environment before the shim loads Pi. They read product metadata from the same package in either layout. A local Pi patch resolves Pi assets from the coding-agent dependency instead. Startup does not write into the installation.
 
 The build has no Turbo graph, cache restoration, resource staging, or documentation copying. Output cleanup affects root `dist/`, not dependency directories.
 

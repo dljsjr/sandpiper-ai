@@ -270,6 +270,10 @@ export default function runtimeImportProbe(pi) {
     type: 'boolean',
     default: false,
   });
+  pi.on('agent_end', () => {
+    process.stdout.write('extension stdout must not enter the diagnostic output');
+    console.log('nor this extension notification');
+  });
 }
 `,
       );
@@ -372,7 +376,7 @@ export default function runtimeImportProbe(pi) {
         count: expect.objectContaining({ type: 'integer', minimum: 1, maximum: 20 }),
       });
       expect(run('sandpiper-system-prompt', ['--help'])).toContain('render the effective Sandpiper system prompt');
-      const rendered = JSON.parse(run('sandpiper-system-prompt', ['--json', '--approve'])) as {
+      const rendered = JSON.parse(run('sandpiper-system-prompt', ['--json', '--approve', '-e', extensionPath])) as {
         prompt: string;
         editableSpans: { start: number; end: number; path: string; sourceStart: number; sourceEnd: number }[];
       };

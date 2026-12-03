@@ -136,7 +136,7 @@ export function createSandpiperExtensionFactories(
 ): InlineExtension[];
 ```
 
-Phase 2 moved identity flag state into each Sandpiper invocation. The CLI entry points also resolve the Tattler runtime directory and pass it to the extension. If the directory is unavailable, they warn and run without Tattler.
+Phase 2 moved identity flag state into each Sandpiper invocation. The CLI entry points also resolve the Tattler runtime directory and pass it to the extension. If it is unavailable, Sandpiper runs without Tattler and warns at `session_start`. The prompt diagnostic warns on its error port because no interactive session follows.
 
 These remaining module-level states move into per-process state:
 
@@ -151,27 +151,11 @@ The composition root also passes the seams that exist today on inner functions a
 
 ### Entry points
 
-Each CLI entry point becomes `main(deps): Promise<number>` in a module that does not import Pi statically. Pi must load after Sandpiper sets the Pi environment variables. The bin files and the bundle entries become shims:
+Each bundle is a shim that supplies production dependencies and sets the exit code from `main(deps)`. The installed bin files load the bundles. [The Sandpiper main](../../../../packages/cli/standalone_main.ts) and [the diagnostic main](../../../../packages/cli/system_prompt_main.ts) do not import Pi statically. They set the Pi environment variables before they call their lazy Pi loaders.
 
-```ts
-process.exitCode = await main(createStandaloneDeps());
-```
+`OutputPort` writes stdout and stderr. In production, `createNodeHost()` supplies the real `process.env` as `host.env`. Tests of `main` supply a fake Pi loader because Pi reads the real environment and can exit the process. Diagnostic tests can use the real renderer with a sandbox. The diagnostic renderer returns the recorded prompt, source metadata, and a typed list of Sandpiper template blocks. `--blocks` prints each block under its key, then the full prompt.
 
-```ts
-export interface StandaloneDeps {
-  readonly host: Host;
-  readonly output: OutputPort;
-  readonly loadPi: () => Promise<PiCliSurface>; // the parts of Pi that main calls
-  readonly onePassword: OnePasswordStartup;
-  readonly createExtensionFactories: (
-    deps: SandpiperExtensionDeps,
-  ) => InlineExtension[];
-}
-```
-
-`OutputPort` writes stdout and stderr. Only entry points use it. In production, `host` is `createNodeHost()`, so `host.env` is the real `process.env`. Tests of `main` give a fake `loadPi`, because Pi reads the global environment (constraint 2). The `sandpiper-system-prompt` entry renders the prompt in the test process already, so its `main` tests can use the real renderer with a temporary agent directory.
-
-A startup failure becomes an outcome and an exit code. Today an invalid secret marker throws out of the top level of `sandpiper_standalone.ts` with a stack trace.
+A startup failure, such as a malformed inherited secret marker, becomes a typed failure. The CLI writes one diagnostic and returns its exit code. No session starts.
 
 ### Session harness
 
@@ -187,7 +171,7 @@ export function startProcess(
 ): Promise<HarnessProcess>;
 ```
 
-- `Sandbox` creates temporary directories for the project, the agent directory, and the session files. The harness passes them to Pi and to Sandpiper's extension factories as parameters, such as `agentDir` for `createAgentSessionServices` and `createSandpiperExtensionFactories`. It stubs no environment variables (D13). The harness passes the session directory to both `SessionManager.create` and `SessionManager.open`. If a test opens a saved file, later `/new` and `/fork` calls still write to the sandbox.
+- `Sandbox` creates temporary directories for the project, the agent directory, and the session files. The harness passes them to Pi and to Sandpiper's extension factories as parameters, such as `agentDir` for `createAgentSessionServices` and `createSandpiperExtensionFactories`. Only Pi's skill discovery needs a scoped `HOME` stub (D13). The harness passes the session directory to both `SessionManager.create` and `SessionManager.open`. If a test opens a saved file, later `/new` and `/fork` calls still write to the sandbox.
 - `ModelScript` wraps `fauxProvider()` from pi-ai. It records each model request with its system prompt, tools, and messages, and it answers from a queue of scripted steps. An unscripted request fails the test. `registerFauxProvider()` is not used, because it writes to a process-wide registry that `reload()` resets.
 - `startProcess` is one simulated CLI invocation. It takes the extension factories, flag values, a session source (memory, new file, or open file), the mode, scripted dialog answers, and settings. It registers `setRebindSession` and binds `commandContextActions` to the runtime (constraint 4). It binds a recording UI and collects `ExtensionError` values. Failed loads reject at startup and on reload. Handler errors reject unless the caller opts in to asserting on them.
 - `HarnessProcess` exposes `prompt`, `command`, `trigger`, `newSession`, `switchSession`, `fork`, `navigateTree`, `reload`, the recorded UI events, lifecycle events, errors, session entries, and tool results.
@@ -336,6 +320,8 @@ The rules are:
 - If code writes a file, it takes the location as a parameter. Production can default to `$HOME`.
 - Any other dependency is injected, and the test passes a fake.
 - A single test can stub a variable with `vi.stubEnv`. No test depends on a global requirement to clean the environment.
+
+Pi boundary: `HOME` for `~/.agents/skills` discovery. In Pi 1.7, `dist/core/package-manager.js:97` reads `process.env.HOME`, and line 2198 uses it for automatic skill discovery. Pi has no option to turn off this scan, even with an explicit agent directory. The session sandbox stubs only `HOME` for its lifetime and restores the previous value on disposal. The diagnostic tests use the same sandbox. An upstream path parameter would remove this exception.
 
 Rejected: a Vitest global setup that removed the inherited `PI_*`, `SANDPIPER_*`, `GIT_CONFIG*`, and `XDG_*_HOME` variables, pointed `HOME` and both agent directory variables at a temporary directory, and failed a test file whose worker started outside it. Phase 1 built it, and the maintainer rejected it. Rejected: production code that writes to `os.homedir()`, so that tests must fake `HOME`. On Bun, a fake `HOME` does not move `os.homedir()` anyway.
 

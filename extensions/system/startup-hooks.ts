@@ -23,6 +23,7 @@ import {
   formatLocalDate,
   loadSystemPromptTemplates,
   type SandpiperAppendSystemPromptPart,
+  type SystemPromptBlock,
   type SystemPromptTemplates,
 } from '../../packages/core/src/system-prompt.js';
 import { errorMessage, isRecord } from '../../packages/core/src/utils.js';
@@ -127,7 +128,7 @@ export interface StartupPromptDiagnosticCommand {
   readonly commandName: string;
   readonly onPrompt: (prompt: string, sources: StartupPromptDiagnosticSources) => void | Promise<void>;
   /** Receives the prompt Sandpiper gives Pi as its preamble, with its editable spans, on each run. */
-  readonly onPreamble?: (preamble: RenderedText) => void;
+  readonly onPreamble?: (preamble: RenderedText, blocks: readonly SystemPromptBlock[]) => void;
   /** The sources of Pi's appended system prompt, which extensions otherwise see only joined. */
   readonly appendSystemPromptParts?: () => readonly SandpiperAppendSystemPromptPart[];
 }
@@ -356,6 +357,11 @@ export function registerStartupPromptHooks(pi: ExtensionAPI, options: StartupPro
       description: 'Emit the system prompt diagnostic as JSON with source metadata',
       default: false,
     });
+    pi.registerFlag('blocks', {
+      type: 'boolean',
+      description: 'Emit each Sandpiper template block before the full prompt',
+      default: false,
+    });
     pi.registerCommand(diagnosticCommand.commandName, {
       handler: async (_args, ctx) => {
         const identity = await getIdentity(ctx);
@@ -381,7 +387,7 @@ export function registerStartupPromptHooks(pi: ExtensionAPI, options: StartupPro
       }
 
       const preamble = await applyResolvedContributions(result.prompt);
-      diagnosticCommand?.onPreamble?.(preamble);
+      diagnosticCommand?.onPreamble?.(preamble, result.prompt.blocks);
       const finalSystemPrompt = preamble.text;
 
       if (lastIdentityEntryId !== result.identityEntryId) {

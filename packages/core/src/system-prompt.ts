@@ -34,6 +34,15 @@ type SystemPromptTemplateName = (typeof TEMPLATE_NAMES)[number];
 
 export type SystemPromptTemplates = Readonly<Record<SystemPromptTemplateName, PromptTemplate>>;
 
+export interface SystemPromptBlock {
+  readonly key: SystemPromptTemplateName | 'environment';
+  readonly text: string;
+}
+
+export interface RenderedSystemPrompt extends RenderedText {
+  readonly blocks: readonly SystemPromptBlock[];
+}
+
 export interface SandpiperPromptContextFile {
   readonly path: string;
   readonly content: string;
@@ -288,7 +297,7 @@ function appendedPromptData({ options, promptOptions }: SystemPromptInput): Temp
 export function buildSandpiperSystemPrompt(
   options: SandpiperSystemPromptOptions,
   promptOptions: SandpiperBaseSystemPromptOptions,
-): RenderedText {
+): RenderedSystemPrompt {
   const input: SystemPromptInput = {
     options,
     promptOptions,
@@ -296,18 +305,26 @@ export function buildSandpiperSystemPrompt(
   };
   const sections = SECTIONS.flatMap(({ template, data }) => {
     const values = data(input);
-    return values === undefined
-      ? []
-      : [joinRendered(['\n', renderPromptTemplate(input.templates[template], values), '\n'])];
+    return values === undefined ? [] : [[template, renderPromptTemplate(input.templates[template], values)] as const];
   });
-  return renderPromptTemplate(input.templates.system_prompt, {
+  const parts = {
     identity: identity(input),
-    sections: joinRendered(sections),
+    sections: joinRendered(sections.map(([, section]) => joinRendered(['\n', section, '\n']))),
     system_notification_protocol: renderPromptTemplate(input.templates.system_notification_protocol, {}),
     environment: environmentBlock({
       sessionStartDate: options.sessionStartDate ?? formatLocalDate(new Date()),
       platform: options.platform,
       versionControl: options.versionControl,
     }),
-  });
+  };
+  const blocks: ReadonlyArray<readonly [SystemPromptBlock['key'], TemplateValue]> = [
+    ['identity', parts.identity],
+    ...sections,
+    ['system_notification_protocol', parts.system_notification_protocol],
+    ['environment', parts.environment],
+  ];
+  return {
+    ...renderPromptTemplate(input.templates.system_prompt, parts),
+    blocks: blocks.map(([key, value]) => ({ key, text: typeof value === 'string' ? value : value.text })),
+  };
 }

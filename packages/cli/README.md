@@ -65,7 +65,9 @@ It accepts prompt-affecting Sandpiper/Pi flags such as `--identity`, `--append-s
 
 Pass `--json` for machine-readable output containing the rendered prompt and the resolved paths of file-backed identity, system prompt, appended prompt, and context inputs. Raw prompt flag values are intentionally absent from the source list because they have no file to update.
 
-The JSON output also has `editableSpans`: the runs of `prompt` copied verbatim from a system prompt template or a user file, each with its offsets in the prompt and in the file. See [editable spans](../../.sandpiper/docs/specs/sandpiper-system-prompt.md#editable-spans).
+The JSON output also has `editableSpans`. A span gives the position of text in the prompt and in its source file. See [editable spans](../../.sandpiper/docs/specs/sandpiper-system-prompt.md#editable-spans).
+
+Pass `--blocks` to print each Sandpiper template block under its key, then the full prompt. Pi-generated sections and extension contributions appear only in the full prompt. If you pass both `--json` and `--blocks`, the command prints JSON.
 
 Pass `--edit` to open the rendered prompt in a Glimpse editor window instead. File-backed text is editable there; edits are previewed as diffs before they are written to their files. See "Prompt editor" in the [system prompt spec](../../.sandpiper/docs/specs/sandpiper-system-prompt.md#prompt-editor) for the editor flags.
 
@@ -81,7 +83,8 @@ birdup roux --runner "$PWD/packages/cli/bin/sandpiper-system-prompt" > /tmp/roux
 | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | `sandpiper_standalone.ts`     | Runtime shim that passes real dependencies to `main(deps)`                                                              |
 | `standalone_main.ts`          | Configures the Sandpiper runtime and starts Pi                                                                          |
-| `sandpiper_system_prompt.ts`  | Diagnostic entrypoint that configures the Sandpiper runtime and renders the prompt without a model request              |
+| `sandpiper_system_prompt.ts`  | Diagnostic shim that passes real dependencies to `main(deps)`                                                           |
+| `system_prompt_main.ts`       | Configures the diagnostic and selects the output format                                                                 |
 | `system_prompt_diagnostic.ts` | SDK-based diagnostic session orchestration                                                                              |
 | `prompt_editor/`              | `sandpiper-system-prompt --edit`: maps the rendered prompt to its files, and serves the editor page in a Glimpse window |
 | `bin/sandpiper`               | Stable workspace bin shim for the normal runtime                                                                        |

@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -205,7 +204,7 @@ describe('standalone bootstrap', () => {
   it('sets Pi environment before importing Pi', () => {
     const env: Record<string, string | undefined> = {};
     configurePiEnvironment(
-      { cwd: process.cwd(), packageDir: '/bundle', piPackageDir: '/pi-package', piVersion: '1.3.0' },
+      { cwd: '/sandbox/launch', packageDir: '/bundle', piPackageDir: '/pi-package', piVersion: '1.3.0' },
       env,
     );
     expect(env.PI_PACKAGE_DIR).toBe('/bundle');
@@ -220,7 +219,7 @@ describe('standalone bootstrap', () => {
   ])("leaves Pi's version check on unless %s turns it off", (key, value) => {
     const env: Record<string, string | undefined> = {};
     configurePiEnvironment(
-      { cwd: process.cwd(), packageDir: '/bundle', piPackageDir: '/pi-package', piVersion: '1.3.0' },
+      { cwd: '/sandbox/launch', packageDir: '/bundle', piPackageDir: '/pi-package', piVersion: '1.3.0' },
       env,
     );
     mirrorPiSandpiperEnvironment(env);
@@ -231,31 +230,19 @@ describe('standalone bootstrap', () => {
     expect(env.PI_SKIP_VERSION_CHECK).toBe('1');
   });
 
-  it('keeps the default Journal directory anchored to launch cwd in child processes', () => {
-    const root = mkdtempSync(join(tmpdir(), 'sandpiper-journal-env-'));
-    try {
-      const env: NodeJS.ProcessEnv = {};
-      configurePiEnvironment(
-        { cwd: process.cwd(), packageDir: '/bundle', piPackageDir: '/pi-package', piVersion: '1.3.0' },
-        env,
-      );
-      const journalDir = join(process.cwd(), '.sandpiper');
-      expect(env.AGENT_JOURNAL_DIR).toBe(journalDir);
-      const childValue = execFileSync(process.execPath, ['-e', 'console.log(process.env.AGENT_JOURNAL_DIR)'], {
-        cwd: root,
-        env,
-        encoding: 'utf8',
-      });
-      expect(childValue.trim()).toBe(journalDir);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+  it('anchors the default Journal directory to the supplied launch cwd', () => {
+    const env: NodeJS.ProcessEnv = {};
+    configurePiEnvironment(
+      { cwd: '/sandbox/launch', packageDir: '/bundle', piPackageDir: '/pi-package', piVersion: '1.3.0' },
+      env,
+    );
+    expect(env.AGENT_JOURNAL_DIR).toBe('/sandbox/launch/.sandpiper');
   });
 
   it.each(['/custom/notes', '../relative-notes', ''])('preserves the supplied Journal directory %j', (value) => {
     const env: NodeJS.ProcessEnv = { AGENT_JOURNAL_DIR: value };
     configurePiEnvironment(
-      { cwd: process.cwd(), packageDir: '/bundle', piPackageDir: '/pi-package', piVersion: '1.3.0' },
+      { cwd: '/sandbox/launch', packageDir: '/bundle', piPackageDir: '/pi-package', piVersion: '1.3.0' },
       env,
     );
     expect(env.AGENT_JOURNAL_DIR).toBe(value);

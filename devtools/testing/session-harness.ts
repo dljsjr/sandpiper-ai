@@ -33,6 +33,7 @@ import {
   SettingsManager,
   type Theme,
 } from '@earendil-works/pi-coding-agent';
+import { vi } from 'vitest';
 
 export interface Sandbox {
   readonly root: string;
@@ -53,6 +54,10 @@ export async function createSandbox(): Promise<Sandbox> {
   const sessionDir = join(root, 'sessions');
   const runtimeDir = join(root, 'runtime');
   await Promise.all([cwd, agentDir, home, sessionDir, runtimeDir].map((dir) => mkdir(dir)));
+  // Pi discovers ~/.agents/skills from HOME even when the agent directory is explicit.
+  const previousHome = process.env.HOME;
+  vi.stubEnv('HOME', home);
+  let disposal: Promise<void> | undefined;
   return {
     root,
     cwd,
@@ -70,7 +75,13 @@ export async function createSandbox(): Promise<Sandbox> {
       writeFileSync(path, content);
       return path;
     },
-    dispose: () => rm(root, { recursive: true, force: true }),
+    dispose() {
+      if (disposal === undefined) {
+        vi.stubEnv('HOME', previousHome);
+        disposal = rm(root, { recursive: true, force: true });
+      }
+      return disposal;
+    },
   };
 }
 

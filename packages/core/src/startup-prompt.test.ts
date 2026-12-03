@@ -24,6 +24,7 @@ function operations() {
     buildSystemPrompt: vi.fn<NonNullable<StartupPromptDependencies['buildSystemPrompt']>>(() => ({
       text: 'prompt',
       spans: [],
+      blocks: [],
     })),
     detectVersionControl: vi.fn(async () => ({
       system: 'jj' as const,
@@ -82,7 +83,11 @@ describe('startup prompt operations', () => {
       systemPromptOptions: promptOptions,
       templates,
     };
-    expect(buildSandpiperStartupPrompt(input, fake.host, dependencies)).toEqual({ text: 'prompt', spans: [] });
+    expect(buildSandpiperStartupPrompt(input, fake.host, dependencies)).toEqual({
+      text: 'prompt',
+      spans: [],
+      blocks: [],
+    });
     expect(dependencies.buildSystemPrompt).toHaveBeenCalledWith(
       expect.objectContaining({
         piCodingAgentPackage: '/pi/package',

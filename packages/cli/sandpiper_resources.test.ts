@@ -70,7 +70,7 @@ it.each([true, false])('classifies all bundled flags as persisted or diagnostic-
     }),
   });
   const persistedFlags = ['github-identity', 'identity', 'tattler-id'];
-  const diagnosticOnly = ['json'];
+  const diagnosticOnly = ['blocks', 'json'];
   expect([...proc.session.extensionRunner.getFlags().keys()].sort()).toEqual(
     diagnostic ? [...persistedFlags, ...diagnosticOnly].sort() : persistedFlags,
   );
@@ -86,6 +86,7 @@ it('passes the startup prompt and web operations from the composition root to th
   const buildSystemPrompt = vi.fn<NonNullable<StartupPromptDependencies['buildSystemPrompt']>>(() => ({
     text: 'fixture preamble',
     spans: [],
+    blocks: [],
   }));
   const fetch = vi.fn<typeof executeWebFetchTool>(async (_adapter, input) => ({
     content: [],

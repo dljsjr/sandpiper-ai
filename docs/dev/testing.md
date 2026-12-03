@@ -33,9 +33,15 @@ The contract lane runs on both runtimes because the shipped CLI runs on both. Ad
 - Keep end-to-end tests for what only a real process shows: flag parsing, exit status, environment inheritance by child processes, and cleanup at process exit. An end-to-end test does not repeat a unit test.
 - Pass paths to the code under test, as [Test environment](#test-environment) describes.
 
+## CLI startup
+
+Call `main(deps)` to test startup for either CLI. Pass a fake Host, an output recorder, and a fake `loadPi`. Pi reads the real process environment and can exit the process. The prompt diagnostic can still use its real renderer with sandbox paths.
+
 ## Session harness
 
 Use `createSandbox` for temporary directories, `createModelScript` for model replies, and `startProcess` for a real Pi session. Pass the sandbox paths to the extensions. When the test ends, dispose the process before removing the sandbox.
+
+Pi scans `~/.agents/skills` even if you pass an agent directory. The sandbox sets `HOME` to its own directory and restores that variable when it closes. This is only for Pi's skill discovery. Sandpiper code takes paths as parameters.
 
 Queue one scripted reply per model request, including replies to tool results. Script UI dialog answers when the test opens a dialog. An unscripted request or dialog fails the test.
 
@@ -62,7 +68,7 @@ The test scripts do not override Git or jj configuration. Contract and end-to-en
 | Rule                                                                                                                                                                                                  | Applies to                                                                                                |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
 | No `node:child_process` or `node:process` import                                                                                                                                                      | Production code (except the Host adapter) and unit tests                                                  |
-| No global `process`                                                                                                                                                                                   | Production code and unit tests, except the Host adapter, legacy CLI entry points, and parked Chorus       |
+| No global `process`                                                                                                                                                                                   | Production code and unit tests, except the Host adapter, CLI shims, and parked Chorus                     |
 | No global `globalThis.process` or `Bun`                                                                                                                                                               | Production code and unit tests                                                                            |
 | No `console` calls                                                                                                                                                                                    | Production code                                                                                           |
 | No `node:os` import except `constants`, and no `getAgentDir` from Pi                                                                                                                                  | Production code; the Host adapter resolves OS paths, and the CLI entry points resolve the agent directory |
