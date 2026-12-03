@@ -1,45 +1,40 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, it } from 'vitest';
-import { encodeMockScript, MOCK_RECORD_ENV_VAR, MOCK_SCRIPT_ENV_VAR } from './mock-provider.js';
-import { runPrintMode } from './print-mode-driver.js';
+import { expect, it, onTestFinished } from 'vitest';
+import { createIsolatedEnvironment, mockProviderArgs, sourceArgs } from './harness.js';
+import { encodeMockScript, MOCK_SCRIPT_ENV_VAR } from './mock-provider.js';
+import { runCli } from './run-cli.js';
 
-it('does not send inherited secrets from an offline Sandpiper child to the model', () => {
-  const scratch = mkdtempSync(join(tmpdir(), 'sandpiper-inherited-secrets-'));
-  try {
-    const record = join(scratch, 'model-requests.jsonl');
-    const script = encodeMockScript([
-      {
-        type: 'toolCall',
-        toolName: 'bash',
-        arguments: {
-          command: `printf "child snapshot: %s/%s/%s/%s" "\${SANDPIPER_PARENT_TEST_KEY-missing}" "\${PI_PARENT_TEST_KEY-missing}" "\${GH_TOKEN-missing}" "\${KEEP_TEST_VAR-missing}"`,
-        },
-      },
-      { type: 'text', text: 'done' },
-    ]);
-    const run = runPrintMode({
-      entry: 'sandpiper',
-      prompt: 'Print the child environment probe.',
-      env: {
-        [MOCK_SCRIPT_ENV_VAR]: script,
-        [MOCK_RECORD_ENV_VAR]: record,
-        SANDPIPER_ONEPASSWORD_EXPORTS: 'SANDPIPER_PARENT_TEST_KEY',
-        SANDPIPER_PARENT_TEST_KEY: 'inherited-onepassword-secret',
-        PI_PARENT_TEST_KEY: 'inherited-alias-secret',
-        SANDPIPER_GITHUB_EXPORTS: 'GH_TOKEN',
-        GH_TOKEN: 'inherited-github-secret',
-        KEEP_TEST_VAR: 'preserved',
-      },
-    });
+it('clears inherited secrets before loading extensions and before any shell tool inherits the environment', () => {
+  const box = createIsolatedEnvironment({
+    SANDPIPER_ONEPASSWORD_EXPORTS: 'SANDPIPER_FIXTURE_SECRET',
+    SANDPIPER_FIXTURE_SECRET: 'parent 1Password secret',
+    PI_FIXTURE_SECRET: 'parent alias',
+    SANDPIPER_GITHUB_EXPORTS: 'GH_TOKEN',
+    GH_TOKEN: 'parent GitHub token',
+    KEEP_ME: 'unrelated launch value',
+    [MOCK_SCRIPT_ENV_VAR]: encodeMockScript([
+      { type: 'toolCall', toolName: 'bash', arguments: { command: 'node shell-probe.mjs' } },
+      { type: 'text', text: 'Done.' },
+    ]),
+  });
+  onTestFinished(box.cleanup);
+  const factorySnapshot = join(box.cwd, 'factory.json');
+  const shellSnapshot = join(box.cwd, 'shell.json');
+  const extension = join(box.cwd, 'factory-probe.mjs');
+  const capture = `import { writeFileSync } from 'node:fs';
+function save(path) {
+  const keys = ['GH_TOKEN', 'SANDPIPER_FIXTURE_SECRET', 'PI_FIXTURE_SECRET', 'KEEP_ME'];
+  writeFileSync(path, JSON.stringify(Object.fromEntries(keys.map((key) => [key, process.env[key]]))));
+}
+`;
+  writeFileSync(extension, `${capture}export default () => save(${JSON.stringify(factorySnapshot)});`);
+  writeFileSync(join(box.cwd, 'shell-probe.mjs'), `${capture}save(${JSON.stringify(shellSnapshot)});`);
 
-    expect(run.exitCode, run.stderr).toBe(0);
-    expect(run.stdout.trim()).toBe('done');
-    const seen = readFileSync(record, 'utf8');
-    expect(/"text":"child snapshot: ([^"]*)"/.exec(seen)?.[1]).toBe('missing/missing/missing/preserved');
-    expect(/inherited-(onepassword|alias|github)-secret/.test(seen)).toBe(false);
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
+  const result = runCli(box, 'bun', sourceArgs(...mockProviderArgs(), '-e', extension, '-p', 'Run the shell probe.'));
+
+  expect(result.status, result.stderr).toBe(0);
+  for (const path of [factorySnapshot, shellSnapshot]) {
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ KEEP_ME: 'unrelated launch value' });
   }
-}, 30_000);
+});

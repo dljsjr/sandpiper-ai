@@ -1,6 +1,6 @@
 import { createToolSearchExtension, type ExtensionFactory } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
-import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   createModelScript,
   createSandbox,
@@ -17,6 +17,7 @@ import {
   buildSystemPromptSections,
 } from '../../node_modules/@earendil-works/pi-coding-agent/dist/core/system-prompt.js';
 import webFetchExtension from '../web-fetch/src/index.js';
+import { type RenderRequest, WEB_FETCH_RENDERER_CHANNEL } from '../web-fetch/src/render.js';
 import { createRendererExtension } from '../web-fetch/src/renderer-extensions.js';
 import { registerDeferredToolHooks } from './deferred-tools.js';
 import { registerStartupPromptHooks } from './startup-hooks.js';
@@ -191,6 +192,49 @@ describe('loading a deferred tool in a session', () => {
     expect(section(second, 'tools')).toContain('\n- deferred_probe: Report the probe state\n');
     expect(section(second, 'deferred_tools')).not.toContain('deferred_probe');
     expect(section(second, 'deferred_tools')).toContain('  - idle_helper: Wait for nothing');
+  });
+
+  it('exposes the final renderer choices when web_fetch loads and keeps them stable across turns', async () => {
+    const url = 'https://example.invalid/app';
+    const fixture = createTestHost();
+    fixture.route('https://example.invalid/llms.txt', () => new Response(null, { status: 404 }));
+    const renderPage = async (_request: RenderRequest) => ({
+      html: '<html><body><article><h1>Fixture page</h1><p>Rendered article content.</p></article></body></html>',
+    });
+    const render = vi.fn(renderPage);
+    const other = vi.fn(renderPage);
+    const webFetch: ExtensionFactory = (pi) => webFetchExtension(pi, { host: fixture.host });
+    const registerRenderers: ExtensionFactory = (pi) => {
+      pi.on('resources_discover', () => {
+        pi.events.emit(WEB_FETCH_RENDERER_CHANNEL, { id: 'fixture-a', render: other });
+        pi.events.emit(WEB_FETCH_RENDERER_CHANNEL, { id: 'fixture-b', render });
+      });
+    };
+    const model = createModelScript(
+      { toolCall: 'tool_search', arguments: { query: 'web_fetch' } },
+      { toolCall: 'web_fetch', arguments: { url, renderer: 'fixture-b' } },
+      { text: 'first turn done' },
+      { text: 'second turn done' },
+    );
+    const proc = await startSession(model, { extensions: [...sandpiperExtensions, webFetch, registerRenderers] });
+
+    await proc.prompt('Render the page');
+    await proc.prompt('Another turn');
+
+    expect(render).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ url }), expect.any(Object));
+    expect(other).not.toHaveBeenCalled();
+    expect(proc.toolResults()).toContainEqual(expect.objectContaining({ toolName: 'web_fetch', isError: false }));
+    expect(model.requests).toHaveLength(4);
+    const systems = model.requests.map(({ messages }) => messages.filter((message) => message.role === 'system'));
+    const [before, loaded, ...later] = systems;
+    expect(before).toHaveLength(1);
+    const [initial, delta] = loaded ?? [];
+    expect(loaded).toHaveLength(2);
+    expect([initial]).toEqual(before);
+    const tool = delta?.toolsAdded?.find(({ name }) => name === 'web_fetch');
+    expect(tool?.parameters).not.toHaveProperty('properties.render');
+    expect(tool?.parameters).toHaveProperty('properties.renderer.enum', ['none', 'fixture-a', 'fixture-b']);
+    for (const messages of later) expect(messages).toEqual(loaded);
   });
 
   it('keeps web_fetch loaded after resuming, when it registers again on the first run', async () => {

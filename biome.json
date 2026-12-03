@@ -213,23 +213,6 @@
           }
         }
       }
-    },
-    {
-      "includes": ["devtools/e2e/harness.test.ts"],
-      "linter": {
-        "rules": {
-          "style": {
-            "noRestrictedGlobals": {
-              "level": "error",
-              "options": {
-                "deniedGlobals": {
-                  "Bun": "Unit tests do not use runtime APIs. Use a fake Host, or move the test to the contract or e2e lane."
-                }
-              }
-            }
-          }
-        }
-      }
     }
   ]
 }

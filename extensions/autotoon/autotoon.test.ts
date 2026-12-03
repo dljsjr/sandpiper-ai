@@ -1,6 +1,8 @@
+import { createBashToolDefinition } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { createModelScript, createSandbox, startProcess } from '../../devtools/testing/session-harness.js';
+import { testSandbox, testSession } from '../../devtools/testing/test-session.js';
 import autotoon, { convertToolResult } from './autotoon.js';
 import { TOON_HEADER } from './core.js';
 
@@ -44,6 +46,61 @@ describe('AutoTOON tool results', () => {
 
   it('leaves nested tool results unchanged', () => {
     expect(convertToolResult({ ...result, parentToolCallId: 'tc-parent' })).toBeUndefined();
+  });
+
+  it('preserves exact text and structured content through the built-in read tool', async () => {
+    const box = await testSandbox();
+    const source = `${JSON.stringify(records, null, 2)}\n`;
+    const path = box.write('project/fixture.json', source);
+    const model = createModelScript({ toolCall: 'read', arguments: { path } }, { text: 'read the fixture' });
+    const proc = await testSession(box, model, { extensions: [autotoon] });
+
+    await proc.prompt('Read the fixture');
+
+    expect(proc.toolResults()).toMatchObject([
+      {
+        toolName: 'read',
+        isError: false,
+        result: { content: [{ type: 'text', text: source }], structuredContent: source },
+      },
+    ]);
+  });
+
+  it('converts the built-in bash tool result without changing its structured output', async () => {
+    const box = await testSandbox();
+    const model = createModelScript(
+      { toolCall: 'bash', arguments: { command: 'print records' } },
+      { text: 'read the records' },
+    );
+    const proc = await testSession(box, model, {
+      extensions: [
+        autotoon,
+        (pi) =>
+          pi.registerTool(
+            createBashToolDefinition(box.cwd, {
+              operations: {
+                async exec(_command, _cwd, { onData }) {
+                  onData(Buffer.from(json));
+                  return { exitCode: 0 };
+                },
+              },
+            }),
+          ),
+      ],
+    });
+
+    await proc.prompt('Print the records');
+
+    expect(proc.toolResults()).toMatchObject([
+      {
+        toolName: 'bash',
+        isError: false,
+        result: {
+          content: [{ type: 'text', text: expect.stringContaining(TOON_HEADER) }],
+          structuredContent: { output: json, exit_code: 0, truncated: false },
+        },
+      },
+    ]);
   });
 
   it('converts JSON in Pi tool results without changing non-JSON blocks or metadata', async () => {

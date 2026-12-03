@@ -3,6 +3,7 @@
   "version": "0.0.1",
   "packageManager": "bun@1.4.4",
   "engines": {
+    "node": "^24.15.0 || >=26.0.0",
     "bun": ">=1.4.4"
   },
   "author": "Doug Stephen <dljs.jr@dougstephenjr.com>",
@@ -37,8 +38,8 @@
     "check:markdown": "prettier --check \"**/*.md\"",
     "check": "bun run check:tsc && bun run check:biome-check && bun run check:knip && bun run check:markdown",
     "test": "bun run build && bun run test:vitest && bun run test:contract:node",
-    "test:vitest": "bun --bun vitest run",
-    "test:unit": "bun --bun vitest run --project unit",
+    "test:vitest": "bun ./node_modules/vitest/vitest.mjs run",
+    "test:unit": "bun ./node_modules/vitest/vitest.mjs run --project unit",
     "test:contract:node": "node ./node_modules/vitest/vitest.mjs run --project contract",
     "build": "rm -rf dist && bun build --sourcemap --production --minify --target=bun --splitting --chunk-naming 'chunks/[name]-[hash].[ext]' --external @1password/sdk --external jsdom --external '@earendil-works/*' ./packages/cli/sandpiper_standalone.ts ./packages/cli/sandpiper_system_prompt.ts --outdir ./dist",
     "pack:cli": "bun run build && bun pm pack --ignore-scripts --destination ./dist",
