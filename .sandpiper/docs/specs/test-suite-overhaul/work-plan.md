@@ -1,6 +1,6 @@
 # Test-suite overhaul: work plan
 
-Status: agreed by the maintainer on 2026-12-02. Phase 1 and Phase 2 complete on 2026-12-03. Task: AGENT-347. Requirements: [prd.md](prd.md). Design: [sdd.md](sdd.md).
+Status: agreed by the maintainer on 2026-12-02. Phase 1 and Phase 2 complete on 2026-12-03. Phase 3 in progress. Task: AGENT-347. Requirements: [prd.md](prd.md). Design: [sdd.md](sdd.md).
 
 ## Baseline
 
@@ -102,12 +102,16 @@ Deliverables:
 2. `Host.run` replaces `runCommand` and `RenderTools.run`. `ProcessManager` uses `Host.spawn` and `Host.env`.
 3. `createSandpiperExtensionFactories(deps)` takes the `Host`, the agent directory, the 1Password startup object, and the reporter. The module-level state in the SDD list moves into per-process state. The inner seams that production does not use today are passed through.
 4. The 9 files with module replacement and the 24 files with their own `ExtensionAPI` stubs move to fakes or to the session harness.
+5. A lint rule rejects hand-written `ExtensionAPI` stubs in tests (`as unknown as ExtensionAPI` and `as ExtensionAPI` casts). Its legacy allowlist keeps only the parked Chorus tests and the Phase 4 files at the end of the phase.
+
+Phase 3 runs as two parallel tracks with separate file ownership. Track A builds the `Host`, the composition root, and the seams, and migrates the tests that depend on them. Track B moves the `ExtensionAPI` stubs of the self-contained extensions (autotoon, the clock, context management, deferred tools, the skill tool, the startup header, turn control, and four Tattler modules) to the session harness or to functions with typed inputs, and adds the lint rule. The coordinator integrates the two tracks.
 
 Exit criteria:
 
 - No test uses module replacement.
 - The production rules of the lint gate have allowlist entries only for the entry points, which Phase 4 migrates.
 - No Phase 3 file in "Unit-lane exceptions" starts a process or opens a socket.
+- The `ExtensionAPI` stub rule's allowlist has only the parked Chorus tests and the Phase 4 files.
 
 ### Phase 4: Entry points
 
