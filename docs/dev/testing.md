@@ -41,7 +41,7 @@ Call `main(deps)` to test startup for either CLI. Pass a fake Host, an output re
 
 Use `createSandbox` for temporary directories, `createModelScript` for model replies, and `startProcess` for a real Pi session. Pass the sandbox paths to the extensions. When the test ends, dispose the process before removing the sandbox.
 
-Pi scans `~/.agents/skills` even if you pass an agent directory. The sandbox sets `HOME` to its own directory and restores that variable when it closes. This is only for Pi's skill discovery. Sandpiper code takes paths as parameters.
+Pi scans `~/.agents/skills` even if you pass an agent directory. The sandbox sets `HOME` to its own directory and restores that variable when it closes. If a test opens nested sandboxes, close them in reverse order. This stub is only for Pi's skill discovery. Sandpiper code takes paths as parameters.
 
 Queue one scripted reply per model request, including replies to tool results. Script UI dialog answers when the test opens a dialog. An unscripted request or dialog fails the test.
 

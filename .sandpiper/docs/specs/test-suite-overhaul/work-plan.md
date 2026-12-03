@@ -365,6 +365,14 @@ The unit run compared 9,146 paths before and after. It found no new or changed f
 
 An offline install of the packed CLI passed on Bun 1.4.5 and Node 26.14.0, with isolated home, agent, runtime, and session directories. Bun used the installed launchers. Node ran the same bundles directly. The mock provider answered a print turn. `--version` printed Sandpiper 0.0.1 and Pi 1.7.0. The text after the block list matched the 5,585-character prompt from `--json`.
 
-RPC exercised session behavior in place of the terminal UI. On both runtimes, a prompt saved the first session. `new_session`, the RPC equivalent of `/new`, returned a new session ID and an empty transcript. A new process opened the old file with `--session`, recovered its ID and transcript, and answered another prompt.
+RPC exercised session behavior. On both runtimes, a prompt saved the first session. `new_session`, the RPC equivalent of `/new`, returned a new session ID and an empty transcript. A new process opened the old file with `--session`, recovered its ID and transcript, and answered another prompt.
+
+The reviewer also ran the built CLI in a pseudo-terminal, a device that acts as a terminal for the test script. Bun passed start, a prompt, `/new`, and resume with `-c`. Node passed start, a prompt, and resume with `-c`. The Node script did not confirm `/new`.
 
 The session sandbox now stubs only `HOME`, for Pi's automatic `~/.agents/skills` scan. It restores the previous value on disposal. SDD D13 records this boundary and the upstream limitation. Sandpiper code still takes filesystem paths as parameters.
+
+#### Review fixes
+
+The GitHub lifecycle cases check that notifications do not disclose private file text, the API body, or secret provider errors. A mutation that reports a raw process-probe error fails the leak check. New CLI tests check that malformed version arguments and subcommands reach Pi. They also check the single Tattler warning, the JSON payload, and the warning prefix that the prompt editor uses. Nested sandboxes now reject disposal out of order.
+
+After the fixes, `bun check` passed with no warnings. `bun run test` passed 120 files and 1,068 tests on Bun in 28.48 s, including four expected failures. Node passed 11 files and 88 contract tests in 1.44 s. The marker run passed 96 unit files and 947 tests in 4.18 s, with no changes across 9,146 paths.

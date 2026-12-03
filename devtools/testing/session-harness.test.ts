@@ -50,6 +50,18 @@ it('discovers skills under the sandbox home and restores the previous home on di
   ]);
 });
 
+it('rejects disposing an outer sandbox before the inner sandbox', async () => {
+  const outer = await sandbox();
+  const inner = await sandbox();
+
+  expect(() => outer.dispose()).toThrow();
+
+  await inner.dispose();
+  await outer.dispose();
+  expect(existsSync(outer.root)).toBe(false);
+  expect(existsSync(inner.root)).toBe(false);
+});
+
 it('records requests and tool results from real Pi turns', async () => {
   const box = await sandbox();
   const model = createModelScript({ toolCall: 'probe', arguments: { n: 5 } }, { text: 'answer' }, { text: 'wake' });

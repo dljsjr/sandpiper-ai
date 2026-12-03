@@ -222,7 +222,7 @@ The suite has no global environment sandbox (D13). A test run inherits the envir
 
 - Code that reads or writes a file takes the path as a parameter. Production passes the real location, such as `$HOME` or the agent directory. A test passes a temporary directory.
 - Code that needs anything else from the process takes it as a dependency, through the `Host` or a narrower parameter. A test passes a fake.
-- A test can stub an environment variable that its code reads, with `vi.stubEnv`, and restore it when the test ends. The session harness does not change the environment.
+- A test can use `vi.stubEnv` for one variable and restore it when the test ends. The session sandbox stubs only `HOME` for Pi skill discovery (D13).
 
 Bun fixes `os.homedir()` when a process starts, so a test that stubs `HOME` does not move it. Code must take paths as parameters and not derive them from `homedir()`.
 
@@ -321,7 +321,7 @@ The rules are:
 - Any other dependency is injected, and the test passes a fake.
 - A single test can stub a variable with `vi.stubEnv`. No test depends on a global requirement to clean the environment.
 
-Pi boundary: `HOME` for `~/.agents/skills` discovery. In Pi 1.7, `dist/core/package-manager.js:97` reads `process.env.HOME`, and line 2198 uses it for automatic skill discovery. Pi has no option to turn off this scan, even with an explicit agent directory. The session sandbox stubs only `HOME` for its lifetime and restores the previous value on disposal. The diagnostic tests use the same sandbox. An upstream path parameter would remove this exception.
+Pi boundary: `HOME` for `~/.agents/skills` discovery. In Pi 1.7, `dist/core/package-manager.js:98` reads `process.env.HOME`, and line 2198 uses it for automatic skill discovery. Pi has no option to turn off this scan, even with an explicit agent directory. The stub lasts for the life of the sandbox, not just the Pi runtime. Dispose nested sandboxes in reverse creation order to restore the previous value. The diagnostic tests use the same sandbox. An upstream path parameter would remove this exception.
 
 Rejected: a Vitest global setup that removed the inherited `PI_*`, `SANDPIPER_*`, `GIT_CONFIG*`, and `XDG_*_HOME` variables, pointed `HOME` and both agent directory variables at a temporary directory, and failed a test file whose worker started outside it. Phase 1 built it, and the maintainer rejected it. Rejected: production code that writes to `os.homedir()`, so that tests must fake `HOME`. On Bun, a fake `HOME` does not move `os.homedir()` anyway.
 

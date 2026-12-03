@@ -77,6 +77,7 @@ export async function createSandbox(): Promise<Sandbox> {
     },
     dispose() {
       if (disposal === undefined) {
+        if (process.env.HOME !== home) throw new Error('Dispose session sandboxes in reverse creation order');
         vi.stubEnv('HOME', previousHome);
         disposal = rm(root, { recursive: true, force: true });
       }
