@@ -1,7 +1,9 @@
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
-import { describe, expect, it, vi } from 'vitest';
+import type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
+import { expect, it, vi } from 'vitest';
+import { createModelScript, type Sandbox } from '../../devtools/testing/session-harness.js';
+import { createTestHost } from '../../devtools/testing/test-host.js';
+import { testSandbox, testSession } from '../../devtools/testing/test-session.js';
+import type { Host } from '../../packages/core/src/host.js';
 import {
   createBackgroundProcessExtension,
   createContextManagementExtension,
@@ -11,133 +13,52 @@ import {
 } from './extension-factories.js';
 import { createIdentityProcessState } from './startup-hooks.js';
 
-const agentDir = join(tmpdir(), 'sandpiper-extension-factories-agent');
+const factories: ReadonlyArray<{ make: (box: Sandbox, host: Host) => ExtensionFactory; tools: string[] }> = [
+  { make: (box) => createSkillLoadingExtension(box.agentDir), tools: ['skill'] },
+  { make: () => createTurnControlExtension(), tools: ['done'] },
+  { make: () => createContextManagementExtension(), tools: [] },
+  {
+    make: (_box, host) => createBackgroundProcessExtension({ host }),
+    tools: ['start_background_process', 'check_background_process', 'stop_background_process'],
+  },
+];
 
-function createExtensionCapture(): {
-  readonly pi: Pick<
-    ExtensionAPI,
-    'appendEntry' | 'events' | 'getFlag' | 'on' | 'registerCommand' | 'registerFlag' | 'registerTool'
-  >;
-  readonly commands: string[];
-  readonly events: string[];
-  readonly flags: string[];
-  readonly tools: string[];
-} {
-  const commands: string[] = [];
-  const events: string[] = [];
-  const flags: string[] = [];
-  const tools: string[] = [];
-
-  return {
-    pi: {
-      events: {
-        on: vi.fn(),
-        emit: vi.fn(),
-      } as unknown as ExtensionAPI['events'],
-      getFlag: vi.fn(() => false) as ExtensionAPI['getFlag'],
-      on: ((event: string) => {
-        events.push(event);
-        return () => {};
-      }) as ExtensionAPI['on'],
-      registerCommand: ((name: string) => {
-        commands.push(name);
-      }) as ExtensionAPI['registerCommand'],
-      registerFlag: ((name: string) => {
-        flags.push(name);
-      }) as ExtensionAPI['registerFlag'],
-      registerTool: ((tool: { readonly name: string }) => {
-        tools.push(tool.name);
-      }) as ExtensionAPI['registerTool'],
-      appendEntry: vi.fn() as ExtensionAPI['appendEntry'],
-    },
-    commands,
-    events,
-    flags,
-    tools,
-  };
-}
-
-describe('system extension factory split', () => {
-  it('registers each neutral capability as an independent extension', () => {
-    const skillLoading = createExtensionCapture();
-    createSkillLoadingExtension('/unused-agent-dir')(skillLoading.pi as ExtensionAPI);
-    expect(skillLoading.tools).toEqual(['skill']);
-    expect(skillLoading.events).toEqual([]);
-
-    const turnControl = createExtensionCapture();
-    createTurnControlExtension()(turnControl.pi as ExtensionAPI);
-    expect(turnControl.tools).toEqual(['done']);
-    expect(turnControl.events).toEqual([]);
-
-    const contextManagement = createExtensionCapture();
-    createContextManagementExtension()(contextManagement.pi as ExtensionAPI);
-    expect(contextManagement.tools).toEqual([]);
-    expect(contextManagement.events).toEqual(['turn_end', 'before_agent_start']);
-
-    const backgroundProcess = createExtensionCapture();
-    createBackgroundProcessExtension()(backgroundProcess.pi as ExtensionAPI);
-    expect(backgroundProcess.tools).toEqual([
-      'start_background_process',
-      'check_background_process',
-      'stop_background_process',
-    ]);
-    expect(backgroundProcess.events).toEqual(['session_shutdown']);
-
-    for (const capture of [skillLoading, turnControl, contextManagement, backgroundProcess]) {
-      expect(capture.flags).toEqual([]);
-    }
-  });
-
-  it('registers an opt-in system prompt diagnostic command', () => {
-    const { pi, commands } = createExtensionCapture();
-
-    createSandpiperIdentityExtension(
-      {
-        agentDir,
-        promptChangeDiffDir: undefined,
-        sessionEnv: {},
-        setExitCode: () => {},
-        reporter: { report: () => {} },
-        systemPromptDiagnostic: {
-          commandName: '__sandpiper-system-prompt',
-          onPrompt: vi.fn(),
-        },
-      },
-      createIdentityProcessState(),
-    )(pi as ExtensionAPI);
-
-    expect(commands).toContain('__sandpiper-system-prompt');
-  });
-
-  it('registers Sandpiper identity behavior separately from neutral tools', () => {
-    const { pi, commands, events, flags, tools } = createExtensionCapture();
-
-    createSandpiperIdentityExtension(
-      {
-        agentDir,
-        promptChangeDiffDir: undefined,
-        sessionEnv: {},
-        setExitCode: () => {},
-        reporter: { report: () => {} },
-      },
-      createIdentityProcessState(),
-    )(pi as ExtensionAPI);
-
-    expect(tools).toEqual([]);
-    expect(commands).toEqual([]);
-    expect(flags).toEqual(['identity']);
-    expect(events).toEqual([
-      'session_start', // registerStartupPromptHooks
-      'session_tree', // registerStartupPromptHooks
-      'session_shutdown', // registerStartupPromptHooks
-      'input', // registerStartupPromptHooks
-      'session_before_compact', // registerStartupPromptHooks
-      'session_before_tree', // registerStartupPromptHooks
-      'before_agent_start', // registerStartupPromptHooks
-      'session_start', // registerSessionContinuityHooks
-      'session_start', // registerStartupHeader
-      'session_start', // registerDeferredToolHooks
-      'before_agent_start', // registerDeferredToolHooks
-    ]);
-  });
+it.each(factories)('loads a neutral capability independently of identity: $tools', async ({ make, tools }) => {
+  const box = await testSandbox();
+  const { host } = createTestHost();
+  const proc = await testSession(box, createModelScript(), { extensions: [make(box, host)] });
+  const { extensionRunner } = proc.session;
+  expect(extensionRunner.getAllRegisteredTools().map(({ definition }) => definition.name)).toEqual(tools);
+  expect([...extensionRunner.getFlags()]).toEqual([]);
 });
+
+it.each([true, false])(
+  'loads identity without neutral tools and enables its command only for diagnostics (%s)',
+  async (diagnostic) => {
+    const box = await testSandbox();
+    const { host } = createTestHost();
+    const onPrompt = vi.fn();
+    const proc = await testSession(box, createModelScript(), {
+      extensions: [
+        createSandpiperIdentityExtension(
+          {
+            host,
+            agentDir: box.agentDir,
+            promptChangeDiffDir: undefined,
+            reporter: { report: () => {} },
+            systemPromptDiagnostic: diagnostic ? { commandName: 'describe-prompt', onPrompt } : undefined,
+          },
+          createIdentityProcessState(),
+        ),
+      ],
+    });
+    const { extensionRunner } = proc.session;
+    expect(extensionRunner.getAllRegisteredTools()).toEqual([]);
+    expect([...extensionRunner.getFlags().keys()]).toEqual(diagnostic ? ['identity', 'json'] : ['identity']);
+    expect(Boolean(extensionRunner.getCommand('describe-prompt'))).toBe(diagnostic);
+    if (diagnostic) {
+      await proc.command('describe-prompt');
+      expect(onPrompt).toHaveBeenCalledOnce();
+    }
+  },
+);

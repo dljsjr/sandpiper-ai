@@ -56,7 +56,7 @@ function fakeStartup() {
     readVariables: async () => [],
     resolveSecret: async () => 'referenced-secret',
   }));
-  return { load, startup: new OnePasswordStartup({ loadEnvironment: load }) };
+  return { load, startup: new OnePasswordStartup({ loadEnvironment: load, env: process.env, now: Date.now }) };
 }
 
 async function bindExtension(startup: OnePasswordStartup, diagnostic = false, hasUI = true) {
@@ -234,7 +234,7 @@ export default function (pi) {
     globalSettings(globalConfig);
     const { startup, load } = fakeStartup();
 
-    await bootstrapOnePassword([], cwd, agentDir, startup);
+    await bootstrapOnePassword([], cwd, agentDir, startup, process.env);
 
     expect(process.env[envName]).toBe('exported-secret');
     expect(process.env.SANDPIPER_ONEPASSWORD_EXPORTS).toBe(envName);
@@ -254,7 +254,7 @@ export default function (pi) {
   it('does nothing when neither settings file configures 1Password', async () => {
     const { startup, load } = fakeStartup();
 
-    await bootstrapOnePassword([], cwd, agentDir, startup);
+    await bootstrapOnePassword([], cwd, agentDir, startup, process.env);
     const { events, notify } = await bindExtension(startup);
 
     expect(load).not.toHaveBeenCalled();
@@ -266,7 +266,7 @@ export default function (pi) {
   it.each(['--help', '--version', '--offline'])('does not load settings or export on %s', async (arg) => {
     globalSettings(globalConfig);
     const { startup, load } = fakeStartup();
-    await bootstrapOnePassword([arg], cwd, agentDir, startup);
+    await bootstrapOnePassword([arg], cwd, agentDir, startup, process.env);
     expect(load).not.toHaveBeenCalled();
     expect(process.env[envName]).toBe('old-value');
   });
@@ -275,7 +275,7 @@ export default function (pi) {
     vi.stubEnv('PI_OFFLINE', 'YeS');
     globalSettings(globalConfig);
     const { startup, load } = fakeStartup();
-    await bootstrapOnePassword([], cwd, agentDir, startup);
+    await bootstrapOnePassword([], cwd, agentDir, startup, process.env);
     expect(load).not.toHaveBeenCalled();
   });
 
@@ -290,7 +290,7 @@ export default function (pi) {
     if (savedTrust !== undefined) new ProjectTrustStore(agentDir).set(cwd, savedTrust);
     const { startup, load } = fakeStartup();
 
-    await bootstrapOnePassword(args, cwd, agentDir, startup);
+    await bootstrapOnePassword(args, cwd, agentDir, startup, process.env);
 
     expect(load).toHaveBeenCalledExactlyOnceWith(expected);
   });
@@ -303,7 +303,7 @@ export default function (pi) {
     projectSettings();
     const { startup, load } = fakeStartup();
 
-    await bootstrapOnePassword([], cwd, agentDir, startup);
+    await bootstrapOnePassword([], cwd, agentDir, startup, process.env);
 
     expect(load).toHaveBeenCalledExactlyOnceWith(globalConfig);
   });
@@ -313,7 +313,7 @@ export default function (pi) {
     const { startup, load } = fakeStartup();
     load.mockRejectedValue(new Error('The 1Password Environment request timed out.'));
 
-    await bootstrapOnePassword([], cwd, agentDir, startup);
+    await bootstrapOnePassword([], cwd, agentDir, startup, process.env);
     const first = await bindExtension(startup);
     const replacement = await bindExtension(startup);
 
@@ -339,7 +339,7 @@ export default function (pi) {
       resolveSecret: async () => 'unused',
     });
 
-    await bootstrapOnePassword([], cwd, agentDir, startup);
+    await bootstrapOnePassword([], cwd, agentDir, startup, process.env);
 
     expect(startup.error).toBeDefined();
     expect(process.env[envName]).toBe('old-value');
@@ -351,7 +351,7 @@ export default function (pi) {
     const stderr = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { startup, load } = fakeStartup();
 
-    await bootstrapOnePassword([], cwd, agentDir, startup);
+    await bootstrapOnePassword([], cwd, agentDir, startup, process.env);
     const { notify } = await bindExtension(startup, false, false);
 
     expect(load).not.toHaveBeenCalled();
@@ -362,7 +362,7 @@ export default function (pi) {
   it('keeps the inline extension inert in diagnostic mode even if a client is loaded', async () => {
     globalSettings(globalConfig);
     const { startup } = fakeStartup();
-    await bootstrapOnePassword([], cwd, agentDir, startup);
+    await bootstrapOnePassword([], cwd, agentDir, startup, process.env);
 
     const { events, handlers } = await bindExtension(startup, true);
 

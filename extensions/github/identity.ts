@@ -141,6 +141,7 @@ export async function resolveIdentitySecret(
   name: string,
   reference: string,
   cwd: string,
+  env: Record<string, string | undefined>,
 ): Promise<string> {
   const requested = requestSecret(events, reference);
   let value: string | undefined;
@@ -151,7 +152,7 @@ export async function resolveIdentitySecret(
       throw new GitHubIdentityError(`The secret provider could not resolve ${name}.`);
     }
   } else if (/^\$[A-Za-z_][A-Za-z_0-9]*$/.test(reference)) {
-    value = process.env[reference.slice(1)];
+    value = env[reference.slice(1)];
   } else if (reference.startsWith('file:') && reference.length > 'file:'.length) {
     try {
       value = await readFile(resolve(cwd, reference.slice('file:'.length)), 'utf8');

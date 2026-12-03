@@ -1,5 +1,6 @@
 import { resolve } from 'node:path';
 import type { ExtensionAPI, ExtensionContext, ExtensionFactory } from '@earendil-works/pi-coding-agent';
+import type { Host } from '../../packages/core/src/host.js';
 import { emitSecretMask, type SecretEventBus } from '../../packages/core/src/secret-channel.js';
 import {
   SANDPIPER_SYSTEM_NOTIFICATION_CUSTOM_TYPE,
@@ -18,7 +19,7 @@ import {
   readIdentityFile,
   resolveIdentitySecret,
 } from './identity.js';
-import { activateVersionControl, checkVersionControlRequirements, publishToken, retryStaleKeyCleanup } from './vcs.js';
+import { checkVersionControlRequirements, createGitHubVersionControl, publishToken } from './vcs.js';
 
 const FLAG = 'github-identity';
 const ENTRY_TYPE = 'sandpiper:github-identity';
@@ -43,7 +44,6 @@ interface ActiveIdentity {
   readonly dispose: () => string | undefined;
 }
 
-const identities = new Map<string, CachedIdentity>();
 const notLoaded = Symbol('not yet loaded');
 
 function latestVisibleBotName(ctx: ExtensionContext): string | null | undefined {
@@ -65,8 +65,8 @@ function latestVisibleBotName(ctx: ExtensionContext): string | null | undefined 
   }
 }
 
-function isOffline(): boolean {
-  return /^(1|true|yes)$/i.test(process.env.PI_OFFLINE ?? '');
+function isOffline({ env }: Pick<Host, 'env'>): boolean {
+  return /^(1|true|yes)$/i.test(env.PI_OFFLINE ?? '');
 }
 
 function readSettings(pi: ExtensionAPI): unknown {
@@ -74,10 +74,15 @@ function readSettings(pi: ExtensionAPI): unknown {
   return 'github' in settings ? settings.github : undefined;
 }
 
-async function readKeys(events: SecretEventBus, identity: GitHubIdentity, cwd: string): Promise<CachedIdentity> {
+async function readKeys(
+  events: SecretEventBus,
+  identity: GitHubIdentity,
+  cwd: string,
+  { env }: Pick<Host, 'env'>,
+): Promise<CachedIdentity> {
   const [privateKey, signingKey] = await Promise.all([
-    resolveIdentitySecret(events, APP_KEY_MASK, identity.privateKeyRef, cwd),
-    resolveIdentitySecret(events, SIGNING_KEY_MASK, identity.signingKeyRef, cwd),
+    resolveIdentitySecret(events, APP_KEY_MASK, identity.privateKeyRef, cwd, env),
+    resolveIdentitySecret(events, SIGNING_KEY_MASK, identity.signingKeyRef, cwd, env),
   ]);
   return { privateKey, signingKey, appKey: parseAppKey(privateKey) };
 }
@@ -88,24 +93,27 @@ async function activateIdentity(
   identity: GitHubIdentity,
   lifetime: AbortSignal,
   onExpired: () => void,
+  host: Pick<Host, 'fetch' | 'now' | 'env'>,
+  identities: Map<string, CachedIdentity>,
+  activateVersionControl: ReturnType<typeof createGitHubVersionControl>['activateVersionControl'],
 ): Promise<ActiveIdentity> {
-  checkVersionControlRequirements(ctx.cwd);
+  checkVersionControlRequirements(ctx.cwd, host);
   const controller = new AbortController();
   const signal = AbortSignal.any([lifetime, controller.signal]);
   const key = identityCacheKey(identity, ctx.cwd);
   const cached = identities.get(key);
-  const liveToken = cached?.token && cached.token.expiresAt > Date.now() ? cached.token : undefined;
-  if (!liveToken && isOffline())
+  const liveToken = cached?.token && cached.token.expiresAt > host.now() ? cached.token : undefined;
+  if (!liveToken && isOffline(host))
     throw new GitHubIdentityError('A GitHub identity cannot start offline without a cached token.');
 
-  const material = cached ?? (await readKeys(pi.events, identity, ctx.cwd));
+  const material = cached ?? (await readKeys(pi.events, identity, ctx.cwd, host));
   signal.throwIfAborted();
   if (cached) {
     emitSecretMask(pi.events, APP_KEY_MASK, cached.privateKey);
     emitSecretMask(pi.events, SIGNING_KEY_MASK, cached.signingKey);
   }
   const mint = async () => {
-    const token = await exchangeInstallationToken(identity, material.appKey, pi.events, signal, material.token);
+    const token = await exchangeInstallationToken(identity, material.appKey, pi.events, signal, host, material.token);
     signal.throwIfAborted();
     material.token = token;
     return token;
@@ -124,29 +132,29 @@ async function activateIdentity(
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   let expiryTimer: ReturnType<typeof setTimeout> | undefined;
   const checkExpiry = () => {
-    if (signal.aborted || token.expiresAt > Date.now()) return false;
+    if (signal.aborted || token.expiresAt > host.now()) return false;
     onExpired();
     return true;
   };
   const scheduleRefresh = (delay: number) => {
-    if (isOffline()) return;
+    if (isOffline(host)) return;
     refreshTimer = setTimeout(() => void refresh(), delay);
     refreshTimer.unref();
   };
   const scheduleTokenTimers = () => {
-    const remaining = token.expiresAt - Date.now();
+    const remaining = token.expiresAt - host.now();
     clearTimeout(expiryTimer);
     expiryTimer = setTimeout(checkExpiry, remaining);
     expiryTimer.unref();
     scheduleRefresh(Math.max(1_000, remaining - REFRESH_WINDOW));
   };
   const refresh = async () => {
-    if (isOffline() || signal.aborted) return;
+    if (isOffline(host) || signal.aborted) return;
     try {
       const replacement = await mint();
       if (signal.aborted) return;
       token = replacement;
-      publishToken(token.value);
+      publishToken(token.value, host);
       scheduleTokenTimers();
     } catch {
       if (signal.aborted) return;
@@ -168,12 +176,19 @@ async function activateIdentity(
 }
 
 export function createGitHubExtension({
+  host,
   diagnostic = false,
   credentialPromptSources,
 }: {
+  readonly host: Pick<
+    Host,
+    'env' | 'pid' | 'uid' | 'tmpDir' | 'homeDir' | 'onExit' | 'isProcessAlive' | 'run' | 'fetch' | 'now'
+  >;
   readonly diagnostic?: boolean;
   readonly credentialPromptSources?: CredentialPromptSources;
-} = {}): ExtensionFactory {
+}): ExtensionFactory {
+  const identities = new Map<string, CachedIdentity>();
+  const { activateVersionControl, retryStaleKeyCleanup } = createGitHubVersionControl(host);
   let firstSessionId: string | undefined;
   const appliedSessions = new Set<string>();
   const warnings = new Set<string>();
@@ -272,10 +287,19 @@ export function createGitHubExtension({
         if (config !== undefined) {
           const parsed = parseGitHubIdentity(config);
           identity = parsed;
-          active = await activateIdentity(pi, ctx, parsed, lifetime.signal, () => {
-            fail(ctx, parsed.appSlug, 'stopped', 'The GitHub App token expired.');
-            reconcileVisibleIdentity(ctx);
-          });
+          active = await activateIdentity(
+            pi,
+            ctx,
+            parsed,
+            lifetime.signal,
+            () => {
+              fail(ctx, parsed.appSlug, 'stopped', 'The GitHub App token expired.');
+              reconcileVisibleIdentity(ctx);
+            },
+            host,
+            identities,
+            activateVersionControl,
+          );
         }
         loadedPath = path;
         notifyCleanup(ctx);

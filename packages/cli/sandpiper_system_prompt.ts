@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveTattlerRuntimeDir } from '../../extensions/tattler/tattler-runtime-dir.js';
+import { createNodeHost } from '../core/src/node-host.js';
 import { loadPiCli } from './deferred_pi_import.js';
 import {
   clearInheritedSecretExports,
@@ -80,44 +81,68 @@ parts are staged, previewed as diffs, and written to their files. Editor options
   --edit-subtitle <text>  header subtitle`);
 }
 
-const args = process.argv.slice(2);
+const host = createNodeHost();
+const args = host.argv.slice(2);
 if (args.includes('--help') || args.includes('-h')) {
   printHelp();
 } else {
   try {
-    clearInheritedSecretExports(process.env);
-    process.title = 'sandpiper-system-prompt';
-    process.env.AI_AGENT = 'sandpiper';
-    process.env.PI_OFFLINE = '1';
+    clearInheritedSecretExports(host.env);
+    host.setTitle('sandpiper-system-prompt');
+    host.env.AI_AGENT = 'sandpiper';
+    host.env.PI_OFFLINE = '1';
     const scriptDir = dirname(fileURLToPath(import.meta.url));
     const standalonePaths = resolveStandalonePaths({
       startDir: scriptDir,
-      env: process.env,
+      env: host.env,
     });
     const piMetadata = resolvePiMetadata();
 
     configurePiEnvironment(
       {
+        cwd: host.cwd,
         packageDir: standalonePaths.packageDir,
         piPackageDir: piMetadata.packageDir,
         piVersion: piMetadata.version,
       },
-      process.env,
+      host.env,
     );
-    mirrorPiSandpiperEnvironment(process.env);
+    mirrorPiSandpiperEnvironment(host.env);
+    const { getAgentDir } = await loadPiCli();
+    const agentDir = getAgentDir();
 
     if (args.includes('--edit')) {
       const { runPromptEditor } = await import('./prompt_editor/command.js');
-      await runPromptEditor({ args, cwd: process.cwd(), entry: fileURLToPath(import.meta.url) });
+      await runPromptEditor(
+        {
+          args,
+          cwd: host.cwd,
+          agentDir,
+          entry: fileURLToPath(import.meta.url),
+          executable: process.execPath,
+          execArgs: process.execArgv,
+        },
+        host,
+      );
     } else {
-      const { getAgentDir } = await loadPiCli();
+      const { createOnePasswordStartup } = await import('../../extensions/onepassword/startup.js');
       const { renderSystemPrompt } = await import('./system_prompt_diagnostic.js');
-      const tattlerRuntimeDir = await resolveTattlerRuntimeDir((message) => console.error(message));
+      const tattlerRuntimeDir = await resolveTattlerRuntimeDir(
+        host,
+        {
+          processTitle: 'sandpiper-system-prompt',
+          userRunDir: host.uid === undefined ? undefined : join('/run/user', String(host.uid)),
+          fallbackTmpDir: '/tmp',
+        },
+        (message) => console.error(message),
+      );
       const result = await withExtensionStdoutDiscarded(() =>
         renderSystemPrompt({
           args,
-          cwd: process.cwd(),
-          agentDir: getAgentDir(),
+          cwd: host.cwd,
+          host,
+          agentDir,
+          onePassword: createOnePasswordStartup(host),
           tattlerRuntimeDir,
         }),
       );
@@ -128,6 +153,6 @@ if (args.includes('--help') || args.includes('-h')) {
     }
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
-    process.exitCode = 1;
+    host.setExitCode(1);
   }
 }

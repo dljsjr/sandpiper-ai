@@ -1,16 +1,13 @@
-import { execFile } from 'node:child_process';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
 import type { Client } from '@1password/sdk';
 import { version } from '../../package.json';
+import type { Host } from '../../packages/core/src/host.js';
 import type { SandpiperSecretMask } from '../../packages/core/src/secret-channel.js';
 import { errorMessage, withTimeout } from '../../packages/core/src/utils.js';
 
 const keychainTimeoutMs = 5_000;
 const sdkTimeoutMs = 10_000;
 const retryDelayMs = 1_000;
-const execute = promisify(execFile);
 
 export interface OnePasswordConfig {
   readonly keychainService: string;
@@ -31,21 +28,28 @@ export interface LoadedOnePasswordEnvironment {
   readonly resolveSecret: (reference: string) => Promise<string>;
 }
 
-const defaultDependencies: OnePasswordDependencies = {
-  async readToken(service) {
-    const keychain = join(homedir(), 'Library', 'Keychains', 'login.keychain-db');
-    const { stdout } = await execute('/usr/bin/security', ['find-generic-password', '-s', service, '-w', keychain], {
-      encoding: 'utf8',
-      env: {},
-      timeout: keychainTimeoutMs,
+export function createOnePasswordLoader(host: Pick<Host, 'run' | 'homeDir'>) {
+  const keychain = join(host.homeDir, 'Library', 'Keychains', 'login.keychain-db');
+  return (config: OnePasswordConfig) =>
+    loadOnePasswordEnvironment(config, {
+      async readToken(service) {
+        const { exitCode, stdout } = await host.run(
+          '/usr/bin/security',
+          ['find-generic-password', '-s', service, '-w', keychain],
+          {
+            env: {},
+            timeoutMs: keychainTimeoutMs,
+          },
+        );
+        if (exitCode !== 0) throw new Error('Keychain lookup failed');
+        return stdout.trim();
+      },
+      async createClient(token) {
+        const { createClient } = await import('@1password/sdk');
+        return createClient({ auth: token, integrationName: 'Sandpiper', integrationVersion: version });
+      },
     });
-    return stdout.trim();
-  },
-  async createClient(token) {
-    const { createClient } = await import('@1password/sdk');
-    return createClient({ auth: token, integrationName: 'Sandpiper', integrationVersion: version });
-  },
-};
+}
 
 async function withoutSensitiveError<T>(operation: () => Promise<T>, message: string): Promise<T> {
   try {
@@ -88,7 +92,7 @@ async function connect(config: OnePasswordConfig, token: string, dependencies: O
 
 export async function loadOnePasswordEnvironment(
   config: OnePasswordConfig,
-  dependencies: OnePasswordDependencies = defaultDependencies,
+  dependencies: OnePasswordDependencies,
 ): Promise<LoadedOnePasswordEnvironment> {
   const token = await withoutSensitiveError(
     () => dependencies.readToken(config.keychainService),

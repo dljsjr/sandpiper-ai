@@ -1,121 +1,73 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import type { ExtensionAPI, ExtensionToolContext } from '@earendil-works/pi-coding-agent';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import { createModelScript } from '../../../devtools/testing/session-harness.js';
+import { createTestHost } from '../../../devtools/testing/test-host.js';
+import { testSandbox, testSession } from '../../../devtools/testing/test-session.js';
 import init from './index.js';
-import type { WebSearchToolInput, WebSearchToolResult } from './tool-operation.js';
-import type { SearchAdapter } from './types.js';
+import type { executeWebSearchTool } from './tool-operation.js';
 
-interface RegisteredWebSearchTool {
-  execute(
-    toolCallId: string,
-    params: WebSearchToolInput,
-    signal: undefined,
-    onUpdate: undefined,
-    ctx: ExtensionToolContext,
-  ): Promise<WebSearchToolResult>;
-}
+const tool = 'web_search';
+const search = [{ toolCall: tool, arguments: { query: 'fixture' } }, { text: 'done' }] as const;
 
-let root: string;
-let cwd: string;
-let agentDir: string;
+async function runSearch(settings: { trusted: boolean; env?: string; agent?: string; project?: string }) {
+  const box = await testSandbox();
+  const fake = createTestHost({ env: { BRAVE_API_KEY: settings.env } });
+  for (const [where, value] of [
+    ['project/.sandpiper', settings.project],
+    ['agent', settings.agent],
+  ] as const) {
+    if (value !== undefined)
+      box.write(`${where}/settings.json`, JSON.stringify({ 'web-search': { braveApiKey: value } }));
+  }
+  for (const source of ['environment', 'agent', 'project'])
+    fake.command(`lookup ${source}`, [], { stdout: 'sample-key\n' });
 
-beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), 'web-search-trust-'));
-  cwd = join(root, 'project');
-  agentDir = join(root, 'agent');
-  mkdirSync(join(cwd, '.sandpiper'), { recursive: true });
-  mkdirSync(agentDir);
-  vi.stubEnv('BRAVE_API_KEY', '');
-  vi.spyOn(process, 'cwd').mockReturnValue(cwd);
-});
-
-afterEach(() => {
-  vi.restoreAllMocks();
-  vi.unstubAllEnvs();
-  rmSync(root, { recursive: true, force: true });
-});
-
-async function runSearch(trusted: boolean) {
-  let tool: RegisteredWebSearchTool | undefined;
-  const pi = {
-    registerTool: (registered: RegisteredWebSearchTool) => {
-      tool = registered;
-    },
-  } as unknown as ExtensionAPI;
-  const execute = vi.fn(async (adapter: SearchAdapter) => ({
+  const model = createModelScript(...search);
+  const execute = vi.fn<typeof executeWebSearchTool>(async (adapter, input) => ({
     content: [],
-    details: { query: 'test', provider: adapter.name, resultCount: 0 },
+    details: { query: input.query, provider: adapter.name, resultCount: 0 },
   }));
-  await init(pi, { agentDir, executeWebSearchTool: execute });
-  const ctx = { cwd, isProjectTrusted: () => trusted } as ExtensionToolContext;
-  await tool?.execute('call', { query: 'test' }, undefined, undefined, ctx);
-  return execute;
+  const proc = await testSession(box, model, {
+    extensions: [(pi) => init(pi, { agentDir: box.agentDir, host: fake.host, executeWebSearchTool: execute })],
+    tools: [tool],
+  });
+  proc.runtime.services.settingsManager.setProjectTrusted(settings.trusted);
+  await proc.prompt('search');
+  return { fake, execute, proc, model, cwd: box.cwd };
 }
 
-function writeKey(directory: string, key: string) {
-  writeFileSync(join(directory, 'settings.json'), JSON.stringify({ 'web-search': { braveApiKey: key } }));
-}
+it('never runs a shell command from untrusted project settings', async () => {
+  const { fake, execute } = await runSearch({ trusted: false, project: '!lookup project' });
+  expect(fake.commands).toEqual([]);
+  expect(execute.mock.calls[0]?.[0].name).toBe('parallel');
+});
 
-describe('web-search project trust', () => {
-  it('never runs a command from untrusted project settings', async () => {
-    const marker = join(root, 'project-command-ran');
-    writeKey(join(cwd, '.sandpiper'), `!printf ran > '${marker}'; printf project-key`);
+it.each([
+  { trusted: true, project: '!lookup project', source: 'project' },
+  { trusted: false, project: '!lookup project', agent: '!lookup agent', source: 'agent' },
+  {
+    trusted: true,
+    project: '!lookup project',
+    agent: '!lookup agent',
+    env: '!lookup environment',
+    source: 'environment',
+  },
+])('runs only the selected $source lookup in the session cwd', async (settings) => {
+  const { fake, execute, cwd } = await runSearch(settings);
+  expect(fake.commands).toEqual([
+    {
+      command: `lookup ${settings.source}`,
+      args: [],
+      options: { shell: true, timeoutMs: 10_000, maxBuffer: 64 * 1024, cwd },
+    },
+  ]);
+  expect(execute.mock.calls[0]?.[0].name).toBe('brave');
+});
 
-    const execute = await runSearch(false);
-
-    expect(existsSync(marker)).toBe(false);
-    expect(execute.mock.calls[0]?.[0].name).toBe('parallel');
-  });
-
-  it('runs a trusted project command from the tool context working directory', async () => {
-    const marker = join(root, 'trusted-command-ran');
-    writeKey(join(cwd, '.sandpiper'), `!printf ran > '${marker}'; printf project-key`);
-    vi.mocked(process.cwd).mockReturnValue(root);
-
-    const execute = await runSearch(true);
-
-    expect(existsSync(marker)).toBe(true);
-    expect(execute.mock.calls[0]?.[0].name).toBe('brave');
-  });
-
-  it('resolves agent commands without trusting the project', async () => {
-    const projectMarker = join(root, 'project-command-ran');
-    const agentMarker = join(root, 'agent-command-ran');
-    writeKey(join(cwd, '.sandpiper'), `!printf ran > '${projectMarker}'; printf project-key`);
-    writeKey(agentDir, `!printf ran > '${agentMarker}'; printf agent-key`);
-
-    const execute = await runSearch(false);
-
-    expect(existsSync(projectMarker)).toBe(false);
-    expect(existsSync(agentMarker)).toBe(true);
-    expect(execute.mock.calls[0]?.[0].name).toBe('brave');
-  });
-
-  it('resolves environment commands before either settings file', async () => {
-    const envMarker = join(root, 'env-command-ran');
-    const settingsMarker = join(root, 'settings-command-ran');
-    vi.stubEnv('BRAVE_API_KEY', `!printf ran > '${envMarker}'; printf env-key`);
-    writeKey(join(cwd, '.sandpiper'), `!printf ran > '${settingsMarker}'; printf project-key`);
-    writeKey(agentDir, `!printf ran > '${settingsMarker}'; printf agent-key`);
-
-    const execute = await runSearch(false);
-
-    expect(existsSync(envMarker)).toBe(true);
-    expect(existsSync(settingsMarker)).toBe(false);
-    expect(execute.mock.calls[0]?.[0].name).toBe('brave');
-  });
-
-  it('reselects when Pi reinitializes the extension with a different trust decision', async () => {
-    writeKey(join(cwd, '.sandpiper'), 'project-key');
-
-    const trusted = await runSearch(true);
-    const untrusted = await runSearch(false);
-    const trustedAgain = await runSearch(true);
-
-    expect(trusted.mock.calls[0]?.[0].name).toBe('brave');
-    expect(untrusted.mock.calls[0]?.[0].name).toBe('parallel');
-    expect(trustedAgain.mock.calls[0]?.[0].name).toBe('brave');
-  });
+it('reselects on reload with the current project trust decision', async () => {
+  const { proc, model, execute } = await runSearch({ trusted: true, project: 'literal-key' });
+  await proc.reload();
+  proc.runtime.services.settingsManager.setProjectTrusted(false);
+  model.enqueue(...search);
+  await proc.prompt('search after reload');
+  expect(execute.mock.calls.map(([adapter]) => adapter.name)).toEqual(['brave', 'parallel']);
 });

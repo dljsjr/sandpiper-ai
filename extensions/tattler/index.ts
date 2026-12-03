@@ -4,11 +4,11 @@
 
 import { unlinkSync } from 'node:fs';
 import { stat, unlink } from 'node:fs/promises';
-import type * as net from 'node:net';
 import { join, normalize } from 'node:path';
 import { StringEnum } from '@earendil-works/pi-ai';
-import type { CustomEntry, ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
+import type { CustomEntry, ExtensionAPI, ExtensionContext, ExtensionFactory } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
+import type { Host } from '../../packages/core/src/host.js';
 import { sessionShortIdGenerator } from '../../packages/core/src/utils.js';
 import {
   identityFilePathFor,
@@ -22,12 +22,7 @@ import { createTattlerPendingInbox, TATTLER_PENDING_INBOX_ENTRY_KEY } from './ta
 import { registerTattlerPendingInboxHooks } from './tattler-inbox-hooks';
 import { createTattlerPendingInboxSnapshot, restoreTattlerPendingInboxFromSession } from './tattler-inbox-persistence';
 import { registerTattlerPendingBatchRenderer } from './tattler-inbox-renderer';
-import {
-  createServerWithNotificationSender,
-  probeSocket,
-  sendAgentMessage,
-  shutdownTattlerServer,
-} from './tattler-ipc';
+import { nodeTattlerTransport, type TattlerListener, type TattlerTransport } from './tattler-ipc';
 import { createTattlerPendingInboxNotifier, trackAgentRun } from './tattler-pending-cue';
 import { onListPeersRequest, onOwnIdentityRequest, onTattlerPendingMessageQueueRequest } from './tattler-pi-events';
 import {
@@ -44,12 +39,6 @@ import {
 } from './tattler-protocol';
 import { registerTattlerReceiveTool } from './tattler-receive';
 
-// extension-global variable for now
-let server: net.Server | undefined;
-let ownEndpoint: OwnEndpoint | undefined;
-let stopRemovingEndpointOnExit: (() => void) | undefined;
-let stopEndpointWatch: (() => void) | undefined;
-
 // Another session's sweep can remove a long-suspended session's files, since its socket may refuse
 // connections while its backlog is full. Checking once a second restores them when it runs again.
 const ENDPOINT_WATCH_INTERVAL_MS = 1_000;
@@ -63,31 +52,6 @@ interface OwnEndpoint {
 // removes one that is between bind and listen.
 const DEAD_ENDPOINT_MIN_AGE_MS = 10_000;
 
-// process.exit skips session_shutdown (Pi's emergencyTerminalExit and uncaughtCrash call it), and
-// Node does not remove a Unix socket file on exit, so remove the endpoint from the exit event, which
-// allows only synchronous work.
-function removeEndpointOnExit(endpoint: OwnEndpoint): void {
-  stopRemovingEndpointOnExit?.();
-  const removeEndpoint = () => {
-    try {
-      unlinkSync(endpoint.socketPath);
-    } catch {}
-    if (endpoint.identityFile) removeIdentityFileIfOwn(endpoint.identityFile, endpoint.socketPath);
-  };
-  process.on('exit', removeEndpoint);
-  stopRemovingEndpointOnExit = () => {
-    process.off('exit', removeEndpoint);
-    stopRemovingEndpointOnExit = undefined;
-  };
-}
-let eventResponderUnsubscribers: Array<() => void> = [];
-
-function clearEventResponders(): void {
-  for (const unsubscribe of eventResponderUnsubscribers.splice(0)) {
-    unsubscribe();
-  }
-}
-
 //#region Pi API Integration
 // ============================================================================
 // Begin Pi API Integration
@@ -95,7 +59,12 @@ function clearEventResponders(): void {
 const TATTLER_ROUTING_PROMPT_GUIDELINE =
   'Use send_peer_message directly when you know the recipient name, shortId, or socket path; use list_peers only when routing is unknown.';
 
-function registerListPeersTool(tattlerRuntimeDir: string, ownIdentity: TattlerIdentityV0, pi: ExtensionAPI) {
+function registerListPeersTool(
+  tattlerRuntimeDir: string,
+  ownIdentity: TattlerIdentityV0,
+  pi: ExtensionAPI,
+  { probeSocket }: Pick<TattlerTransport, 'probeSocket'>,
+) {
   pi.registerTool({
     name: 'list_peers',
     label: 'List Peers',
@@ -106,7 +75,7 @@ function registerListPeersTool(tattlerRuntimeDir: string, ownIdentity: TattlerId
     description: 'List other agent peers with live sockets, which means they are candidates for receiving messages',
     parameters: Type.Object({}),
     async execute(_toolCallId, _params, _signal, _onUpdate, _ctx) {
-      const peerSockets = await listPeerSockets(tattlerRuntimeDir, ownIdentity);
+      const peerSockets = await listPeerSockets(tattlerRuntimeDir, ownIdentity, probeSocket);
       const thisSession = `This session: ${ownIdentity.name} [shortId: ${ownIdentity.shortId}]`;
       if (peerSockets.length === 0) {
         return {
@@ -146,7 +115,12 @@ const TattlerAddressType = StringEnum(Object.keys(__IdentityTemplate), {
   default: 'name',
 });
 
-function registerSendMessageTool(tattlerRuntimeDir: string, ownIdentity: TattlerIdentityV0, pi: ExtensionAPI) {
+function registerSendMessageTool(
+  tattlerRuntimeDir: string,
+  ownIdentity: TattlerIdentityV0,
+  pi: ExtensionAPI,
+  { probeSocket, sendAgentMessage }: Pick<TattlerTransport, 'probeSocket' | 'sendAgentMessage'>,
+) {
   pi.registerTool({
     name: 'send_peer_message',
     label: 'Send Peer Message',
@@ -196,7 +170,7 @@ function registerSendMessageTool(tattlerRuntimeDir: string, ownIdentity: Tattler
       const addressType = (params.addressType || 'name') as keyof TattlerIdentityV0;
       // TODO: don't probe for live sockets every single time we send a message; this could add significant latency.
       // fine for initial dogfooding though.
-      const peer = (await listPeerSockets(tattlerRuntimeDir, ownIdentity)).find(
+      const peer = (await listPeerSockets(tattlerRuntimeDir, ownIdentity, probeSocket)).find(
         (peer) => Object.hasOwn(peer, addressType) && peer[addressType] === params.id,
       );
       if (!peer) {
@@ -223,241 +197,259 @@ function registerSendMessageTool(tattlerRuntimeDir: string, ownIdentity: Tattler
 // ============================================================================
 // Extension Factory
 // ============================================================================
-export default function (pi: ExtensionAPI, tattlerRuntimeDir: string) {
-  const pendingInbox = createTattlerPendingInbox();
-  let activeContext: Pick<ExtensionContext, 'isIdle'> | undefined;
-  const pendingInboxNotifier = createTattlerPendingInboxNotifier(
-    pi,
-    () => pendingInbox.counts().total,
-    trackAgentRun(pi),
-  );
-  registerTattlerPendingInboxHooks(pi, pendingInbox, {
-    onPendingInboxEmpty: pendingInboxNotifier.reset,
-  });
-  registerTattlerPendingBatchRenderer(pi);
-  registerTattlerReceiveTool(pi, pendingInbox, { isIdle: () => activeContext?.isIdle() ?? true });
-  const persistPendingInboxSnapshot = (): void => {
-    pi.appendEntry(TATTLER_PENDING_INBOX_ENTRY_KEY, createTattlerPendingInboxSnapshot(pendingInbox));
-  };
-  const notifyPendingInbox = pendingInboxNotifier.notify;
+export function createTattlerExtension(
+  host: Pick<Host, 'onExit' | 'now' | 'pid'>,
+  tattlerRuntimeDir: string,
+  transport: TattlerTransport = nodeTattlerTransport,
+): ExtensionFactory {
+  let server: TattlerListener | undefined;
+  let ownEndpoint: OwnEndpoint | undefined;
+  let stopRemovingEndpointOnExit: (() => void) | undefined;
+  let stopEndpointWatch: (() => void) | undefined;
+  let eventResponderUnsubscribers: Array<() => void> = [];
+  const { probeSocket } = transport;
 
-  let ownIdentity: TattlerIdentityV0;
+  // Pi can call process.exit without session_shutdown; the process exit hook must remove the socket synchronously.
+  function removeEndpointOnExit(endpoint: OwnEndpoint): void {
+    stopRemovingEndpointOnExit?.();
+    stopRemovingEndpointOnExit = host.onExit(() => {
+      try {
+        unlinkSync(endpoint.socketPath);
+      } catch {}
+      if (endpoint.identityFile) removeIdentityFileIfOwn(endpoint.identityFile, endpoint.socketPath);
+    });
+  }
 
-  pi.registerFlag('tattler-id', {
-    description: `Use the given string for this session's Tattler ID instead of \`session:<shortUuid>\`.
+  function clearEventResponders(): void {
+    for (const unsubscribe of eventResponderUnsubscribers.splice(0)) unsubscribe();
+  }
+
+  return function register(pi: ExtensionAPI) {
+    const pendingInbox = createTattlerPendingInbox();
+    let activeContext: Pick<ExtensionContext, 'isIdle'> | undefined;
+    const pendingInboxNotifier = createTattlerPendingInboxNotifier(
+      pi,
+      () => pendingInbox.counts().total,
+      trackAgentRun(pi),
+    );
+    registerTattlerPendingInboxHooks(pi, pendingInbox, {
+      onPendingInboxEmpty: pendingInboxNotifier.reset,
+    });
+    registerTattlerPendingBatchRenderer(pi);
+    registerTattlerReceiveTool(pi, pendingInbox, { isIdle: () => activeContext?.isIdle() ?? true });
+    const persistPendingInboxSnapshot = (): void => {
+      pi.appendEntry(TATTLER_PENDING_INBOX_ENTRY_KEY, createTattlerPendingInboxSnapshot(pendingInbox));
+    };
+    const notifyPendingInbox = pendingInboxNotifier.notify;
+
+    let ownIdentity: TattlerIdentityV0;
+
+    pi.registerFlag('tattler-id', {
+      description: `Use the given string for this session's Tattler ID instead of \`session:<shortUuid>\`.
 The ID is persisted in the non-transcript session store via \`appendEntry\`. This flag is ignored if \`--resume\`
 is used to resume an existing session.
       `,
-    type: 'string',
-  });
-
-  const listenOn = async (socketPath: string): Promise<net.Server> => {
-    const serverDef = createServerWithNotificationSender({
-      events: pi.events,
-      sendMessage: pi.sendMessage.bind(pi),
-      pendingInbox,
-      isIdle: () => activeContext?.isIdle() ?? true,
-      persistPendingInboxSnapshot,
-      notifyPendingInbox,
+      type: 'string',
     });
-    // Adapted from https://github.com/mitsuhiko/agent-stuff, Apache 2.0
-    try {
-      await new Promise<void>((resolve, reject) => {
-        serverDef.once('error', reject);
-        serverDef.listen(socketPath, () => {
-          serverDef.removeListener('error', reject);
-          resolve();
-        });
-      });
-    } catch (netErr) {
-      serverDef.close();
-      throw netErr;
-    }
-    return serverDef;
-  };
 
-  // Restores the identity file if it is missing, and listens again if the socket file is gone. A
-  // socket file that is there but is not ours is left alone.
-  const watchEndpoint = (endpoint: OwnEndpoint, socketInode: number): void => {
-    stopEndpointWatch?.();
-    let checking = false;
-    let inode = socketInode;
-    const check = async () => {
-      const identityFile = endpoint.identityFile;
-      if (checking || ownEndpoint !== endpoint || !identityFile) return;
-      checking = true;
-      try {
-        const socketStat = await stat(endpoint.socketPath, { throwIfNoEntry: false });
-        if (socketStat === undefined) {
-          // Close the old server first: closing it can unlink the path, which by then would be the
-          // new socket's.
-          const previous = server;
-          server = undefined;
-          if (previous) await shutdownTattlerServer(previous);
-          const restored = await listenOn(endpoint.socketPath);
-          if (ownEndpoint !== endpoint) {
-            // The session shut down while this check ran.
-            await shutdownTattlerServer(restored);
-            await unlink(endpoint.socketPath).catch(() => {});
+    const listenOn = (socketPath: string): Promise<TattlerListener> =>
+      transport.listen(socketPath, {
+        events: pi.events,
+        sendMessage: pi.sendMessage.bind(pi),
+        pendingInbox,
+        isIdle: () => activeContext?.isIdle() ?? true,
+        persistPendingInboxSnapshot,
+        notifyPendingInbox,
+      });
+
+    // Restores the identity file if it is missing, and listens again if the socket file is gone. A
+    // socket file that is there but is not ours is left alone.
+    const watchEndpoint = (endpoint: OwnEndpoint, socketInode: number): void => {
+      stopEndpointWatch?.();
+      let checking = false;
+      let inode = socketInode;
+      const check = async () => {
+        const identityFile = endpoint.identityFile;
+        if (checking || ownEndpoint !== endpoint || !identityFile) return;
+        checking = true;
+        try {
+          const socketStat = await stat(endpoint.socketPath, { throwIfNoEntry: false });
+          if (socketStat === undefined) {
+            // Close the old server first: closing it can unlink the path, which by then would be the
+            // new socket's.
+            const previous = server;
+            server = undefined;
+            if (previous) await previous.close();
+            const restored = await listenOn(endpoint.socketPath);
+            if (ownEndpoint !== endpoint) {
+              // The session shut down while this check ran.
+              await restored.close();
+              await unlink(endpoint.socketPath).catch(() => {});
+              return;
+            }
+            server = restored;
+            inode = (await stat(endpoint.socketPath)).ino;
+          } else if (socketStat.ino !== inode) {
             return;
           }
-          server = restored;
-          inode = (await stat(endpoint.socketPath)).ino;
-        } else if (socketStat.ino !== inode) {
-          return;
-        }
-        if ((await stat(identityFile, { throwIfNoEntry: false })) === undefined) {
-          await writeIdentityFile(identityFile, ownIdentity);
-        }
-      } catch (watchErr) {
-        console.warn('Tattler could not restore its endpoint: ', watchErr);
-      } finally {
-        checking = false;
-      }
-    };
-    const timer = setInterval(() => void check(), ENDPOINT_WATCH_INTERVAL_MS);
-    timer.unref();
-    stopEndpointWatch = () => {
-      clearInterval(timer);
-      stopEndpointWatch = undefined;
-    };
-  };
-
-  pi.on('session_start', async (evt, ctx) => {
-    clearEventResponders();
-    pendingInbox.clear();
-    pendingInboxNotifier.reset();
-    restoreTattlerPendingInboxFromSession(pendingInbox, ctx.sessionManager.getEntries());
-    activeContext = ctx;
-
-    const sessionUuid = ctx.sessionManager.getSessionId();
-    const existingTattlerId = ctx.sessionManager
-      .getEntries()
-      .toReversed()
-      .find(
-        (entry) =>
-          entry.type === 'custom' && entry.customType === TATTLER_ID_ENTRY_KEY && typeof entry.data === 'string',
-      );
-
-    const flagTattlerId =
-      (evt.reason === 'startup' || evt.reason === 'new') && !existingTattlerId
-        ? (pi.getFlag('tattler-id') as string)
-        : undefined;
-
-    const tattlerIdOverride =
-      existingTattlerId && existingTattlerId.type === 'custom'
-        ? (existingTattlerId as CustomEntry<string>).data
-        : flagTattlerId;
-
-    for (const shortId of sessionShortIdGenerator(sessionUuid)) {
-      const socketPath = normalize(join(tattlerRuntimeDir, `${shortId}.sock`));
-      // A socket file that refuses connections is dead: unlink it and reuse the path. Anything
-      // else, including a socket too busy to answer, may be a live session, so grow the number of
-      // shortIdSections and try again. This is functionally equivalent to checking for UUID
-      // collision.
-      if (await stat(socketPath, { throwIfNoEntry: false })) {
-        if ((await probeSocket(socketPath)) !== 'refused') {
-          continue;
-        }
-        await unlink(socketPath);
-      }
-
-      try {
-        server = await listenOn(socketPath);
-        ownIdentity = buildMessage('tattler.identity.v0', {
-          name: tattlerIdOverride ? tattlerIdOverride : `session:${shortId}`,
-          shortId: shortId,
-          socketPath,
-        });
-        if (existingTattlerId === undefined) {
-          pi.appendEntry(TATTLER_ID_ENTRY_KEY, ownIdentity.name);
-        }
-        break;
-      } catch (netErr) {
-        console.warn(`error creating UDS IPC server at ${socketPath}: `, netErr);
-      }
-    }
-
-    if (!server) {
-      console.error("Couldn't create IPC server, Tattler will be unavailable for this agent session");
-      return;
-    }
-    const endpoint: OwnEndpoint = { socketPath: ownIdentity.socketPath };
-    removeEndpointOnExit(endpoint);
-    // A SIGKILLed session leaves its socket and identity file; clear those without delaying startup.
-    void sweepDeadEndpoints(tattlerRuntimeDir, { minAgeMs: DEAD_ENDPOINT_MIN_AGE_MS }).catch(() => {});
-
-    // A live peer keeps its name: two sessions with one name would share one identity file. The
-    // chosen name stays stored, so a later start takes it once it is free. On /reload the existing
-    // file names our own socket and is replaced.
-    let identityFile = identityFilePathFor(tattlerRuntimeDir, ownIdentity.name);
-    if (identityFile === undefined || (await isIdentityFileHeldByLivePeer(identityFile, ownIdentity.socketPath))) {
-      const defaultName = `session:${ownIdentity.shortId}`;
-      console.warn(`Tattler name "${ownIdentity.name}" is in use or unusable; this session uses ${defaultName}`);
-      ownIdentity = buildMessage('tattler.identity.v0', {
-        name: defaultName,
-        shortId: ownIdentity.shortId,
-        socketPath: ownIdentity.socketPath,
-      });
-      identityFile = identityFilePathFor(tattlerRuntimeDir, defaultName) as string;
-    }
-    await writeIdentityFile(identityFile, ownIdentity);
-    endpoint.identityFile = identityFile;
-    ownEndpoint = endpoint;
-    watchEndpoint(endpoint, (await stat(endpoint.socketPath)).ino);
-
-    eventResponderUnsubscribers = [
-      onListPeersRequest(pi, () => listPeerSockets(tattlerRuntimeDir, ownIdentity)),
-      onOwnIdentityRequest(pi, () => ownIdentity),
-      onTattlerPendingMessageQueueRequest(pi, (message) => {
-        if (activeContext?.isIdle() !== false) {
-          return { queued: false };
-        }
-
-        const wasEmpty = pendingInbox.counts().total === 0;
-        const enqueueResult = pendingInbox.enqueue(message);
-        if (enqueueResult.accepted) {
-          persistPendingInboxSnapshot();
-          if (wasEmpty) {
-            notifyPendingInbox();
+          if ((await stat(identityFile, { throwIfNoEntry: false })) === undefined) {
+            await writeIdentityFile(identityFile, ownIdentity, host);
           }
+        } catch (watchErr) {
+          console.warn('Tattler could not restore its endpoint: ', watchErr);
+        } finally {
+          checking = false;
+        }
+      };
+      const timer = setInterval(() => void check(), ENDPOINT_WATCH_INTERVAL_MS);
+      timer.unref();
+      stopEndpointWatch = () => {
+        clearInterval(timer);
+        stopEndpointWatch = undefined;
+      };
+    };
+
+    pi.on('session_start', async (evt, ctx) => {
+      clearEventResponders();
+      pendingInbox.clear();
+      pendingInboxNotifier.reset();
+      restoreTattlerPendingInboxFromSession(pendingInbox, ctx.sessionManager.getEntries());
+      activeContext = ctx;
+
+      const sessionUuid = ctx.sessionManager.getSessionId();
+      const existingTattlerId = ctx.sessionManager
+        .getEntries()
+        .toReversed()
+        .find(
+          (entry) =>
+            entry.type === 'custom' && entry.customType === TATTLER_ID_ENTRY_KEY && typeof entry.data === 'string',
+        );
+
+      const flagTattlerId =
+        (evt.reason === 'startup' || evt.reason === 'new') && !existingTattlerId
+          ? (pi.getFlag('tattler-id') as string)
+          : undefined;
+
+      const tattlerIdOverride =
+        existingTattlerId && existingTattlerId.type === 'custom'
+          ? (existingTattlerId as CustomEntry<string>).data
+          : flagTattlerId;
+
+      for (const shortId of sessionShortIdGenerator(sessionUuid)) {
+        const socketPath = normalize(join(tattlerRuntimeDir, `${shortId}.sock`));
+        // A socket file that refuses connections is dead: unlink it and reuse the path. Anything
+        // else, including a socket too busy to answer, may be a live session, so grow the number of
+        // shortIdSections and try again. This is functionally equivalent to checking for UUID
+        // collision.
+        if (await stat(socketPath, { throwIfNoEntry: false })) {
+          if ((await probeSocket(socketPath)) !== 'refused') {
+            continue;
+          }
+          await unlink(socketPath);
         }
 
-        return { queued: true, ...enqueueResult };
-      }),
-    ];
-    registerListPeersTool(tattlerRuntimeDir, ownIdentity, pi);
-    registerSendMessageTool(tattlerRuntimeDir, ownIdentity, pi);
-  });
-
-  pi.on('session_shutdown', async (_evt, _ctx) => {
-    // No manual clearEventResponders() here: Pi 0.84.0's runtime.invalidate() (called on this
-    // same session_shutdown/dispose boundary) already unsubscribes every pi.events.on()
-    // registration for this runtime. The session_start-top clearEventResponders() call stays,
-    // as a cheap, idempotent, defensive guard against any future same-bus double-start path.
-    pendingInbox.clear();
-    pendingInboxNotifier.reset();
-    activeContext = undefined;
-    stopEndpointWatch?.();
-    stopRemovingEndpointOnExit?.();
-    const endpoint = ownEndpoint;
-    ownEndpoint = undefined;
-    if (endpoint?.identityFile) removeIdentityFileIfOwn(endpoint.identityFile, endpoint.socketPath);
-    if (server) {
-      const closingServer = server;
-      server = undefined;
-      // node doesn't unlink the UDS file on close, and close() itself doesn't settle
-      // synchronously — /reload reuses this exact socketPath (same session UUID), so
-      // await the close and remove the file now instead of leaving the next
-      // session_start's isSocketAlive probe to race against it. The close is
-      // connection-destroying and timeboxed: a lingering peer connection would
-      // otherwise hold close()'s callback hostage and hang the whole pi exit.
-      await shutdownTattlerServer(closingServer);
-      const socketPath = ownIdentity?.socketPath;
-      if (socketPath && (await stat(socketPath, { throwIfNoEntry: false }))) {
-        await unlink(socketPath);
+        try {
+          server = await listenOn(socketPath);
+          ownIdentity = buildMessage('tattler.identity.v0', {
+            name: tattlerIdOverride ? tattlerIdOverride : `session:${shortId}`,
+            shortId: shortId,
+            socketPath,
+          });
+          if (existingTattlerId === undefined) {
+            pi.appendEntry(TATTLER_ID_ENTRY_KEY, ownIdentity.name);
+          }
+          break;
+        } catch (netErr) {
+          console.warn(`error creating UDS IPC server at ${socketPath}: `, netErr);
+        }
       }
-    }
-  });
+
+      if (!server) {
+        console.error("Couldn't create IPC server, Tattler will be unavailable for this agent session");
+        return;
+      }
+      const endpoint: OwnEndpoint = { socketPath: ownIdentity.socketPath };
+      removeEndpointOnExit(endpoint);
+      // A SIGKILLed session leaves its socket and identity file; clear those without delaying startup.
+      void sweepDeadEndpoints(tattlerRuntimeDir, {
+        minAgeMs: DEAD_ENDPOINT_MIN_AGE_MS,
+        now: host.now,
+        probeSocket,
+      }).catch(() => {});
+
+      // A live peer keeps its name: two sessions with one name would share one identity file. The
+      // chosen name stays stored, so a later start takes it once it is free. On /reload the existing
+      // file names our own socket and is replaced.
+      let identityFile = identityFilePathFor(tattlerRuntimeDir, ownIdentity.name);
+      if (
+        identityFile === undefined ||
+        (await isIdentityFileHeldByLivePeer(identityFile, ownIdentity.socketPath, probeSocket))
+      ) {
+        const defaultName = `session:${ownIdentity.shortId}`;
+        console.warn(`Tattler name "${ownIdentity.name}" is in use or unusable; this session uses ${defaultName}`);
+        ownIdentity = buildMessage('tattler.identity.v0', {
+          name: defaultName,
+          shortId: ownIdentity.shortId,
+          socketPath: ownIdentity.socketPath,
+        });
+        identityFile = identityFilePathFor(tattlerRuntimeDir, defaultName) as string;
+      }
+      await writeIdentityFile(identityFile, ownIdentity, host);
+      endpoint.identityFile = identityFile;
+      ownEndpoint = endpoint;
+      watchEndpoint(endpoint, (await stat(endpoint.socketPath)).ino);
+
+      eventResponderUnsubscribers = [
+        onListPeersRequest(pi, () => listPeerSockets(tattlerRuntimeDir, ownIdentity, probeSocket)),
+        onOwnIdentityRequest(pi, () => ownIdentity),
+        onTattlerPendingMessageQueueRequest(pi, (message) => {
+          if (activeContext?.isIdle() !== false) {
+            return { queued: false };
+          }
+
+          const wasEmpty = pendingInbox.counts().total === 0;
+          const enqueueResult = pendingInbox.enqueue(message);
+          if (enqueueResult.accepted) {
+            persistPendingInboxSnapshot();
+            if (wasEmpty) {
+              notifyPendingInbox();
+            }
+          }
+
+          return { queued: true, ...enqueueResult };
+        }),
+      ];
+      registerListPeersTool(tattlerRuntimeDir, ownIdentity, pi, transport);
+      registerSendMessageTool(tattlerRuntimeDir, ownIdentity, pi, transport);
+    });
+
+    pi.on('session_shutdown', async (_evt, _ctx) => {
+      clearEventResponders();
+      pendingInbox.clear();
+      pendingInboxNotifier.reset();
+      activeContext = undefined;
+      stopEndpointWatch?.();
+      stopRemovingEndpointOnExit?.();
+      stopRemovingEndpointOnExit = undefined;
+      const endpoint = ownEndpoint;
+      ownEndpoint = undefined;
+      if (endpoint?.identityFile) removeIdentityFileIfOwn(endpoint.identityFile, endpoint.socketPath);
+      if (server) {
+        const closingServer = server;
+        server = undefined;
+        // node doesn't unlink the UDS file on close, and close() itself doesn't settle
+        // synchronously — /reload reuses this exact socketPath (same session UUID), so
+        // await the close and remove the file now instead of leaving the next
+        // session_start's isSocketAlive probe to race against it. The close is
+        // connection-destroying and timeboxed: a lingering peer connection would
+        // otherwise hold close()'s callback hostage and hang the whole pi exit.
+        await closingServer.close();
+        const socketPath = ownIdentity?.socketPath;
+        if (socketPath && (await stat(socketPath, { throwIfNoEntry: false }))) {
+          await unlink(socketPath);
+        }
+      }
+    });
+  };
 }
 //#endregion

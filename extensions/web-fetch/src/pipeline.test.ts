@@ -1,8 +1,7 @@
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createFetchFixture } from '../../../devtools/testing/test-host.js';
 import { SimpleFetchAdapter } from './fetch.js';
-import { clearLlmsTxtProbeCache } from './llms-txt.js';
-import { fetchAndExtract } from './pipeline.js';
+import { createFetchPipeline } from './pipeline.js';
 import { type FetchAdapter, type LlmsTxtProbeResult, WebFetchFilterType } from './types.js';
 
 const TARGETED_PAGE = `
@@ -117,143 +116,77 @@ function missingLlmsTxt(url: string): LlmsTxtProbeResult {
   return { checked: true, exists: false, status: 'missing', url, checkedAt: '2026-11-11T00:00:00.000Z' };
 }
 
-let server: Server;
-let baseUrl: string;
+const baseUrl = 'https://pipeline.test';
 
-function handler(req: IncomingMessage, res: ServerResponse) {
-  const url = req.url ?? '/';
-
-  if (url === '/llms.txt') {
-    res.writeHead(200, { 'Content-Type': 'text/plain' });
-    res.end();
-    return;
-  }
-
-  if (url === '/article') {
-    res.writeHead(200, { 'Content-Type': 'text/html' });
-    res.end(ARTICLE_PAGE);
-    return;
-  }
-
-  if (url === '/targeted') {
-    res.writeHead(200, { 'Content-Type': 'text/html' });
-    res.end(TARGETED_PAGE);
-    return;
-  }
-
-  if (url === '/sections') {
-    res.writeHead(200, { 'Content-Type': 'text/html' });
-    res.end(SECTION_PAGE);
-    return;
-  }
-
-  if (url === '/CHANGELOG.md') {
-    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end(RAW_CHANGELOG);
-    return;
-  }
-
-  if (url === '/declared-header') {
-    res.writeHead(200, { 'Content-Type': 'text/html', Link: '</docs/llms.txt>; rel="describedby"' });
-    res.end(ARTICLE_PAGE);
-    return;
-  }
-
-  if (url === '/page-links') {
-    res.writeHead(200, {
-      'Content-Type': 'text/html',
-      Link: '</guide/>; rel="up", </.well-known/skills/index.json>; rel="service-meta"',
-    });
-    res.end(
-      ARTICLE_PAGE.replace(
-        '<head>',
-        '<head><link rel="canonical" href="https://docs.example.com/guide/page"><link rel="prev" href="/guide/intro" title="Intro"><link rel="next" href="/guide/next">',
-      ),
-    );
-    return;
-  }
-
-  if (url === '/declared-link') {
-    res.writeHead(200, { 'Content-Type': 'text/html' });
-    res.end(ARTICLE_PAGE.replace('<head>', '<head><link rel="describedby" href="/guide/llms.txt">'));
-    return;
-  }
-
-  if (url === '/negotiated') {
-    const wantsMarkdown = (req.headers.accept ?? '').trimStart().startsWith('text/markdown');
-    res.writeHead(200, { 'Content-Type': wantsMarkdown ? 'text/markdown' : 'text/html' });
-    res.end(wantsMarkdown ? '# Negotiated\n\nMarkdown from the server.' : TARGETED_PAGE);
-    return;
-  }
-
-  if (url === '/alt/page.md') {
-    alternateRequests += 1;
-    res.writeHead(200, { 'Content-Type': 'text/markdown; charset=utf-8' });
-    res.end(ALTERNATE_MARKDOWN);
-    return;
-  }
-
-  if (url === '/advertised-link' || url === '/advertised-header' || url === '/advertised-broken') {
-    const target = url === '/advertised-broken' ? '/alt/missing.md' : '/alt/page.md';
-    const viaHeader = url === '/advertised-header';
-    res.writeHead(200, {
-      'Content-Type': 'text/html',
-      ...(viaHeader ? { Link: `<${target}>; rel="alternate"; type="text/markdown"` } : {}),
-    });
-    res.end(
-      viaHeader
-        ? TARGETED_PAGE
-        : TARGETED_PAGE.replace('<head>', `<head><link rel="alternate" type="text/markdown" href="${target}">`),
-    );
-    return;
-  }
-
-  if (url === '/alt/missing.md') {
-    res.writeHead(200, { 'Content-Type': 'text/html' });
-    res.end('<html><body>Soft not-found page</body></html>');
-    return;
-  }
-
-  if (url === '/error') {
-    res.writeHead(500, { 'Content-Type': 'text/html' });
-    res.end('<html><body>Internal Server Error</body></html>');
-    return;
-  }
-
-  if (url === '/minimal') {
-    res.writeHead(200, { 'Content-Type': 'text/html' });
-    res.end('<html><body><p>Tiny page</p></body></html>');
-    return;
-  }
-
-  res.writeHead(404);
-  res.end();
+function reply(body: string, type = 'text/html', headers: Record<string, string> = {}, status = 200): Response {
+  return new Response(body, { status, headers: { 'Content-Type': type, ...headers } });
 }
 
-beforeAll(async () => {
-  server = createServer(handler);
-  await new Promise<void>((resolve) => {
-    server.listen(0, '127.0.0.1', () => resolve());
-  });
-  const addr = server.address();
-  if (typeof addr === 'object' && addr) {
-    baseUrl = `http://127.0.0.1:${addr.port}`;
+function respond(request: Request): Response {
+  const path = new URL(request.url).pathname;
+  switch (path) {
+    case '/llms.txt':
+      return reply('', 'text/plain');
+    case '/article':
+      return reply(ARTICLE_PAGE);
+    case '/targeted':
+      return reply(TARGETED_PAGE);
+    case '/sections':
+      return reply(SECTION_PAGE);
+    case '/CHANGELOG.md':
+      return reply(RAW_CHANGELOG, 'text/plain; charset=utf-8');
+    case '/declared-header':
+      return reply(ARTICLE_PAGE, 'text/html', { Link: '</docs/llms.txt>; rel="describedby"' });
+    case '/page-links':
+      return reply(
+        ARTICLE_PAGE.replace(
+          '<head>',
+          '<head><link rel="canonical" href="https://docs.example.com/guide/page"><link rel="prev" href="/guide/intro" title="Intro"><link rel="next" href="/guide/next">',
+        ),
+        'text/html',
+        {
+          Link: '</guide/>; rel="up", </.well-known/skills/index.json>; rel="service-meta"',
+        },
+      );
+    case '/declared-link':
+      return reply(ARTICLE_PAGE.replace('<head>', '<head><link rel="describedby" href="/guide/llms.txt">'));
+    case '/negotiated':
+      return request.headers.get('accept')?.startsWith('text/markdown')
+        ? reply('# Negotiated\n\nMarkdown from the server.', 'text/markdown')
+        : reply(TARGETED_PAGE);
+    case '/alt/page.md':
+      alternateRequests += 1;
+      return reply(ALTERNATE_MARKDOWN, 'text/markdown; charset=utf-8');
+    case '/advertised-link':
+    case '/advertised-broken': {
+      const target = path === '/advertised-broken' ? '/alt/missing.md' : '/alt/page.md';
+      return reply(
+        TARGETED_PAGE.replace('<head>', `<head><link rel="alternate" type="text/markdown" href="${target}">`),
+      );
+    }
+    case '/advertised-header':
+      return reply(TARGETED_PAGE, 'text/html', { Link: '</alt/page.md>; rel="alternate"; type="text/markdown"' });
+    case '/alt/missing.md':
+      return reply('<html><body>Soft not-found page</body></html>');
+    case '/error':
+      return reply('<html><body>Internal Server Error</body></html>', 'text/html', {}, 500);
+    case '/minimal':
+      return reply('<html><body><p>Tiny page</p></body></html>');
+    default:
+      return new Response(null, { status: 404 });
   }
-});
+}
 
-afterAll(async () => {
-  await new Promise<void>((resolve) => {
-    server.close(() => resolve());
+describe('fetchAndExtract', () => {
+  let fetchAndExtract: ReturnType<typeof createFetchPipeline>;
+  let adapter: SimpleFetchAdapter;
+
+  beforeEach(() => {
+    const fixture = createFetchFixture(respond);
+    fetchAndExtract = createFetchPipeline({ ...fixture, now: () => 0 });
+    adapter = new SimpleFetchAdapter(fixture);
+    alternateRequests = 0;
   });
-});
-
-beforeEach(() => {
-  clearLlmsTxtProbeCache();
-  alternateRequests = 0;
-});
-
-describe('fetchAndExtract (end-to-end)', () => {
-  const adapter = new SimpleFetchAdapter();
 
   it('should fetch and return markdown content from an article page', async () => {
     const result = await fetchAndExtract(adapter, `${baseUrl}/article`);

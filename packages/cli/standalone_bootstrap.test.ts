@@ -204,7 +204,10 @@ describe('standalone bootstrap', () => {
 
   it('sets Pi environment before importing Pi', () => {
     const env: Record<string, string | undefined> = {};
-    configurePiEnvironment({ packageDir: '/bundle', piPackageDir: '/pi-package', piVersion: '1.3.0' }, env);
+    configurePiEnvironment(
+      { cwd: process.cwd(), packageDir: '/bundle', piPackageDir: '/pi-package', piVersion: '1.3.0' },
+      env,
+    );
     expect(env.PI_PACKAGE_DIR).toBe('/bundle');
     expect(env.PI_CODING_AGENT_PACKAGE).toBe('/pi-package');
     expect(env.PI_CODING_AGENT_VERSION).toBe('1.3.0');
@@ -216,7 +219,10 @@ describe('standalone bootstrap', () => {
     ['SANDPIPER_SKIP_VERSION_CHECK', '1'],
   ])("leaves Pi's version check on unless %s turns it off", (key, value) => {
     const env: Record<string, string | undefined> = {};
-    configurePiEnvironment({ packageDir: '/bundle', piPackageDir: '/pi-package', piVersion: '1.3.0' }, env);
+    configurePiEnvironment(
+      { cwd: process.cwd(), packageDir: '/bundle', piPackageDir: '/pi-package', piVersion: '1.3.0' },
+      env,
+    );
     mirrorPiSandpiperEnvironment(env);
     expect(env.PI_SKIP_VERSION_CHECK).toBeUndefined();
 
@@ -229,7 +235,10 @@ describe('standalone bootstrap', () => {
     const root = mkdtempSync(join(tmpdir(), 'sandpiper-journal-env-'));
     try {
       const env: NodeJS.ProcessEnv = {};
-      configurePiEnvironment({ packageDir: '/bundle', piPackageDir: '/pi-package', piVersion: '1.3.0' }, env);
+      configurePiEnvironment(
+        { cwd: process.cwd(), packageDir: '/bundle', piPackageDir: '/pi-package', piVersion: '1.3.0' },
+        env,
+      );
       const journalDir = join(process.cwd(), '.sandpiper');
       expect(env.AGENT_JOURNAL_DIR).toBe(journalDir);
       const childValue = execFileSync(process.execPath, ['-e', 'console.log(process.env.AGENT_JOURNAL_DIR)'], {
@@ -245,7 +254,10 @@ describe('standalone bootstrap', () => {
 
   it.each(['/custom/notes', '../relative-notes', ''])('preserves the supplied Journal directory %j', (value) => {
     const env: NodeJS.ProcessEnv = { AGENT_JOURNAL_DIR: value };
-    configurePiEnvironment({ packageDir: '/bundle', piPackageDir: '/pi-package', piVersion: '1.3.0' }, env);
+    configurePiEnvironment(
+      { cwd: process.cwd(), packageDir: '/bundle', piPackageDir: '/pi-package', piVersion: '1.3.0' },
+      env,
+    );
     expect(env.AGENT_JOURNAL_DIR).toBe(value);
   });
 

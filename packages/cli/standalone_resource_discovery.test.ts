@@ -3,6 +3,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it, onTestFinished } from 'vitest';
 import { createModelScript, createSandbox, startProcess } from '../../devtools/testing/session-harness.js';
+import { createTestHost } from '../../devtools/testing/test-host.js';
+import { createOnePasswordStartup } from '../../extensions/onepassword/startup.js';
 import { createNeutralCapabilityExtensionFactories, createSandpiperExtensionFactories } from './sandpiper_resources.js';
 
 const piPackageDir = dirname(dirname(fileURLToPath(import.meta.resolve('@earendil-works/pi-coding-agent'))));
@@ -23,10 +25,13 @@ it('loads custom skills, prompts and themes without bundled resources', async ()
   ) as Record<string, unknown>;
   box.write('custom-themes/fixture-theme.json', JSON.stringify({ ...stockTheme, name: 'fixture-theme' }));
 
+  const { host } = createTestHost({ tmpDir: box.root, homeDir: box.root });
   const proc = await startProcess(box, createModelScript(), {
     extensions: createNeutralCapabilityExtensionFactories({
+      host,
+      onePassword: createOnePasswordStartup(host),
       agentDir: box.agentDir,
-      tattlerRuntimeDir: box.runtimeDir,
+      tattlerRuntimeDir: undefined,
     }),
     resources: {
       additionalSkillPaths: [customSkills],
@@ -51,14 +56,15 @@ it('loads custom skills, prompts and themes without bundled resources', async ()
 it('loads the other Sandpiper extensions when no Tattler runtime directory is available', async () => {
   const box = await createSandbox();
   onTestFinished(() => box.dispose());
+  const { host } = createTestHost({ tmpDir: box.root, homeDir: box.root });
   const proc = await startProcess(box, createModelScript(), {
     extensions: createSandpiperExtensionFactories({
+      host,
+      onePassword: createOnePasswordStartup(host),
       agentDir: box.agentDir,
       tattlerRuntimeDir: undefined,
       promptChangeDiffDir: undefined,
-      sessionEnv: {},
       reporter: { report: () => {} },
-      setExitCode: () => {},
     }),
   });
   onTestFinished(() => proc.dispose());

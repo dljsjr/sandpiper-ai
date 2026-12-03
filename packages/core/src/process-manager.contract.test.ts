@@ -1,5 +1,6 @@
 import { constants } from 'node:os';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createNodeHost } from './node-host.js';
 import { ManagedProcess, ProcessManager, type ProcessOutputBuffer } from './process-manager.js';
 import { recordingOutputBuffers } from './test-output-buffer.js';
 
@@ -36,7 +37,7 @@ describe('ProcessManager', () => {
 
   beforeEach(() => {
     buffers = recordingOutputBuffers();
-    pm = new ProcessManager({ createOutputBuffer: buffers.create });
+    pm = new ProcessManager({ host: createNodeHost(), createOutputBuffer: buffers.create });
   });
 
   afterEach(() => {

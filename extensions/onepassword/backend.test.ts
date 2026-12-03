@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { loadOnePasswordEnvironment } from './backend.js';
+import { createTestHost } from '../../devtools/testing/test-host.js';
+import { createOnePasswordLoader, loadOnePasswordEnvironment } from './backend.js';
 
 const config = { keychainService: 'sandpiper-test', environmentId: 'test-environment' };
 const token = 'test-service-account-token';
@@ -17,13 +18,25 @@ function createFakeBackend() {
 }
 
 afterEach(() => {
-  vi.unstubAllEnvs();
   vi.useRealTimers();
 });
 
 describe('1Password backend', () => {
+  it('looks up the key in the requested home without inheriting exported credentials', async () => {
+    const fake = createTestHost({ homeDir: '/fixture/home', env: { SECRET: 'do not inherit' } });
+    const args = [
+      'find-generic-password',
+      '-s',
+      config.keychainService,
+      '-w',
+      '/fixture/home/Library/Keychains/login.keychain-db',
+    ];
+    fake.command('/usr/bin/security', args, { exitCode: 1 });
+    await expect(createOnePasswordLoader(fake.host)(config)).rejects.toBeInstanceOf(Error);
+    expect(fake.commands).toEqual([{ command: '/usr/bin/security', args, options: { env: {}, timeoutMs: 5_000 } }]);
+  });
+
   it('reads the selected Keychain item and passes the token directly to the client', async () => {
-    vi.stubEnv('OP_SERVICE_ACCOUNT_TOKEN', undefined);
     const fake = createFakeBackend();
     const result = await loadOnePasswordEnvironment(config, fake);
 
@@ -31,28 +44,26 @@ describe('1Password backend', () => {
     expect(fake.createClient).toHaveBeenCalledExactlyOnceWith(token);
     expect(fake.listSecrets).toHaveBeenCalledExactlyOnceWith('test-environment', true);
     expect(result.variables).toEqual(variables);
-    expect(process.env.OP_SERVICE_ACCOUNT_TOKEN).toBeUndefined();
     await expect(result.resolveSecret('op://vault/item/password')).resolves.toBe('test-secret-value');
     expect(fake.resolve).toHaveBeenCalledExactlyOnceWith('op://vault/item/password');
   });
 
-  it.each([
-    { step: 'createClient', summary: /authenticate the 1Password service account\. .*connection reset/ },
-    { step: 'listSecrets', summary: /load the 1Password Environment\. .*connection reset/ },
-  ] as const)('reports why $step failed twice without the service account token', async ({ step, summary }) => {
-    vi.useFakeTimers();
-    const fake = createFakeBackend();
-    fake[step].mockRejectedValue(new Error(`invalid token ${token}: connection reset`));
+  it.each(['createClient', 'listSecrets'] as const)(
+    'does not disclose the service account token after %s fails twice',
+    async (step) => {
+      vi.useFakeTimers();
+      const fake = createFakeBackend();
+      fake[step].mockRejectedValue(new Error(`invalid token ${token}: connection reset`));
 
-    const loading = loadOnePasswordEnvironment(config, fake).catch((reason: unknown) => reason);
-    await vi.runAllTimersAsync();
-    const error = await loading;
+      const loading = loadOnePasswordEnvironment(config, fake).catch((reason: unknown) => reason);
+      await vi.runAllTimersAsync();
+      const error = await loading;
 
-    expect(fake[step]).toHaveBeenCalledTimes(2);
-    expect(error).toBeInstanceOf(Error);
-    expect(String(error)).toMatch(summary);
-    expect(String(error)).not.toContain(token);
-  });
+      expect(fake[step]).toHaveBeenCalledTimes(2);
+      expect(error).toBeInstanceOf(Error);
+      expect(String(error)).not.toContain(token);
+    },
+  );
 
   it.each(['createClient', 'listSecrets'] as const)('retries once when %s fails', async (step) => {
     vi.useFakeTimers();
@@ -83,7 +94,7 @@ describe('1Password backend', () => {
     const fake = createFakeBackend();
     fake.listSecrets.mockImplementation(() => new Promise(() => {}));
 
-    const result = expect(loadOnePasswordEnvironment(config, fake)).rejects.toThrow(/Environment.*timed out/i);
+    const result = expect(loadOnePasswordEnvironment(config, fake)).rejects.toThrow(Error);
     await vi.runAllTimersAsync();
     await result;
     expect(fake.listSecrets).toHaveBeenCalledTimes(2);

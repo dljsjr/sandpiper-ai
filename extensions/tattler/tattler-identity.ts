@@ -2,11 +2,15 @@ import { readFileSync, unlinkSync } from 'node:fs';
 import { lstat, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, extname, join, normalize } from 'node:path';
 import sanitize from 'sanitize-filename';
-import { isSocketAlive, probeSocket } from './tattler-ipc';
+import type { Host } from '../../packages/core/src/host.js';
+import type { probeSocket as nodeProbeSocket } from './tattler-ipc';
 import { buildMessage, type MessageProps, serializeToJsonl, type TattlerIdentityV0 } from './tattler-protocol';
 import { checkRuntimeDir } from './tattler-runtime-dir';
 
-async function identityFromIdFile(identityFile: string): Promise<TattlerIdentityV0 | undefined> {
+async function identityFromIdFile(
+  identityFile: string,
+  probeSocket: typeof nodeProbeSocket,
+): Promise<TattlerIdentityV0 | undefined> {
   const fileStat = await stat(identityFile, { throwIfNoEntry: false });
   if (!fileStat) {
     return;
@@ -23,8 +27,7 @@ async function identityFromIdFile(identityFile: string): Promise<TattlerIdentity
       Object.hasOwn(fromJson, 'shortId')
     ) {
       const jsonMessageProps = fromJson as MessageProps<'tattler.identity.v0', TattlerIdentityV0>;
-      const sockStat = await stat(jsonMessageProps.socketPath, { throwIfNoEntry: false });
-      if (sockStat?.isSocket() && (await isSocketAlive(jsonMessageProps.socketPath))) {
+      if ((await probeSocket(jsonMessageProps.socketPath)) === 'alive') {
         return buildMessage('tattler.identity.v0', jsonMessageProps);
       }
     }
@@ -33,8 +36,11 @@ async function identityFromIdFile(identityFile: string): Promise<TattlerIdentity
   }
 }
 
-async function identityFromSocket(socketPath: string): Promise<TattlerIdentityV0 | undefined> {
-  if (!(await isSocketAlive(socketPath))) return;
+async function identityFromSocket(
+  socketPath: string,
+  probeSocket: typeof nodeProbeSocket,
+): Promise<TattlerIdentityV0 | undefined> {
+  if ((await probeSocket(socketPath)) !== 'alive') return;
 
   const shortId = basename(socketPath, extname(socketPath));
   return buildMessage('tattler.identity.v0', {
@@ -47,6 +53,7 @@ async function identityFromSocket(socketPath: string): Promise<TattlerIdentityV0
 export async function listPeerSockets(
   tattlerRuntimeDir: string,
   ownIdentity: TattlerIdentityV0,
+  probeSocket: typeof nodeProbeSocket,
 ): Promise<TattlerIdentityV0[]> {
   if (!(await checkRuntimeDir(tattlerRuntimeDir))) {
     return [];
@@ -68,7 +75,7 @@ export async function listPeerSockets(
   }
 
   for (const idFile of identityFiles) {
-    const id = await identityFromIdFile(idFile);
+    const id = await identityFromIdFile(idFile, probeSocket);
     if (id && normalize(id.socketPath) !== ownIdentity.socketPath) {
       socketFiles.delete(id.socketPath);
       livePeers.push(id);
@@ -76,7 +83,7 @@ export async function listPeerSockets(
   }
 
   for (const socketPath of socketFiles) {
-    const id = await identityFromSocket(socketPath);
+    const id = await identityFromSocket(socketPath, probeSocket);
     if (id) {
       livePeers.push(id);
     }
@@ -100,11 +107,11 @@ export interface SweepDeadEndpointsOptions {
  */
 export async function sweepDeadEndpoints(
   tattlerRuntimeDir: string,
-  options: SweepDeadEndpointsOptions,
+  options: SweepDeadEndpointsOptions & Pick<Host, 'now'> & { readonly probeSocket: typeof nodeProbeSocket },
 ): Promise<string[]> {
   const isOldEnough = async (path: string): Promise<boolean> => {
     const fileStat = await lstat(path).catch(() => undefined);
-    return fileStat !== undefined && Date.now() - fileStat.mtimeMs >= options.minAgeMs;
+    return fileStat !== undefined && options.now() - fileStat.mtimeMs >= options.minAgeMs;
   };
   const remove = (path: string): Promise<string | undefined> =>
     unlink(path).then(
@@ -120,7 +127,7 @@ export async function sweepDeadEndpoints(
 
   const removedSockets = await Promise.all(
     sockets.map(async (path) =>
-      (await isOldEnough(path)) && (await probeSocket(path)) === 'refused' ? remove(path) : undefined,
+      (await isOldEnough(path)) && (await options.probeSocket(path)) === 'refused' ? remove(path) : undefined,
     ),
   );
   const removedIdentityFiles = await Promise.all(
@@ -129,7 +136,7 @@ export async function sweepDeadEndpoints(
       const socketPath = await readIdentitySocketPath(path);
       if (socketPath === undefined) return undefined;
       const socketGone = (await stat(socketPath, { throwIfNoEntry: false })) === undefined;
-      return socketGone || (await probeSocket(socketPath)) === 'refused' ? remove(path) : undefined;
+      return socketGone || (await options.probeSocket(socketPath)) === 'refused' ? remove(path) : undefined;
     }),
   );
   return [...removedSockets, ...removedIdentityFiles].filter((path): path is string => path !== undefined);
@@ -156,7 +163,11 @@ export function identityFilePathFor(tattlerRuntimeDir: string, name: string): st
  * other than ours that exists and does not refuse connections. Names that sanitize to the same
  * file name count as the same name.
  */
-export async function isIdentityFileHeldByLivePeer(identityFile: string, ownSocketPath: string): Promise<boolean> {
+export async function isIdentityFileHeldByLivePeer(
+  identityFile: string,
+  ownSocketPath: string,
+  probeSocket: typeof nodeProbeSocket,
+): Promise<boolean> {
   const socketPath = await readIdentitySocketPath(identityFile);
   if (socketPath === undefined || normalize(socketPath) === ownSocketPath) return false;
   if ((await stat(socketPath, { throwIfNoEntry: false })) === undefined) return false;
@@ -164,8 +175,12 @@ export async function isIdentityFileHeldByLivePeer(identityFile: string, ownSock
 }
 
 /** Writes the identity file through a temporary file and a rename, so a reader never sees it half written. */
-export async function writeIdentityFile(identityFile: string, identity: TattlerIdentityV0): Promise<void> {
-  const temporary = `${identityFile}.${process.pid}.tmp`;
+export async function writeIdentityFile(
+  identityFile: string,
+  identity: TattlerIdentityV0,
+  { pid }: Pick<Host, 'pid'>,
+): Promise<void> {
+  const temporary = `${identityFile}.${pid}.tmp`;
   await writeFile(temporary, serializeToJsonl(identity), { mode: 0o644 });
   await rename(temporary, identityFile);
 }

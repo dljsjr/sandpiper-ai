@@ -11,6 +11,7 @@
  * resolved key and talks to Brave. Keeps the adapter pure and the secret-resolution wiring elsewhere.
  */
 
+import type { Host } from '../../../packages/core/src/host.js';
 import {
   DEFAULT_RESULT_COUNT,
   MAX_RESULT_COUNT,
@@ -44,7 +45,10 @@ interface BraveWebResult {
 export class BraveSearchAdapter implements SearchAdapter {
   readonly name = 'brave';
 
-  constructor(private readonly apiKey: string) {}
+  constructor(
+    private readonly apiKey: string,
+    private readonly host: Pick<Host, 'fetch'>,
+  ) {}
 
   async search(query: string, options?: SearchAdapterOptions): Promise<SearchResultItem[]> {
     const trimmed = query.trim();
@@ -61,7 +65,7 @@ export class BraveSearchAdapter implements SearchAdapter {
     const timer = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
 
     try {
-      const response = await fetch(url, {
+      const response = await this.host.fetch(url, {
         method: 'GET',
         headers: {
           'X-Subscription-Token': this.apiKey,

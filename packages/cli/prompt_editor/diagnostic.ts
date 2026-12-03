@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import type { Host } from '../../core/src/host.js';
 
 export class PromptDiagnosticError extends Error {
   override name = 'PromptDiagnosticError';
@@ -117,33 +117,21 @@ export function parseDiagnosticOutput(stdout: string, stderr: string): Diagnosti
 }
 
 /** Runs the diagnostic as a subprocess and reads its `--json` output. */
-export function runPromptDiagnostic(command: DiagnosticCommand): Promise<DiagnosticPrompt> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command.program, [...command.args], {
-      cwd: command.cwd,
-      env: command.env,
-      stdio: ['ignore', 'pipe', 'pipe'],
+export async function runPromptDiagnostic(
+  command: DiagnosticCommand,
+  host: Pick<Host, 'run'>,
+): Promise<DiagnosticPrompt> {
+  const { program, args, cwd, env } = command;
+  const result = await host
+    .run(program, args, { cwd, env, maxBuffer: Number.POSITIVE_INFINITY })
+    .catch((error: unknown) => {
+      throw new PromptDiagnosticError(
+        `System prompt diagnostic failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
     });
-    const stdout: Buffer[] = [];
-    const stderr: Buffer[] = [];
-    child.stdout.on('data', (chunk: Buffer) => stdout.push(chunk));
-    child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk));
-    child.on('error', (error) =>
-      reject(new PromptDiagnosticError(`System prompt diagnostic failed: ${error.message}`)),
-    );
-    child.on('close', (code, signal) => {
-      const out = Buffer.concat(stdout).toString('utf-8');
-      const err = Buffer.concat(stderr).toString('utf-8');
-      if (code !== 0) {
-        const detail = err.trim() || out.trim();
-        reject(new PromptDiagnosticError(`System prompt diagnostic failed (${code ?? signal}): ${detail}`));
-        return;
-      }
-      try {
-        resolve(parseDiagnosticOutput(out, err));
-      } catch (error) {
-        reject(error);
-      }
-    });
-  });
+  if (result.exitCode !== 0) {
+    const detail = result.stderr.trim() || result.stdout.trim();
+    throw new PromptDiagnosticError(`System prompt diagnostic failed (${result.exitCode ?? result.signal}): ${detail}`);
+  }
+  return parseDiagnosticOutput(result.stdout, result.stderr);
 }

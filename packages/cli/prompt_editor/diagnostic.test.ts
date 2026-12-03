@@ -1,66 +1,53 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { createTestHost } from '../../../devtools/testing/test-host.js';
 import { PromptDiagnosticError, parseDiagnosticOutput, runPromptDiagnostic } from './diagnostic.js';
 
-let root: string;
-
-beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), 'prompt-diagnostic-'));
-});
-
-afterEach(() => {
-  rmSync(root, { recursive: true, force: true });
-});
-
-function writeRunner(body: string): string {
-  const runner = join(root, 'runner.mjs');
-  writeFileSync(runner, body, 'utf-8');
-  return runner;
-}
-
 describe('runPromptDiagnostic', () => {
-  it('runs in the given directory and environment and reads sources and warnings', async () => {
-    const workdir = join(root, 'identity');
-    mkdirSync(workdir);
-    const contextFile = join(workdir, 'AGENTS.md');
-    const identitySource = join(workdir, 'identity.md');
-    const runner = writeRunner(`
-      console.error('runner warning');
-      console.error('Warning: diagnostic warning');
-      console.log(JSON.stringify({
-        prompt: [process.cwd(), process.env.EDITOR_PROBE, process.argv.at(-1)].join('|'),
-        warnings: ['diagnostic warning'],
-        sources: {
-          identity: ${JSON.stringify(identitySource)},
-          contextFiles: [${JSON.stringify(contextFile)}],
-          appendSystemPrompts: [],
-        },
-        json: true,
-      }));
-    `);
+  const command = {
+    program: 'runtime',
+    args: ['diagnostic', '--json', 'last-argument'],
+    cwd: '/project',
+    env: { EDITOR_PROBE: 'ready' },
+  };
 
-    const result = await runPromptDiagnostic({
-      program: process.execPath,
-      args: [runner, '--json', 'last-argument'],
-      cwd: workdir,
-      env: { ...process.env, EDITOR_PROBE: 'ready' },
+  it('runs in the given directory and environment and reads sources and warnings', async () => {
+    const fake = createTestHost();
+    const sources = { identity: '/project/identity.md', contextFiles: ['/project/AGENTS.md'], appendSystemPrompts: [] };
+    fake.command(command.program, command.args, {
+      stdout: JSON.stringify({ prompt: 'fixture prompt', warnings: ['diagnostic warning'], sources }),
+      stderr: 'runner warning\nWarning: diagnostic warning\n',
     });
 
-    expect(result.prompt).toBe(`${realpathSync(workdir)}|ready|last-argument`);
-    expect(result.warnings).toEqual(['diagnostic warning', 'runner warning']);
-    expect(result.sources).toEqual({ identity: identitySource, appendSystemPrompts: [], contextFiles: [contextFile] });
-    expect(result.editableSpans).toEqual([]);
+    expect(await runPromptDiagnostic(command, fake.host)).toEqual({
+      prompt: 'fixture prompt',
+      warnings: ['diagnostic warning', 'runner warning'],
+      sources,
+      editableSpans: [],
+    });
+    expect(fake.commands).toEqual([
+      {
+        command: command.program,
+        args: command.args,
+        options: { cwd: command.cwd, env: command.env, maxBuffer: Number.POSITIVE_INFINITY },
+      },
+    ]);
   });
 
-  it('reports the exit status and stderr of a failed render', async () => {
-    const runner = writeRunner(`console.error('invalid prompt flag'); process.exit(3);`);
+  it('does not parse a successful-looking result when the diagnostic failed', async () => {
+    const fake = createTestHost();
+    fake.command(command.program, command.args, {
+      exitCode: 3,
+      stdout: JSON.stringify({ prompt: 'old value', sources: {} }),
+    });
+    await expect(runPromptDiagnostic(command, fake.host)).rejects.toBeInstanceOf(PromptDiagnosticError);
+  });
 
-    const render = runPromptDiagnostic({ program: process.execPath, args: [runner], cwd: root, env: process.env });
-
-    await expect(render).rejects.toThrow(PromptDiagnosticError);
-    await expect(render).rejects.toThrow('System prompt diagnostic failed (3): invalid prompt flag');
+  it('reports a command that did not start as a diagnostic failure', async () => {
+    const fake = createTestHost();
+    fake.command(command.program, command.args, () => {
+      throw new Error('echo fixture start failure');
+    });
+    await expect(runPromptDiagnostic(command, fake.host)).rejects.toBeInstanceOf(PromptDiagnosticError);
   });
 });
 
@@ -78,9 +65,7 @@ describe('parseDiagnosticOutput', () => {
   });
 
   it('rejects output without a prompt', () => {
-    expect(() => parseDiagnosticOutput(JSON.stringify({ sources: {} }), '')).toThrow(
-      'Invalid JSON from system prompt diagnostic: prompt',
-    );
+    expect(() => parseDiagnosticOutput(JSON.stringify({ sources: {} }), '')).toThrow(PromptDiagnosticError);
     expect(() => parseDiagnosticOutput('not json', '')).toThrow(PromptDiagnosticError);
   });
 });

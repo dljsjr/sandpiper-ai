@@ -1,377 +1,194 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import * as net from 'node:net';
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import {
-  createEventBus,
-  type ExtensionAPI,
-  type ExtensionContext,
-  type ExtensionToolContext,
-} from '@earendil-works/pi-coding-agent';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import tattlerExtension from './index';
+import { expect, it, vi } from 'vitest';
+import { createModelScript, type Sandbox } from '../../devtools/testing/session-harness.js';
+import { createTestTattlerTransport } from '../../devtools/testing/tattler-transport.js';
+import { createTestHost } from '../../devtools/testing/test-host.js';
+import { testSandbox, testSession } from '../../devtools/testing/test-session.js';
+import { createTattlerExtension } from './index.js';
+import { type HasPiEventBus, requestOwnIdentity } from './tattler-pi-events.js';
+import { MAX_MESSAGE_BYTES, TATTLER_ID_ENTRY_KEY } from './tattler-protocol.js';
 
-const tempDirs: string[] = [];
-
-afterEach(() => {
-  for (const dir of tempDirs.splice(0)) {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-function fakePi(flags: Record<string, string> = {}) {
-  const handlers = new Map<string, (evt: unknown, ctx: unknown) => unknown>();
-  const pi = {
-    events: createEventBus(),
-    on: vi.fn((event: string, handler: (evt: unknown, ctx: unknown) => unknown) => {
-      handlers.set(event, handler);
-    }),
-    registerTool: vi.fn(),
-    registerCommand: vi.fn(),
-    registerFlag: vi.fn(),
-    registerMessageRenderer: vi.fn(),
-    registerEntryRenderer: vi.fn(),
-    getFlag: vi.fn((name: string) => flags[name]),
-    appendEntry: vi.fn(),
-    sendMessage: vi.fn(),
-  } as unknown as ExtensionAPI;
-
-  return { pi, handlers };
-}
-
-function fakeContext(sessionId: string, entries: unknown[]): ExtensionContext {
-  return {
-    isIdle: () => true,
-    sessionManager: {
-      getSessionId: () => sessionId,
-      getEntries: () => entries,
-    },
-  } as unknown as ExtensionContext;
-}
-
-function temporaryRuntimeDir(): string {
-  // On macOS the default temporary path eats into the Unix socket path limit.
-  const dir = mkdtempSync('/tmp/tt-');
-  tempDirs.push(dir);
-  return dir;
-}
-
-describe('Tattler tools', () => {
-  it('registers its tools as deferred, so tool_search loads them', async () => {
-    const runtimeDir = temporaryRuntimeDir();
-    const { pi, handlers } = fakePi();
-    tattlerExtension(pi, runtimeDir);
-
-    await handlers.get('session_start')?.({ type: 'session_start', reason: 'startup' }, fakeContext('sess-d', []));
-
-    const registered = vi.mocked(pi.registerTool).mock.calls.map(([tool]) => [tool.name, tool.exposure]);
-    expect(registered).toEqual([
-      ['tattler_receive', 'deferred'],
-      ['list_peers', 'deferred'],
-      ['send_peer_message', 'deferred'],
-    ]);
-    await handlers.get('session_shutdown')?.({ type: 'session_shutdown', reason: 'quit' }, fakeContext('sess-d', []));
-  });
-
-  it('reports a sent message as delivered, not as acknowledged by the peer, and refuses one to itself', async () => {
-    const runtimeDir = temporaryRuntimeDir();
-    const sender = fakePi({ 'tattler-id': 'alice' });
-    const receiver = fakePi({ 'tattler-id': 'bob' });
-    tattlerExtension(sender.pi, runtimeDir);
-    tattlerExtension(receiver.pi, runtimeDir);
-    await sender.handlers.get('session_start')?.(
-      { type: 'session_start', reason: 'startup' },
-      fakeContext('sess-s', []),
-    );
-    await receiver.handlers.get('session_start')?.(
-      { type: 'session_start', reason: 'startup' },
-      fakeContext('sess-r', []),
-    );
-
-    const sendTool = vi.mocked(sender.pi.registerTool).mock.calls.find(([tool]) => tool.name === 'send_peer_message');
-    const result = await sendTool?.[0].execute(
-      'call-1',
-      { id: 'bob', message: 'hello' },
-      undefined,
-      undefined,
-      {} as ExtensionToolContext,
-    );
-
-    const text = result?.content[0]?.type === 'text' ? result.content[0].text : '';
-    expect(text).toMatch(/^Message \S+ delivered to bob\. /);
-    expect(text).not.toMatch(/acknowledged/i);
-
-    const toSelf = await sendTool?.[0].execute(
-      'call-2',
-      { id: 'alice', message: 'hello me' },
-      undefined,
-      undefined,
-      {} as ExtensionToolContext,
-    );
-    expect(toSelf?.isError).toBe(true);
-    expect(toSelf?.content[0]?.type === 'text' ? toSelf.content[0].text : '').toBe(
-      'No live peer with id alice to receive message',
-    );
-
-    await sender.handlers.get('session_shutdown')?.(
-      { type: 'session_shutdown', reason: 'quit' },
-      fakeContext('sess-s', []),
-    );
-    await receiver.handlers.get('session_shutdown')?.(
-      { type: 'session_shutdown', reason: 'quit' },
-      fakeContext('sess-r', []),
-    );
-  });
-});
-
-describe('send_peer_message checks', () => {
-  async function sendTool() {
-    const runtimeDir = temporaryRuntimeDir();
-    const { pi, handlers } = fakePi({ 'tattler-id': 'sender' });
-    tattlerExtension(pi, runtimeDir);
-    const ctx = fakeContext('sess-checks', []);
-    await handlers.get('session_start')?.({ type: 'session_start', reason: 'startup' }, ctx);
-    const tool = vi
-      .mocked(pi.registerTool)
-      .mock.calls.find(([candidate]) => candidate.name === 'send_peer_message')?.[0];
-    const send = async (message: string) => {
-      const result = await tool?.execute(
-        'call',
-        { id: 'nobody', message },
-        undefined,
-        undefined,
-        {} as ExtensionToolContext,
-      );
-      return { isError: result?.isError, text: result?.content[0]?.type === 'text' ? result.content[0].text : '' };
-    };
-    return {
-      send,
-      shutdown: () => handlers.get('session_shutdown')?.({ type: 'session_shutdown', reason: 'quit' }, ctx),
-    };
-  }
-
-  it('refuses an empty message and an oversized frame before looking for the peer', async () => {
-    const { send, shutdown } = await sendTool();
-    try {
-      expect(await send('  ')).toEqual({ isError: true, text: 'Message is empty' });
-      expect(await send('a'.repeat(4097))).toEqual({
-        isError: true,
-        text: 'Message length 4097 bytes > 4096 bytes (maximum allowed message size)',
-      });
-      // Quotes double when the frame is JSON-encoded, so 4096 bytes of them cannot fit the request limit.
-      const quoted = await send('"'.repeat(4096));
-      expect(quoted.isError).toBe(true);
-      expect(quoted.text).toMatch(/^Message frame \d+ bytes > 6144 bytes once encoded/);
-      expect((await send('hello')).text).toBe('No live peer with id nobody to receive message');
-    } finally {
-      await shutdown();
-    }
-  });
-});
-
-describe('Tattler session lifecycle', () => {
-  it('survives /reload: shutdown then session_start again for the same session without throwing', async () => {
-    const runtimeDir = temporaryRuntimeDir();
-
-    const { pi, handlers } = fakePi();
-    tattlerExtension(pi, runtimeDir);
-
-    const sessionStart = handlers.get('session_start');
-    const sessionShutdown = handlers.get('session_shutdown');
-    expect(sessionStart).toBeDefined();
-    expect(sessionShutdown).toBeDefined();
-
-    const sessionId = 'aaaa1111';
-    const entries: unknown[] = [];
-    (pi.appendEntry as ReturnType<typeof vi.fn>).mockImplementation((customType: string, data: unknown) => {
-      entries.push({ type: 'custom', id: 'x', parentId: null, timestamp: new Date().toISOString(), customType, data });
-    });
-
-    await sessionStart?.({ type: 'session_start', reason: 'startup' }, fakeContext(sessionId, entries));
-
-    // /reload keeps the same session (same id, same persisted `tattler-id` entry) and goes
-    // through session_shutdown before session_start fires again — this used to throw EEXIST
-    // recreating the identity tmpfile.
-    await sessionShutdown?.({ type: 'session_shutdown', reason: 'reload' }, fakeContext(sessionId, entries));
-    await sessionStart?.({ type: 'session_start', reason: 'reload' }, fakeContext(sessionId, entries));
-
-    await sessionShutdown?.({ type: 'session_shutdown', reason: 'quit' }, fakeContext(sessionId, entries));
-  });
-
-  it('survives /new with a fixed --tattler-id (deterministic identity name) without throwing', async () => {
-    const runtimeDir = temporaryRuntimeDir();
-
-    const { pi, handlers } = fakePi({ 'tattler-id': 'fixed-name' });
-    tattlerExtension(pi, runtimeDir);
-
-    const sessionStart = handlers.get('session_start');
-    const sessionShutdown = handlers.get('session_shutdown');
-
-    await sessionStart?.({ type: 'session_start', reason: 'startup' }, fakeContext('sess-a', []));
-    await sessionShutdown?.({ type: 'session_shutdown', reason: 'new' }, fakeContext('sess-a', []));
-    // /new creates a brand-new session (fresh id, no persisted entries), but with a fixed
-    // --tattler-id flag the identity *name* — and so the identity tmpfile path — collides
-    // with the one from the session we just tore down.
-    await sessionStart?.({ type: 'session_start', reason: 'new' }, fakeContext('sess-b', []));
-
-    await sessionShutdown?.({ type: 'session_shutdown', reason: 'quit' }, fakeContext('sess-b', []));
-  });
-
-  it('keeps one exit listener for its socket across /reload and drops it at shutdown', async () => {
-    const runtimeDir = temporaryRuntimeDir();
-    const baseline = process.listenerCount('exit');
-    const { pi, handlers } = fakePi();
-    tattlerExtension(pi, runtimeDir);
-    const entries: unknown[] = [];
-
-    await handlers.get('session_start')?.(
-      { type: 'session_start', reason: 'startup' },
-      fakeContext('eeee3333', entries),
-    );
-    expect(process.listenerCount('exit')).toBe(baseline + 1);
-    await handlers.get('session_shutdown')?.(
-      { type: 'session_shutdown', reason: 'reload' },
-      fakeContext('eeee3333', entries),
-    );
-    await handlers.get('session_start')?.(
-      { type: 'session_start', reason: 'reload' },
-      fakeContext('eeee3333', entries),
-    );
-    expect(process.listenerCount('exit')).toBe(baseline + 1);
-    await handlers.get('session_shutdown')?.(
-      { type: 'session_shutdown', reason: 'quit' },
-      fakeContext('eeee3333', entries),
-    );
-    expect(process.listenerCount('exit')).toBe(baseline);
-  });
-
-  it('does not leave a stale identity file behind after /reload', async () => {
-    const runtimeDir = temporaryRuntimeDir();
-
-    const { pi, handlers } = fakePi();
-    tattlerExtension(pi, runtimeDir);
-    const sessionStart = handlers.get('session_start');
-    const sessionShutdown = handlers.get('session_shutdown');
-
-    const sessionId = 'ffff2222';
-    const entries: unknown[] = [];
-    (pi.appendEntry as ReturnType<typeof vi.fn>).mockImplementation((customType: string, data: unknown) => {
-      entries.push({ type: 'custom', id: 'x', parentId: null, timestamp: new Date().toISOString(), customType, data });
-    });
-
-    await sessionStart?.({ type: 'session_start', reason: 'startup' }, fakeContext(sessionId, entries));
-    await sessionShutdown?.({ type: 'session_shutdown', reason: 'reload' }, fakeContext(sessionId, entries));
-    await sessionStart?.({ type: 'session_start', reason: 'reload' }, fakeContext(sessionId, entries));
-
-    const idFiles = readdirSync(runtimeDir).filter((name) => name.endsWith('.id'));
-    expect(idFiles).toHaveLength(1);
-
-    await sessionShutdown?.({ type: 'session_shutdown', reason: 'quit' }, fakeContext(sessionId, entries));
-  });
-});
-
-describe('Tattler endpoint ownership', () => {
-  const servers: net.Server[] = [];
-
-  afterEach(async () => {
-    for (const server of servers.splice(0)) await new Promise<void>((resolve) => server.close(() => resolve()));
-  });
-
-  async function livePeerSocket(path: string): Promise<void> {
-    const server = net.createServer((socket) => socket.end());
-    servers.push(server);
-    await new Promise<void>((resolve) => server.listen(path, resolve));
-  }
-
-  function readIdentity(path: string): { readonly name: string; readonly socketPath: string } {
-    return JSON.parse(readFileSync(path, 'utf8')) as { readonly name: string; readonly socketPath: string };
-  }
-
-  async function start(runtimeDir: string, flags: Record<string, string>, sessionId: string) {
-    const { pi, handlers } = fakePi(flags);
-    tattlerExtension(pi, runtimeDir);
-    const ctx = fakeContext(sessionId, []);
-    await handlers.get('session_start')?.({ type: 'session_start', reason: 'startup' }, ctx);
-    return {
-      shutdown: () => handlers.get('session_shutdown')?.({ type: 'session_shutdown', reason: 'quit' }, ctx),
-    };
-  }
-
-  it('leaves a name to the live peer holding it and uses its default name', async () => {
-    const dir = temporaryRuntimeDir();
-    const peerSocket = join(dir, 'peer.sock');
-    await livePeerSocket(peerSocket);
-    writeFileSync(join(dir, 'taken.id'), JSON.stringify({ name: 'taken', shortId: 'peer', socketPath: peerSocket }));
-
-    const session = await start(dir, { 'tattler-id': 'taken' }, 'cafe0001-0000');
-
-    expect(readIdentity(join(dir, 'taken.id')).socketPath).toBe(peerSocket);
-    expect(readIdentity(join(dir, 'sessioncafe0001.id')).name).toBe('session:cafe0001');
-    await session.shutdown();
-    expect(existsSync(join(dir, 'taken.id'))).toBe(true);
-  });
-
-  it('takes a name whose holder is gone, and removes its identity file at shutdown', async () => {
-    const dir = temporaryRuntimeDir();
-    writeFileSync(
-      join(dir, 'free.id'),
-      JSON.stringify({ name: 'free', shortId: 'x', socketPath: join(dir, 'gone.sock') }),
-    );
-
-    const session = await start(dir, { 'tattler-id': 'free' }, 'cafe0002-0000');
-
-    expect(readIdentity(join(dir, 'free.id')).socketPath).toBe(join(dir, 'cafe0002.sock'));
-    await session.shutdown();
-    expect(existsSync(join(dir, 'free.id'))).toBe(false);
-  });
-
-  it('leaves its identity file alone at shutdown once another session has rewritten it', async () => {
-    const dir = temporaryRuntimeDir();
-    const session = await start(dir, { 'tattler-id': 'shared' }, 'cafe0003-0000');
-    writeFileSync(
-      join(dir, 'shared.id'),
-      JSON.stringify({ name: 'shared', shortId: 'y', socketPath: join(dir, 'other.sock') }),
-    );
-
-    await session.shutdown();
-
-    expect(existsSync(join(dir, 'shared.id'))).toBe(true);
-  });
-
-  it('restores its socket and identity file after another session sweeps them away', async () => {
-    const dir = temporaryRuntimeDir();
-    const session = await start(dir, { 'tattler-id': 'healer' }, 'cafe0005-0000');
-    const socketPath = join(dir, 'cafe0005.sock');
-    rmSync(socketPath);
-    rmSync(join(dir, 'healer.id'));
-
-    await vi.waitFor(
-      () => {
-        expect(readIdentity(join(dir, 'healer.id')).socketPath).toBe(socketPath);
-        expect(existsSync(socketPath)).toBe(true);
+async function startTattler(options: {
+  box: Sandbox;
+  fixture?: ReturnType<typeof createTestTattlerTransport>;
+  model?: ReturnType<typeof createModelScript>;
+  name?: string;
+  session?: 'new-file' | { open: string };
+  tools?: string[];
+}) {
+  const {
+    box,
+    fixture = createTestTattlerTransport(),
+    name = 'agent',
+    model = createModelScript(),
+    session,
+    tools,
+  } = options;
+  const fake = createTestHost({ pid: 123, now: Date.now() });
+  let bus: HasPiEventBus | undefined;
+  const proc = await testSession(box, model, {
+    session,
+    flags: { 'tattler-id': name },
+    extensions: [
+      createTattlerExtension(fake.host, box.runtimeDir, fixture.transport),
+      (pi) => {
+        bus = { events: pi.events };
       },
-      { timeout: 4000, interval: 100 },
-    );
-    const connected = await new Promise<boolean>((resolve) => {
-      const socket = net.createConnection(socketPath);
-      socket.once('connect', () => {
-        socket.destroy();
-        resolve(true);
-      });
-      socket.once('error', () => resolve(false));
-    });
-    expect(connected).toBe(true);
-    await session.shutdown();
+    ],
   });
+  if (tools) proc.session.setActiveToolsByName(tools);
+  const ownIdentity = () => {
+    if (!bus) throw new Error('Missing Tattler event bus');
+    return requestOwnIdentity(bus);
+  };
+  return { proc, fake, fixture, ownIdentity };
+}
 
-  it('takes over its socket path only when the old socket refuses connections', async () => {
-    const dir = temporaryRuntimeDir();
-    // Not a refused socket (connecting gives ENOTSOCK), so not proof that a session died.
-    writeFileSync(join(dir, 'cafe0004.sock'), '');
-
-    const session = await start(dir, {}, 'cafe0004-beef');
-
-    expect(existsSync(join(dir, 'cafe0004.sock'))).toBe(true);
-    expect(readIdentity(join(dir, 'sessioncafe0004-beef.id')).socketPath).toBe(join(dir, 'cafe0004-beef.sock'));
-    await session.shutdown();
-  });
+it('registers its messaging tools as deferred', async () => {
+  const { proc } = await startTattler({ box: await testSandbox() });
+  for (const name of ['list_peers', 'send_peer_message', 'tattler_receive']) {
+    expect(proc.session.getToolDefinition(name)?.exposure).toBe('deferred');
+  }
 });
+
+it('lists another live peer, delivers to it by name and refuses a send to itself', async () => {
+  const box = await testSandbox();
+  const fixture = createTestTattlerTransport();
+  const peerModel = createModelScript({ text: 'received' });
+  const peer = await startTattler({ box, fixture, name: 'peer', model: peerModel });
+  const sender = await startTattler({
+    box,
+    fixture,
+    tools: ['list_peers', 'send_peer_message'],
+    model: createModelScript(
+      { toolCall: 'list_peers' },
+      { toolCall: 'send_peer_message', arguments: { id: 'peer', message: 'fixture message' } },
+      { toolCall: 'send_peer_message', arguments: { id: 'agent', message: 'ignored' } },
+      { text: 'done' },
+    ),
+  });
+  await sender.proc.prompt('contact the peer');
+  await peer.proc.session.waitForIdle();
+  const peerIdentity = await peer.ownIdentity();
+  expect(sender.proc.toolResults().map(({ isError }) => isError)).toEqual([false, false, true]);
+  expect(sender.proc.toolResults()[0]?.result.details).toMatchObject({
+    peerSockets: [expect.objectContaining({ name: 'peer', socketPath: peerIdentity.socketPath })],
+  });
+  expect(fixture.sent).toEqual([
+    {
+      peer: expect.objectContaining({ name: 'peer', socketPath: peerIdentity.socketPath }),
+      message: expect.objectContaining({ message: 'fixture message', from: 'agent' }),
+    },
+  ]);
+  expect(sender.proc.toolResults()[1]?.result.details).toEqual({ messageIdAck: fixture.sent[0]?.message.id });
+  expect(peerModel.requests).toHaveLength(1);
+});
+
+it('refuses invalid messages without probing any peers', async () => {
+  const model = createModelScript(
+    { toolCall: 'send_peer_message', arguments: { id: 'peer', message: '   ' } },
+    { toolCall: 'send_peer_message', arguments: { id: 'peer', message: 'x'.repeat(MAX_MESSAGE_BYTES + 1) } },
+    { toolCall: 'send_peer_message', arguments: { id: 'peer', message: '\\'.repeat(MAX_MESSAGE_BYTES) } },
+    { text: 'done' },
+  );
+  const { proc, fixture } = await startTattler({ box: await testSandbox(), model, tools: ['send_peer_message'] });
+  await proc.prompt('try invalid sends');
+  expect(proc.toolResults().map(({ isError }) => isError)).toEqual([true, true, true]);
+  expect(fixture.probes).toEqual([]);
+  expect(fixture.sent).toEqual([]);
+});
+
+it('keeps one endpoint and exit handler across reload, and none after shutdown', async () => {
+  const box = await testSandbox();
+  const { proc, fake, ownIdentity, fixture } = await startTattler({ box, name: 'chosen' });
+  const original = await ownIdentity();
+  expect(fake.exitHandlerCount).toBe(1);
+  await proc.reload();
+  expect(await ownIdentity()).toMatchObject({ name: original.name, socketPath: original.socketPath });
+  expect(fake.exitHandlerCount).toBe(1);
+  expect(fixture.starts).toEqual([original.socketPath, original.socketPath]);
+  expect(fixture.closes).toEqual([original.socketPath]);
+  await proc.dispose();
+  expect(fake.exitHandlerCount).toBe(0);
+  expect(existsSync(original.socketPath)).toBe(false);
+  expect(existsSync(join(box.runtimeDir, 'chosen.id'))).toBe(false);
+});
+
+it('reopens the endpoint for /new and persists the same flag in the new session', async () => {
+  const { proc, ownIdentity, fixture } = await startTattler({ box: await testSandbox(), name: 'chosen' });
+  const original = await ownIdentity();
+  const firstSessionId = proc.session.sessionManager.getSessionId();
+  await proc.newSession();
+  const next = await ownIdentity();
+  expect(proc.session.sessionManager.getSessionId()).not.toBe(firstSessionId);
+  expect(next.name).toBe('chosen');
+  expect(proc.entries()).toContainEqual(expect.objectContaining({ customType: TATTLER_ID_ENTRY_KEY, data: 'chosen' }));
+  expect(fixture.closes).toEqual([original.socketPath]);
+  expect(fixture.starts).toEqual([original.socketPath, next.socketPath]);
+});
+
+it('keeps a live session’s name and falls back when another process asks for it', async () => {
+  const box = await testSandbox();
+  const live = await startTattler({ box, name: 'chosen' });
+  const other = await startTattler({ box, fixture: live.fixture, name: 'chosen' });
+  const owner = await live.ownIdentity();
+  const fallback = await other.ownIdentity();
+  expect(fallback.name).toBe(`session:${fallback.shortId}`);
+  expect(JSON.parse(readFileSync(join(box.runtimeDir, 'chosen.id'), 'utf8'))).toMatchObject({
+    socketPath: owner.socketPath,
+  });
+  expect(other.fake.exitHandlerCount).toBe(1);
+  await live.proc.dispose();
+  expect(other.fake.exitHandlerCount).toBe(1);
+  expect(existsSync(fallback.socketPath)).toBe(true);
+});
+
+it('replaces a stale identity file but never removes it after a peer took ownership', async () => {
+  const box = await testSandbox();
+  const identityPath = join(box.runtimeDir, 'chosen.id');
+  const previous = { socketPath: join(box.runtimeDir, 'gone.sock'), name: 'chosen', shortId: 'gone' };
+  writeFileSync(identityPath, JSON.stringify(previous));
+  const { proc, ownIdentity } = await startTattler({ box, name: 'chosen' });
+  const own = await ownIdentity();
+  expect(JSON.parse(readFileSync(identityPath, 'utf8'))).toMatchObject({ socketPath: own.socketPath });
+  writeFileSync(identityPath, JSON.stringify(previous));
+  await proc.dispose();
+  expect(JSON.parse(readFileSync(identityPath, 'utf8'))).toEqual(previous);
+});
+
+it('restores its endpoint files if they are swept while the session is running', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  try {
+    const box = await testSandbox();
+    const { proc, ownIdentity, fixture } = await startTattler({ box });
+    const own = await ownIdentity();
+    const idPath = join(box.runtimeDir, 'agent.id');
+    unlinkSync(own.socketPath);
+    unlinkSync(idPath);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.waitFor(() => expect(existsSync(idPath)).toBe(true));
+    expect(existsSync(own.socketPath)).toBe(true);
+    expect(fixture.starts).toEqual([own.socketPath, own.socketPath]);
+    await proc.dispose();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each(['refused', 'unknown'] as const)(
+  'takes over a previous socket path only when probing reports refused (%s)',
+  async (result) => {
+    const box = await testSandbox();
+    const initial = await startTattler({ box, session: 'new-file', model: createModelScript({ text: 'saved' }) });
+    await initial.proc.prompt('save the session');
+    const saved = initial.proc.sessionFile();
+    if (!saved) throw new Error('Session not saved');
+    const identity = await initial.ownIdentity();
+    await initial.proc.dispose();
+    writeFileSync(identity.socketPath, 'placeholder');
+    initial.fixture.probeResults.set(identity.socketPath, result);
+    const next = await startTattler({ box, fixture: initial.fixture, session: { open: saved } });
+    expect((await next.ownIdentity()).socketPath === identity.socketPath).toBe(result === 'refused');
+  },
+);

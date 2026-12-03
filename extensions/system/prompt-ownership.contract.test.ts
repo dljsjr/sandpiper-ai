@@ -10,6 +10,7 @@ import {
   type Sandbox,
   startProcess,
 } from '../../devtools/testing/session-harness.js';
+import { createTestHost } from '../../devtools/testing/test-host.js';
 import { createTurnControlExtension } from './neutral-capability-extension.js';
 import { registerStartupPromptHooks } from './startup-hooks.js';
 
@@ -76,7 +77,7 @@ async function start(model: ModelScript, options: ProcessOptions = {}) {
           agentDir: box.agentDir,
           promptChangeDiffDir: undefined,
           reporter: { report: () => {} },
-          setExitCode: () => {},
+          host: createTestHost().host,
         }),
       ...(options.extensions ?? []),
     ],

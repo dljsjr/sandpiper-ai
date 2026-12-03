@@ -20,6 +20,7 @@ export interface ResolveStandalonePathsOptions {
 }
 
 export interface PiEnvironmentOptions {
+  readonly cwd: string;
   readonly packageDir: string;
   readonly piPackageDir: string;
   readonly piVersion: string;
@@ -137,7 +138,7 @@ export function configurePiEnvironment(options: PiEnvironmentOptions, env: NodeJ
   env.PI_CODING_AGENT_PACKAGE = options.piPackageDir;
   env.PI_CODING_AGENT_VERSION = options.piVersion;
   env.PI_PACKAGE_DIR = options.packageDir;
-  env.AGENT_JOURNAL_DIR ??= resolve(process.cwd(), '.sandpiper');
+  env.AGENT_JOURNAL_DIR ??= resolve(options.cwd, '.sandpiper');
   env.SANDPIPER_CODING_AGENT_PACKAGE = options.packageDir;
 }
 

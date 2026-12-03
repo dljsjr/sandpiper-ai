@@ -2,8 +2,9 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { RunResult } from '../../../packages/core/src/host.js';
 import { createLightpandaRenderer } from './lightpanda-renderer.js';
-import type { CommandResult, RenderTools } from './render.js';
+import type { RenderTools } from './render.js';
 
 let dir: string;
 
@@ -16,8 +17,10 @@ function installLightpanda(): string {
 }
 
 /** Tools whose `run` records each command and answers it with the given output. */
-function answering(output: Partial<CommandResult>) {
-  return { run: vi.fn<RenderTools['run']>(async () => ({ stdout: '', stderr: '', exitCode: 0, ...output })) };
+function answering(output: Partial<RunResult>) {
+  return {
+    run: vi.fn<RenderTools['run']>(async () => ({ stdout: '', stderr: '', exitCode: 0, signal: null, ...output })),
+  };
 }
 
 /** Tools whose `run` answers with a Lightpanda report, as `lightpanda fetch --json` prints it. */

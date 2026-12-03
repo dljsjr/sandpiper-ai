@@ -6,7 +6,8 @@
 
 import type { AgentToolResult, ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
-import { selectSearchAdapter } from './adapter-selection.js';
+import type { Host } from '../../../packages/core/src/host.js';
+import { createSearchAdapterSelector } from './adapter-selection.js';
 import {
   PARAM_COUNT_DESC,
   PARAM_QUERY_DESC,
@@ -19,17 +20,21 @@ import {
 import { executeWebSearchTool as defaultExecuteWebSearchTool, type WebSearchToolDetails } from './tool-operation.js';
 import { MAX_RESULT_COUNT, type SearchAdapter } from './types.js';
 
-interface WebSearchExtensionDependencies {
+export interface WebSearchExtensionDependencies {
   readonly agentDir: string;
+  readonly host: Pick<Host, 'env' | 'run' | 'fetch'>;
+  readonly selectAdapter?: ReturnType<typeof createSearchAdapterSelector>;
   /** Override the search provider. Defaults to Brave when a key resolves, else the no-key fallback. */
   readonly adapter?: SearchAdapter;
   readonly executeWebSearchTool?: typeof defaultExecuteWebSearchTool;
 }
 
-export default async function init(pi: ExtensionAPI, dependencies: WebSearchExtensionDependencies) {
-  let adapter = dependencies.adapter;
+export default function init(pi: ExtensionAPI, dependencies: WebSearchExtensionDependencies) {
+  const selectAdapter = dependencies.selectAdapter ?? createSearchAdapterSelector(dependencies.host);
+  let adapter: Promise<SearchAdapter> | undefined;
   const getAdapter = (ctx: ExtensionContext) => {
-    adapter ??= selectSearchAdapter({
+    if (dependencies.adapter) return dependencies.adapter;
+    adapter ??= selectAdapter({
       cwd: ctx.cwd,
       projectTrusted: ctx.isProjectTrusted(),
       agentDir: dependencies.agentDir,
@@ -50,7 +55,7 @@ export default async function init(pi: ExtensionAPI, dependencies: WebSearchExte
       count: Type.Optional(Type.Integer({ description: PARAM_COUNT_DESC, minimum: 1, maximum: MAX_RESULT_COUNT })),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx): Promise<AgentToolResult<WebSearchToolDetails>> {
-      return executeWebSearchTool(getAdapter(ctx), { query: params.query, count: params.count });
+      return executeWebSearchTool(await getAdapter(ctx), { query: params.query, count: params.count });
     },
   });
 }

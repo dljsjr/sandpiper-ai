@@ -12,7 +12,9 @@ import {
   type Sandbox,
   startProcess,
 } from '../../devtools/testing/session-harness.js';
+import { createTestHost } from '../../devtools/testing/test-host.js';
 import { createSandpiperExtensionFactories } from '../../packages/cli/sandpiper_resources.js';
+import { createOnePasswordStartup } from '../onepassword/startup.js';
 import type { IdentityOutcome } from './identity-outcome.js';
 
 const IDENTITY_A = '<identity>Branch A</identity>';
@@ -38,15 +40,18 @@ function identityProcess(
 ) {
   const outcomes: IdentityOutcome[] = [];
   const exitCodes: number[] = [];
-  const sessionEnv: NodeJS.ProcessEnv = {};
+  const { host } = createTestHost({ tmpDir: box.root, homeDir: box.root });
   const core = createSandpiperExtensionFactories({
-    agentDir: box.agentDir,
-    tattlerRuntimeDir: box.runtimeDir,
-    promptChangeDiffDir: undefined,
-    sessionEnv,
-    setExitCode: (code) => {
-      exitCodes.push(code);
+    host: {
+      ...host,
+      setExitCode: (code) => {
+        exitCodes.push(code);
+      },
     },
+    onePassword: createOnePasswordStartup(host),
+    agentDir: box.agentDir,
+    tattlerRuntimeDir: undefined,
+    promptChangeDiffDir: undefined,
     reporter: {
       report: (_ctx, outcome) => {
         outcomes.push(outcome);
@@ -57,7 +62,7 @@ function identityProcess(
   return {
     outcomes,
     exitCodes,
-    sessionEnv,
+    sessionEnv: host.env,
     options: {
       ...options,
       flags: flag === undefined ? undefined : { identity: flag },

@@ -11,10 +11,7 @@ import { WEB_FETCH_RENDERER_CHANNEL, type WebFetchRenderer } from './render.js';
 type RendererFactory = (env: NodeJS.ProcessEnv) => WebFetchRenderer | undefined;
 
 /** An extension that registers a renderer when its browser is installed, and nothing otherwise. */
-export function createRendererExtension(
-  createRenderer: RendererFactory,
-  env: NodeJS.ProcessEnv = process.env,
-): ExtensionFactory {
+export function createRendererExtension(createRenderer: RendererFactory, env: NodeJS.ProcessEnv): ExtensionFactory {
   return (pi: ExtensionAPI) => {
     pi.on('resources_discover', () => {
       const renderer = createRenderer(env);
@@ -23,5 +20,7 @@ export function createRendererExtension(
   };
 }
 
-export const lightpandaRendererExtension = createRendererExtension(createLightpandaRenderer);
-export const obscuraRendererExtension = createRendererExtension(createObscuraRenderer);
+export const createLightpandaExtension = (env: NodeJS.ProcessEnv): ExtensionFactory =>
+  createRendererExtension(createLightpandaRenderer, env);
+export const createObscuraExtension = (env: NodeJS.ProcessEnv): ExtensionFactory =>
+  createRendererExtension(createObscuraRenderer, env);

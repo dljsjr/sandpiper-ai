@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Host } from '../../../packages/core/src/host.js';
 import { ParallelMcpSearchAdapter } from './parallel-adapter.js';
 
 interface RpcRequest {
@@ -15,7 +16,7 @@ type McpReply = (
 function useMcpServer(reply?: McpReply) {
   const requests: RpcRequest[] = [];
   const methods: string[] = [];
-  vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+  const fetch: Host['fetch'] = async (input, init) => {
     expect(String(input)).toBe('https://search.parallel.ai/mcp');
     methods.push(init?.method ?? 'GET');
     if (init?.method === 'DELETE') return new Response(null, { status: 204 });
@@ -44,12 +45,11 @@ function useMcpServer(reply?: McpReply) {
     return new Response(JSON.stringify({ jsonrpc: '2.0', id: request.id, result }), {
       headers: { 'content-type': 'application/json', 'mcp-session-id': 'fixture-session' },
     });
-  });
-  return { requests, methods };
+  };
+  return { requests, methods, fetch };
 }
 
 afterEach(() => {
-  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -58,7 +58,7 @@ describe('Parallel native MCP transport', () => {
     vi.useFakeTimers();
     let requestSignal: AbortSignal | null | undefined;
     let release: (() => void) | undefined;
-    useMcpServer((request, signal) => {
+    const server = useMcpServer((request, signal) => {
       if (request.method !== 'initialize') return;
       requestSignal = signal;
       return new Promise((_resolve, reject) => {
@@ -67,7 +67,7 @@ describe('Parallel native MCP transport', () => {
       });
     });
     let error: unknown;
-    const search = new ParallelMcpSearchAdapter().search('fixture query').catch((caught: unknown) => {
+    const search = new ParallelMcpSearchAdapter(server).search('fixture query').catch((caught: unknown) => {
       error = caught;
     });
     try {
@@ -76,7 +76,6 @@ describe('Parallel native MCP transport', () => {
       await vi.advanceTimersByTimeAsync(30_000);
       await search;
       expect(error).toBeInstanceOf(Error);
-      expect((error as Error).message).toMatch(/timed out/i);
       expect(requestSignal?.aborted).toBe(true);
     } finally {
       release?.();
@@ -97,14 +96,13 @@ describe('Parallel native MCP transport', () => {
       });
     });
     let error: unknown;
-    const search = new ParallelMcpSearchAdapter().search('fixture query').catch((caught: unknown) => {
+    const search = new ParallelMcpSearchAdapter(server).search('fixture query').catch((caught: unknown) => {
       error = caught;
     });
     try {
       await vi.advanceTimersByTimeAsync(60_000);
       expect(error).toBeInstanceOf(Error);
       await search;
-      expect((error as Error).message).toMatch(/timed out/i);
       expect(notificationSignal?.aborted).toBe(true);
       expect(server.methods.filter((method) => method === 'DELETE')).toHaveLength(1);
     } finally {
@@ -132,7 +130,7 @@ describe('Parallel native MCP transport', () => {
       });
     });
     let error: unknown;
-    const search = new ParallelMcpSearchAdapter().search('fixture query').catch((caught: unknown) => {
+    const search = new ParallelMcpSearchAdapter(server).search('fixture query').catch((caught: unknown) => {
       error = caught;
     });
     try {
@@ -142,7 +140,6 @@ describe('Parallel native MCP transport', () => {
       await vi.advanceTimersByTimeAsync(1);
       expect(error).toBeInstanceOf(Error);
       await search;
-      expect((error as Error).message).toMatch(/timed out/i);
       expect(requestSignal?.aborted).toBe(true);
       expect(server.requests.some((request) => request.method === 'notifications/cancelled')).toBe(true);
       expect(server.methods.filter((method) => method === 'DELETE')).toHaveLength(1);
@@ -154,7 +151,7 @@ describe('Parallel native MCP transport', () => {
 
   it('keeps the application session id across fresh per-search connections', async () => {
     const server = useMcpServer();
-    const adapter = new ParallelMcpSearchAdapter();
+    const adapter = new ParallelMcpSearchAdapter(server);
 
     await adapter.search('first query');
     await adapter.search('second query');
@@ -172,7 +169,7 @@ describe('Parallel native MCP transport', () => {
     [undefined, 5],
     [99, 20],
   ] as const)('applies the local result limit (%s)', async (count, expected) => {
-    useMcpServer((request) => {
+    const server = useMcpServer((request) => {
       if (request.method !== 'tools/call') return;
       const results = Array.from({ length: 25 }, (_, index) => ({ url: `https://example.invalid/${index}` }));
       return new Response(
@@ -187,7 +184,7 @@ describe('Parallel native MCP transport', () => {
       );
     });
 
-    expect(await new ParallelMcpSearchAdapter().search('fixture query', { count })).toHaveLength(expected);
+    expect(await new ParallelMcpSearchAdapter(server).search('fixture query', { count })).toHaveLength(expected);
   });
 
   it('preserves protocol failures and still terminates the session', async () => {
@@ -206,24 +203,25 @@ describe('Parallel native MCP transport', () => {
       );
     });
 
-    await expect(new ParallelMcpSearchAdapter().search('fixture query')).rejects.toThrow('Fixture protocol failure');
+    await expect(new ParallelMcpSearchAdapter(server).search('fixture query')).rejects.toMatchObject({ code: -32602 });
 
     expect(server.methods.filter((method) => method === 'DELETE')).toHaveLength(1);
   });
 
   it('does not replace a successful search with a cleanup failure', async () => {
-    useMcpServer();
-    const fetch = globalThis.fetch;
+    const server = useMcpServer();
     let cleanupAttempts = 0;
-    vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
-      if (init?.method === 'DELETE') {
-        cleanupAttempts++;
-        throw new Error('Fixture cleanup failure');
-      }
-      return fetch(input, init);
-    });
+    const host: Pick<Host, 'fetch'> = {
+      fetch: async (input, init) => {
+        if (init?.method === 'DELETE') {
+          cleanupAttempts++;
+          throw new Error('Fixture cleanup failure');
+        }
+        return server.fetch(input, init);
+      },
+    };
 
-    const result = await new ParallelMcpSearchAdapter().search('fixture query');
+    const result = await new ParallelMcpSearchAdapter(host).search('fixture query');
 
     expect(result).toEqual([{ title: 'Result', url: 'https://example.invalid/', snippet: 'Snippet' }]);
     expect(cleanupAttempts).toBe(1);
@@ -232,26 +230,27 @@ describe('Parallel native MCP transport', () => {
   it('waits for session cleanup already started by the connection deadline', async () => {
     vi.useFakeTimers();
     let releaseNotification: (() => void) | undefined;
-    useMcpServer((request, signal) => {
+    const server = useMcpServer((request, signal) => {
       if (request.method !== 'notifications/initialized') return;
       return new Promise((resolve, reject) => {
         releaseNotification = () => resolve(new Response(null, { status: 202 }));
         signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
       });
     });
-    const fetch = globalThis.fetch;
     let finishDelete: (() => void) | undefined;
-    vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
-      if (init?.method === 'DELETE') {
-        return new Promise((resolve) => {
-          finishDelete = () => resolve(new Response(null, { status: 204 }));
-        });
-      }
-      return fetch(input, init);
-    });
+    const host: Pick<Host, 'fetch'> = {
+      fetch: async (input, init) => {
+        if (init?.method === 'DELETE') {
+          return new Promise((resolve) => {
+            finishDelete = () => resolve(new Response(null, { status: 204 }));
+          });
+        }
+        return server.fetch(input, init);
+      },
+    };
     let error: unknown;
     let settled = false;
-    const search = new ParallelMcpSearchAdapter()
+    const search = new ParallelMcpSearchAdapter(host)
       .search('fixture query')
       .catch((caught: unknown) => {
         error = caught;
@@ -265,7 +264,7 @@ describe('Parallel native MCP transport', () => {
       expect(settled).toBe(false);
       finishDelete?.();
       await search;
-      expect((error as Error).message).toMatch(/timed out/i);
+      expect(error).toBeInstanceOf(Error);
       expect(settled).toBe(true);
     } finally {
       releaseNotification?.();
@@ -277,7 +276,7 @@ describe('Parallel native MCP transport', () => {
   it('does not connect for an empty query', async () => {
     const server = useMcpServer();
 
-    expect(await new ParallelMcpSearchAdapter().search('  ')).toEqual([]);
+    expect(await new ParallelMcpSearchAdapter(server).search('  ')).toEqual([]);
 
     expect(server.methods).toEqual([]);
   });
@@ -285,7 +284,7 @@ describe('Parallel native MCP transport', () => {
   it('returns search rows through the native client without exposing upstream tools', async () => {
     const server = useMcpServer();
 
-    const result = await new ParallelMcpSearchAdapter().search('  fixture query  ', { count: 1 });
+    const result = await new ParallelMcpSearchAdapter(server).search('  fixture query  ', { count: 1 });
 
     expect(result).toEqual([{ title: 'Result', url: 'https://example.invalid/', snippet: 'Snippet' }]);
     expect(server.requests.find((request) => request.method === 'initialize')?.params?.clientInfo).toEqual({

@@ -1,251 +1,144 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ProcessManager } from '../../packages/core/src/process-manager.js';
+import { fauxAssistantMessage } from '@earendil-works/pi-ai';
+import { describe, expect, it, vi } from 'vitest';
+import { createModelScript } from '../../devtools/testing/session-harness.js';
+import { createTestChild, createTestHost } from '../../devtools/testing/test-host.js';
+import { testSandbox, testSession } from '../../devtools/testing/test-session.js';
+import type { ProcessOutput } from '../../packages/core/src/process-manager.js';
 import { SANDPIPER_SYSTEM_NOTIFICATION_CUSTOM_TYPE } from '../../packages/core/src/system-notification.js';
-import { createBackgroundProcessOutputBuffer, registerBackgroundProcessTools } from './background-process-tools.js';
-import { createProcessManagerStub, createToolRegistrationStub } from './test-helpers.js';
+import { recordingOutputBuffers } from '../../packages/core/src/test-output-buffer.js';
+import { formatStreamOutput } from './background-process-tools.js';
+import { createBackgroundProcessExtension } from './neutral-capability-extension.js';
 
-describe('registerBackgroundProcessTools', () => {
-  it('registers tools and starts a background process successfully', async () => {
-    const { pi, tools } = createToolRegistrationStub();
-    const spawn = vi.fn(() => ({
-      info: { id: 'dev-server', pid: 4242, running: true, exitCode: null, exitSignal: null },
-    }));
-    const processManager = createProcessManagerStub({ spawn, get: vi.fn() });
+const START = 'start_background_process';
+const CHECK = 'check_background_process';
+const STOP = 'stop_background_process';
+const request = { id: 'dev-server', command: 'server', args: ['--dev'] };
 
-    registerBackgroundProcessTools(
-      pi as Parameters<typeof registerBackgroundProcessTools>[0],
-      processManager as Parameters<typeof registerBackgroundProcessTools>[1],
-    );
-
-    expect(tools.map((tool) => tool.name)).toEqual([
-      'start_background_process',
-      'check_background_process',
-      'stop_background_process',
-    ]);
-    expect((tools[2] as { exposure?: string }).exposure).toBe('deferred');
-
-    const startTool = tools[0];
-    if (!startTool) {
-      throw new Error('start_background_process not registered');
-    }
-
-    const result = await startTool.execute(
-      'tool-call-id',
-      { id: 'dev-server', command: 'bun', args: ['run', 'dev'] },
-      undefined,
-      undefined,
-      { cwd: '/repo' },
-    );
-
-    expect(spawn).toHaveBeenCalledWith({
-      id: 'dev-server',
-      command: 'bun',
-      args: ['run', 'dev'],
-      cwd: '/repo',
-    });
-    expect(result.isError).toBeUndefined();
-    expect(result.details).toMatchObject({ id: 'dev-server', pid: 4242, status: 'running' });
+async function open(model: ReturnType<typeof createModelScript>) {
+  const box = await testSandbox();
+  const fake = createTestHost({ env: { EXPORTED_TOKEN: 'fixture' } });
+  const child = createTestChild(42);
+  fake.child(request.command, request.args, {
+    ...child.process,
+    kill(signal) {
+      const accepted = child.process.kill(signal);
+      queueMicrotask(() => child.close(null, signal));
+      return accepted;
+    },
   });
+  const buffers = recordingOutputBuffers();
+  const proc = await testSession(box, model, {
+    extensions: [createBackgroundProcessExtension({ host: fake.host, createOutputBuffer: buffers.create })],
+    tools: [START, CHECK, STOP],
+  });
+  return { box, fake, child, buffers, proc };
+}
 
-  it('sends a steering notification that wakes the agent when a started process exits', async () => {
-    const { pi, tools, sendMessage } = createToolRegistrationStub();
-    let exitHandler: ((code: number | null, signal: string | null) => void) | undefined;
-    const managedProcess = {
-      info: { id: 'dev-server', pid: 4242, running: true, exitCode: null, exitSignal: null },
-      onExit: vi.fn((handler: (code: number | null, signal: string | null) => void) => {
-        exitHandler = handler;
-      }),
-    };
-    const processManager = createProcessManagerStub({
-      spawn: vi.fn(() => managedProcess),
-      get: vi.fn(() => managedProcess),
-    });
+const start = { toolCall: START, arguments: request };
 
-    registerBackgroundProcessTools(
-      pi as Parameters<typeof registerBackgroundProcessTools>[0],
-      processManager as Parameters<typeof registerBackgroundProcessTools>[1],
-    );
+it('starts the child in the session directory with the current exported environment', async () => {
+  const model = createModelScript(start, { text: 'started' });
+  const { box, fake, proc } = await open(model);
+  fake.host.env.EXPORTED_TOKEN = 'updated';
+  await proc.prompt('start');
 
-    const startTool = tools.find((tool) => tool.name === 'start_background_process');
-    if (!startTool) {
-      throw new Error('start_background_process not registered');
-    }
+  expect(model.requests[0]?.toolNames).toEqual(expect.arrayContaining([START, CHECK, STOP]));
+  expect(fake.spawns).toEqual([
+    { command: request.command, args: request.args, options: { cwd: box.cwd, env: { EXPORTED_TOKEN: 'updated' } } },
+  ]);
+  expect(proc.toolResults()[0]).toMatchObject({
+    isError: false,
+    result: { details: { id: request.id, pid: 42, status: 'running' } },
+  });
+});
 
-    await startTool.execute(
-      'tool-call-id',
-      { id: 'dev-server', command: 'bun', args: ['run', 'dev'] },
-      undefined,
-      undefined,
-      { cwd: '/repo' },
-    );
-    exitHandler?.(0, null);
+it('wakes the agent on exit after closing the output buffers', async () => {
+  const model = createModelScript(start, { text: 'started' });
+  const { child, buffers, proc } = await open(model);
+  await proc.prompt('start');
+  model.enqueue(({ index }) => fauxAssistantMessage(`read event ${index}`));
+  child.output('stdout', 'fixture line\n');
+  child.close(0);
+  await vi.waitFor(() => expect(model.requests).toHaveLength(3));
+  await proc.session.waitForIdle();
 
-    expect(managedProcess.onExit).toHaveBeenCalledOnce();
-    expect(sendMessage).toHaveBeenCalledWith(
+  const notices = proc.entries().filter((entry) => entry.type === 'custom_message');
+  expect(notices).toEqual(
+    expect.arrayContaining([
       expect.objectContaining({
         customType: SANDPIPER_SYSTEM_NOTIFICATION_CUSTOM_TYPE,
-        display: false,
-        details: {
-          sourceType: 'tool',
+        details: expect.objectContaining({
           sourceId: 'background_process',
-          instructions:
-            'A background process started with start_background_process completed. Use check_background_process if you need its final output before continuing.',
-          data: {
-            process: { id: 'dev-server', exitCode: 0, exitSignal: null },
-          },
-        },
+          data: { process: { id: request.id, exitCode: 0, exitSignal: null } },
+        }),
       }),
-      { deliverAs: 'steer', triggerTurn: true },
-    );
+    ]),
+  );
+  expect(buffers.created.map(({ buffer }) => buffer.events)).toEqual([
+    ['finish', 'closeTempFile'],
+    ['finish', 'closeTempFile'],
+  ]);
+});
+
+it('reports duplicate starts and missing lookups as tool errors', async () => {
+  const model = createModelScript(
+    start,
+    start,
+    { toolCall: CHECK, arguments: { id: 'missing' } },
+    { toolCall: STOP, arguments: { id: 'missing' } },
+    { text: 'done' },
+  );
+  const { proc, fake } = await open(model);
+  await proc.prompt('run');
+
+  expect(proc.toolResults().map(({ isError }) => isError)).toEqual([false, true, true, true]);
+  expect(fake.spawns).toHaveLength(1);
+  expect(
+    proc
+      .toolResults()
+      .slice(2)
+      .map(({ result }) => result.details),
+  ).toEqual([
+    { id: 'missing', running: false, exitCode: null, exitSignal: null },
+    { id: 'missing', running: false, exitCode: null, exitSignal: null },
+  ]);
+});
+
+it('reports a requested stop itself without a second exit notification', async () => {
+  const model = createModelScript(start, { toolCall: STOP, arguments: { id: request.id } }, { text: 'done' });
+  const { proc, child } = await open(model);
+  await proc.prompt('run');
+
+  expect(child.signals).toEqual(['SIGTERM']);
+  expect(proc.toolResults()[1]).toMatchObject({
+    isError: false,
+    result: { details: { id: request.id, running: false, exitSignal: 'SIGTERM' } },
   });
+  expect(model.requests).toHaveLength(3);
+  expect(
+    proc
+      .entries()
+      .some(
+        (entry) => entry.type === 'custom_message' && entry.customType === SANDPIPER_SYSTEM_NOTIFICATION_CUSTOM_TYPE,
+      ),
+  ).toBe(false);
+});
 
-  it('returns errors for spawn failures and missing process lookups', async () => {
-    const { pi, tools } = createToolRegistrationStub();
-    const processManager = createProcessManagerStub({
-      spawn: vi.fn(() => {
-        throw new Error('duplicate id');
-      }),
-      get: vi.fn(() => undefined),
-    });
+it('kills the owned child on session shutdown', async () => {
+  const { proc, child } = await open(createModelScript(start, { text: 'done' }));
+  await proc.prompt('run');
+  await proc.dispose();
+  expect(child.signals).toEqual(['SIGTERM']);
+});
 
-    registerBackgroundProcessTools(
-      pi as Parameters<typeof registerBackgroundProcessTools>[0],
-      processManager as Parameters<typeof registerBackgroundProcessTools>[1],
-    );
-
-    const startTool = tools.find((tool) => tool.name === 'start_background_process');
-    const checkTool = tools.find((tool) => tool.name === 'check_background_process');
-    if (!startTool || !checkTool) {
-      throw new Error('Expected background process tools to be registered');
-    }
-
-    const startResult = await startTool.execute(
-      'tool-call-id',
-      { id: 'dev-server', command: 'bun' },
-      undefined,
-      undefined,
-      { cwd: '/repo' },
-    );
-    expect(startResult.isError).toBe(true);
-    expect(startResult.content[0]?.text).toContain('Failed to start background process: duplicate id');
-
-    const checkResult = await checkTool.execute('tool-call-id', { id: 'missing' }, undefined, undefined, {});
-    expect(checkResult.isError).toBe(true);
-    expect(checkResult.content[0]?.text).toContain('No background process found with ID "missing"');
-  });
-
-  describe('output beyond the display limit', () => {
-    const managers: ProcessManager[] = [];
-    let outputDir: string | undefined;
-
-    afterEach(() => {
-      for (const manager of managers.splice(0)) manager.killAll();
-      vi.unstubAllEnvs();
-      if (outputDir) rmSync(outputDir, { recursive: true, force: true });
-    });
-
-    async function readNoisyProcessOutput(cwd: string): Promise<string> {
-      const { pi, tools, sendMessage } = createToolRegistrationStub();
-      const processManager = new ProcessManager({ createOutputBuffer: createBackgroundProcessOutputBuffer });
-      managers.push(processManager);
-      registerBackgroundProcessTools(pi as Parameters<typeof registerBackgroundProcessTools>[0], processManager);
-      const startTool = tools.find((tool) => tool.name === 'start_background_process');
-      const checkTool = tools.find((tool) => tool.name === 'check_background_process');
-      if (!startTool || !checkTool) throw new Error('Expected background process tools to be registered');
-
-      await startTool.execute(
-        'tool-call-id',
-        {
-          id: 'noisy job',
-          command: 'sh',
-          args: ['-c', 'i=1; while [ $i -le 3000 ]; do echo line-$i; i=$((i+1)); done'],
-        },
-        undefined,
-        undefined,
-        { cwd },
-      );
-      await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledOnce(), { timeout: 3000 });
-      const result = await checkTool.execute(
-        'tool-call-id',
-        { id: 'noisy job', include_stdout: true },
-        undefined,
-        undefined,
-        {},
-      );
-
-      return result.content[0]?.text ?? '';
-    }
-
-    it('shows the tail and saves the whole stream to a file, as the bash tool does', async () => {
-      outputDir = mkdtempSync(join(tmpdir(), 'sp-bg-output-'));
-      vi.stubEnv('TMPDIR', outputDir);
-      const text = await readNoisyProcessOutput(outputDir);
-      const [fullOutputFile] = readdirSync(outputDir).filter((name) =>
-        name.startsWith('sandpiper-bg-noisy_job-stdout-'),
-      );
-      if (!fullOutputFile) throw new Error('Expected a full output file');
-      const fullOutputPath = join(outputDir, fullOutputFile);
-      expect(text).toContain('STDOUT (3000 lines,');
-      expect(text).toContain('line-3000');
-      expect(text).not.toContain('line-1000\n');
-      expect(text).toContain(`[Showing lines 1001-3000 of 3000. Full output: ${fullOutputPath}]`);
-      const fullOutput = readFileSync(fullOutputPath, 'utf-8');
-      expect(fullOutput.startsWith('line-1\n')).toBe(true);
-      expect(fullOutput.endsWith('line-3000\n')).toBe(true);
-    });
-
-    it('shows the tail and reports why the full output could not be saved', async () => {
-      outputDir = mkdtempSync(join(tmpdir(), 'sp-bg-output-'));
-      vi.stubEnv('TMPDIR', join(outputDir, 'missing'));
-      const text = await readNoisyProcessOutput(outputDir);
-      expect(text.split('\n').at(-1)).toMatch(
-        /^\[Showing lines 1001-3000 of 3000\. Could not save the full output: ENOENT:.*\]$/,
-      );
-      expect(text).toContain('line-3000');
-    });
-  });
-
-  describe('stopping a process on purpose', () => {
-    const managers: ProcessManager[] = [];
-
-    afterEach(() => {
-      for (const manager of managers.splice(0)) manager.killAll();
-    });
-
-    it('reports the exit itself and sends no exit notification', async () => {
-      const { pi, tools, sendMessage } = createToolRegistrationStub();
-      const processManager = new ProcessManager({ createOutputBuffer: createBackgroundProcessOutputBuffer });
-      managers.push(processManager);
-      registerBackgroundProcessTools(pi as Parameters<typeof registerBackgroundProcessTools>[0], processManager);
-      const startTool = tools.find((tool) => tool.name === 'start_background_process');
-      const stopTool = tools.find((tool) => tool.name === 'stop_background_process');
-      if (!startTool || !stopTool) throw new Error('Expected background process tools to be registered');
-
-      await startTool.execute('tool-call-id', { id: 'server', command: 'sleep', args: ['60'] }, undefined, undefined, {
-        cwd: '/tmp',
-      });
-      const result = await stopTool.execute('tool-call-id', { id: 'server' }, undefined, undefined, {});
-
-      expect(result.isError).toBeUndefined();
-      expect(result.content[0]?.text).toBe('Background process "server" stopped (signal: SIGTERM).');
-      expect(result.details).toMatchObject({ id: 'server', running: false, exitSignal: 'SIGTERM' });
-      expect(sendMessage).not.toHaveBeenCalled();
-    });
-
-    it('reports an unknown process id as an error', async () => {
-      const { pi, tools } = createToolRegistrationStub();
-      const processManager = new ProcessManager({ createOutputBuffer: createBackgroundProcessOutputBuffer });
-      registerBackgroundProcessTools(pi as Parameters<typeof registerBackgroundProcessTools>[0], processManager);
-      const stopTool = tools.find((tool) => tool.name === 'stop_background_process');
-      if (!stopTool) throw new Error('Expected stop_background_process to be registered');
-
-      const result = await stopTool.execute('tool-call-id', { id: 'missing' }, undefined, undefined, {});
-
-      expect(result.isError).toBe(true);
-      expect(result.content[0]?.text).toBe('No background process found with ID "missing".');
-    });
+describe('rendering truncated background process output', () => {
+  it('shows the retained range and whether the whole stream was saved', () => {
+    const output: ProcessOutput = { text: 'last line', totalLines: 3_000, totalBytes: 27_889, truncated: true };
+    expect(
+      formatStreamOutput('STDOUT', { ...output, fullOutputFile: { kind: 'saved', path: '/fixture/full.log' } }),
+    ).toContain('last line\n\n[Showing lines 3000-3000 of 3000. Full output: /fixture/full.log]');
+    expect(
+      formatStreamOutput('STDOUT', { ...output, fullOutputFile: { kind: 'failed', error: 'fixture failure' } }),
+    ).toContain('last line\n\n[Showing lines 3000-3000 of 3000. Could not save the full output: fixture failure]');
   });
 });

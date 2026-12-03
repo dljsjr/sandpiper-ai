@@ -12,6 +12,7 @@
  */
 
 import { McpClient, StreamableHttpTransport } from '@earendil-works/pi-mcp';
+import type { Host } from '../../../packages/core/src/host.js';
 import {
   DEFAULT_RESULT_COUNT,
   MAX_RESULT_COUNT,
@@ -75,6 +76,8 @@ export class ParallelMcpSearchAdapter implements SearchAdapter {
   // Stable per-instance id: Parallel uses it for free-tier rate limiting / call correlation.
   private readonly sessionId = `sp-${crypto.randomUUID()}`;
 
+  constructor(private readonly host: Pick<Host, 'fetch'>) {}
+
   async search(query: string, options?: SearchAdapterOptions): Promise<SearchResultItem[]> {
     const trimmed = query.trim();
     if (trimmed === '') {
@@ -97,7 +100,7 @@ export class ParallelMcpSearchAdapter implements SearchAdapter {
     }, DEFAULT_MCP_REQUEST_TIMEOUT_MS);
 
     try {
-      await client.connect(new StreamableHttpTransport({ url: PARALLEL_MCP_URL }));
+      await client.connect(new StreamableHttpTransport({ url: PARALLEL_MCP_URL, fetch: this.host.fetch }));
       clearTimeout(connectionTimer);
       const raw = await client.callTool(
         'web_search',

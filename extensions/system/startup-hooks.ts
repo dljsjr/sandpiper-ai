@@ -9,10 +9,15 @@ import type {
   SessionEntry,
 } from '@earendil-works/pi-coding-agent';
 import { createTwoFilesPatch } from 'diff';
+import type { Host } from '../../packages/core/src/host.js';
 import type { RenderedText } from '../../packages/core/src/prompt-template.js';
 import { setSandpiperSessionEnv } from '../../packages/core/src/session-continuity.js';
 import { SKILL_TOOL_NAME } from '../../packages/core/src/skill-tool-reachability.js';
-import { buildSandpiperStartupPrompt } from '../../packages/core/src/startup-prompt.js';
+import {
+  buildSandpiperStartupPrompt,
+  loadStartupPromptContext,
+  type StartupPromptDependencies,
+} from '../../packages/core/src/startup-prompt.js';
 import {
   type CredentialPromptCapabilities,
   formatLocalDate,
@@ -20,9 +25,7 @@ import {
   type SandpiperAppendSystemPromptPart,
   type SystemPromptTemplates,
 } from '../../packages/core/src/system-prompt.js';
-import { readSandpiperUserProfile } from '../../packages/core/src/user-profile.js';
 import { errorMessage, isRecord } from '../../packages/core/src/utils.js';
-import { detectVersionControl, type SandpiperVersionControlContext } from '../../packages/core/src/version-control.js';
 import type { IdentityOutcome } from './identity-outcome.js';
 import {
   applyPromptContributions,
@@ -54,7 +57,11 @@ function parseSessionStartDate(data: unknown): string | undefined {
   return undefined;
 }
 
-function getOrCreateSessionStartDate(pi: ExtensionAPI, entries: readonly SessionEntry[]): string {
+function getOrCreateSessionStartDate(
+  pi: ExtensionAPI,
+  entries: readonly SessionEntry[],
+  host: Pick<Host, 'now'>,
+): string {
   const storedEntry = entries.find(
     (entry) => entry.type === 'custom' && entry.customType === SESSION_START_DATE_ENTRY_TYPE,
   );
@@ -63,7 +70,7 @@ function getOrCreateSessionStartDate(pi: ExtensionAPI, entries: readonly Session
     return storedDate;
   }
 
-  const date = formatLocalDate(new Date());
+  const date = formatLocalDate(new Date(host.now()));
   const data: SessionStartDateEntryData = { version: 1, date };
   pi.appendEntry(SESSION_START_DATE_ENTRY_TYPE, data);
   return date;
@@ -145,21 +152,30 @@ export interface CredentialPromptSources {
 }
 
 export interface StartupPromptHookOptions {
+  readonly host: Pick<Host, 'env' | 'platform' | 'now' | 'run' | 'setExitCode'>;
+  readonly startupPrompt?: StartupPromptDependencies;
   readonly agentDir: string;
   /** The directory for the diff of an unexpected system prompt change. Without it, Sandpiper writes no diff. */
   readonly promptChangeDiffDir: string | undefined;
   readonly diagnosticCommand?: StartupPromptDiagnosticCommand;
   readonly identityState?: IdentityProcessState;
   readonly credentialSources?: CredentialPromptSources;
-  readonly setExitCode: (code: number) => void;
   readonly reporter: Reporter;
 }
 
 export function registerStartupPromptHooks(pi: ExtensionAPI, options: StartupPromptHookOptions): void {
-  const { agentDir, promptChangeDiffDir, diagnosticCommand, credentialSources, setExitCode, reporter } = options;
+  const {
+    agentDir,
+    promptChangeDiffDir,
+    diagnosticCommand,
+    credentialSources,
+    host,
+    reporter,
+    startupPrompt = {},
+  } = options;
 
   function markPromptFailed(ctx: ExtensionContext): void {
-    if (isPrintMode(ctx)) setExitCode(1);
+    if (isPrintMode(ctx)) host.setExitCode(1);
   }
   const identityState = options.identityState ?? createIdentityProcessState();
   // First-turn-only: contributions are collected during session_start and folded into the
@@ -168,8 +184,7 @@ export function registerStartupPromptHooks(pi: ExtensionAPI, options: StartupPro
   // memory bootstrap) inject via SANDPIPER_PROMPT_CONTRIBUTION_CHANNEL — a public extension API.
   const promptContributions = new SandpiperPromptContributionCollector();
   let unsubscribePromptContributions: (() => void) | undefined;
-  let versionControl: SandpiperVersionControlContext | undefined;
-  let userProfile: string | undefined;
+  let startupContext: ReturnType<typeof loadStartupPromptContext> | undefined;
   let flagApplication: Promise<void> | undefined;
   let initialCredentials: Promise<CredentialPromptCapabilities> | undefined;
   let templates: SystemPromptTemplates | undefined;
@@ -254,7 +269,7 @@ export function registerStartupPromptHooks(pi: ExtensionAPI, options: StartupPro
       const failureKey = JSON.stringify([ctx.sessionManager.getSessionId(), result]);
       if (identityState.reportedPrintFailures.has(failureKey)) return;
       identityState.reportedPrintFailures.add(failureKey);
-      setExitCode(1);
+      host.setExitCode(1);
     }
     reporter.report(ctx, result);
   };
@@ -293,7 +308,7 @@ export function registerStartupPromptHooks(pi: ExtensionAPI, options: StartupPro
     systemPromptOptions: BuildSystemPromptOptions,
     resolvedIdentity: ResolvedIdentity,
   ) => {
-    const sessionStartDate = getOrCreateSessionStartDate(pi, ctx.sessionManager.getEntries());
+    const sessionStartDate = getOrCreateSessionStartDate(pi, ctx.sessionManager.getEntries(), host);
     const skillToolExposure = pi.getAllTools().find((tool) => tool.name === SKILL_TOOL_NAME)?.exposure;
     const { cwd } = ctx;
     if (!systemPromptOptions.customPrompt) {
@@ -303,24 +318,25 @@ export function registerStartupPromptHooks(pi: ExtensionAPI, options: StartupPro
           onePasswordEnvironmentLoaded: credentialSources.onePasswordEnvironmentLoaded?.(),
         }))();
       }
-      versionControl ??= detectVersionControl(cwd);
-      userProfile ??= readSandpiperUserProfile({ agentDir });
-      templates ??= loadSystemPromptTemplates();
+      startupContext ??= loadStartupPromptContext(cwd, agentDir, host, startupPrompt);
+      templates ??= (startupPrompt.loadTemplates ?? loadSystemPromptTemplates)();
     }
-    const prompt = buildSandpiperStartupPrompt({
-      versionControl,
-      userProfile,
-      agentDir,
-      cwd,
-      systemPromptOptions,
-      identityContent: resolvedIdentity.data?.text,
-      identityPath: resolvedIdentity.data?.path,
-      appendSystemPromptParts: diagnosticCommand?.appendSystemPromptParts?.(),
-      skillToolExposure,
-      templates,
-      sessionStartDate,
-      credentials: await initialCredentials,
-    });
+    const prompt = buildSandpiperStartupPrompt(
+      {
+        ...(await startupContext),
+        agentDir,
+        systemPromptOptions,
+        identityContent: resolvedIdentity.data?.text,
+        identityPath: resolvedIdentity.data?.path,
+        appendSystemPromptParts: diagnosticCommand?.appendSystemPromptParts?.(),
+        skillToolExposure,
+        templates,
+        sessionStartDate,
+        credentials: await initialCredentials,
+      },
+      host,
+      startupPrompt,
+    );
     return {
       prompt,
       skillToolExposure,
@@ -377,7 +393,7 @@ export function registerStartupPromptHooks(pi: ExtensionAPI, options: StartupPro
         if (promptChangeDiffDir === undefined) {
           ctx.ui.notify('unexpected system prompt change!', 'warning');
         } else {
-          const outFilePath = join(promptChangeDiffDir, `${Date.now()}-CHANGED-SYSPROMPT.diff`);
+          const outFilePath = join(promptChangeDiffDir, `${host.now()}-CHANGED-SYSPROMPT.diff`);
           ctx.ui.notify(`unexpected system prompt change! Check ${outFilePath}`, 'warning');
           appendFileSync(
             outFilePath,

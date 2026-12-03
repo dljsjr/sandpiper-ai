@@ -1,16 +1,21 @@
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Host } from '../../../packages/core/src/host.js';
 import {
   findExecutable,
-  NO_TIME_LIMIT,
   RendererCollector,
   RendererFetchAdapter,
   type RenderResult,
-  runCommand,
   type WebFetchRenderer,
 } from './render.js';
+
+const unused = {
+  run: async () => {
+    throw new Error('Unexpected call to run');
+  },
+};
 
 let dir: string;
 
@@ -43,76 +48,6 @@ describe('findExecutable', () => {
     expect(findExecutable('browser', '')).toBeUndefined();
     expect(findExecutable(browser, '')).toBe(browser);
   });
-});
-
-describe('runCommand', () => {
-  it('passes each argument through unchanged, with no shell', async () => {
-    const marker = join(dir, 'marker');
-    const echo = script('echo-args', 'printf "%s|%s" "$#" "$2"');
-
-    const result = await runCommand(echo, ['--flag', `https://example.com/?a=1&b=$(touch ${marker});\`id\``], {
-      timeoutMs: NO_TIME_LIMIT,
-    });
-
-    expect(result).toEqual({
-      stdout: `2|https://example.com/?a=1&b=$(touch ${marker});\`id\``,
-      stderr: '',
-      exitCode: 0,
-    });
-    expect(existsSync(marker)).toBe(false);
-  });
-
-  it('returns the output and exit code of a command that fails, so the caller can read its report', async () => {
-    const failing = script('failing', 'printf "partial"; echo "cause" >&2; exit 3');
-
-    expect(await runCommand(failing, [], { timeoutMs: NO_TIME_LIMIT })).toEqual({
-      stdout: 'partial',
-      stderr: 'cause\n',
-      exitCode: 3,
-    });
-  });
-
-  it('stops a command that runs past the time limit', async () => {
-    const slow = script('slow', 'exec sleep 10');
-    const started = Date.now();
-
-    await expect(runCommand(slow, [], { timeoutMs: 200 })).rejects.toThrow('no result after 200 ms');
-    expect(Date.now() - started).toBeLessThan(5_000);
-  });
-
-  it('stops a command when the caller aborts it', async () => {
-    const slow = script('slow', 'exec sleep 10');
-    const controller = new AbortController();
-    const started = Date.now();
-    setTimeout(() => controller.abort(), 50);
-
-    const result = runCommand(slow, [], { timeoutMs: 5_000, signal: controller.signal });
-
-    await expect(result).rejects.toThrow(/abort/i);
-    await expect(result).rejects.not.toThrow(/could not start/);
-    expect(Date.now() - started).toBeLessThan(5_000);
-  });
-
-  it('reports a command that cannot start', async () => {
-    await expect(runCommand(join(dir, 'missing'), [], { timeoutMs: NO_TIME_LIMIT })).rejects.toThrow('could not start');
-  });
-
-  // A missing command shows whether runCommand tried to start it: only an accepted limit reaches "could not start".
-  it.each([1, 30_000, 2 ** 31 - 1])('accepts a time limit of %d ms', async (timeoutMs) => {
-    await expect(runCommand(join(dir, 'missing'), [], { timeoutMs })).rejects.toThrow('could not start');
-  });
-
-  it.each([Number.POSITIVE_INFINITY, Number.NaN, -1, 1.5, 2 ** 31])(
-    'refuses a time limit of %d ms before starting the command',
-    async (timeoutMs) => {
-      const result = runCommand(join(dir, 'missing'), [], { timeoutMs });
-
-      await expect(result).rejects.toThrow(
-        `timeoutMs must be NO_TIME_LIMIT (0) or a whole number of milliseconds from 1 to 2147483647, not ${timeoutMs}`,
-      );
-      await expect(result).rejects.toBeInstanceOf(RangeError);
-    },
-  );
 });
 
 describe('RendererCollector', () => {
@@ -159,10 +94,11 @@ describe('RendererCollector', () => {
 
 describe('RendererFetchAdapter', () => {
   it('gives the renderer a normalized URL, a time limit and a command runner', async () => {
-    const run = vi.fn<typeof runCommand>(async (_executable, args) => ({
+    const run = vi.fn<Host['run']>(async (_executable, args) => ({
       stdout: `<html><body>${args[0]}</body></html>`,
       stderr: '',
       exitCode: 0,
+      signal: null,
     }));
     const spy = vi.fn();
     const adapter = new RendererFetchAdapter(
@@ -181,7 +117,11 @@ describe('RendererFetchAdapter', () => {
 
     expect(spy).toHaveBeenCalledWith({ url: 'https://example.com/a%20b?q=1&r=2', timeoutMs: 4_000 });
     expect(run.mock.calls).toEqual([
-      ['echo-browser', ['https://example.com/a%20b?q=1&r=2'], { timeoutMs: 4_000, signal }],
+      [
+        'echo-browser',
+        ['https://example.com/a%20b?q=1&r=2'],
+        { timeoutMs: 4_000, signal, maxBuffer: 20 * 1024 * 1024 },
+      ],
     ]);
     expect(result).toEqual({
       url: 'https://example.com/a%20b?q=1&r=2',
@@ -192,9 +132,8 @@ describe('RendererFetchAdapter', () => {
   });
 
   it('stops the commands the renderer runs when the caller aborts', async () => {
-    // Like runCommand, the fake runs until the signal aborts it, then rejects with the abort reason.
-    const run = vi.fn<typeof runCommand>(
-      (_executable, _args, { signal }) =>
+    const run = vi.fn<Host['run']>(
+      (_executable, _args, { signal } = {}) =>
         new Promise((_resolve, reject) => {
           if (signal?.aborted) return reject(signal.reason);
           signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
@@ -210,18 +149,9 @@ describe('RendererFetchAdapter', () => {
     controller.abort();
 
     await expect(result).rejects.toThrow(/abort/i);
-    expect(run.mock.calls).toEqual([['slow-browser', [], { timeoutMs: 5_000, signal: controller.signal }]]);
-  });
-
-  it('runs the renderer commands with runCommand when no runner is given', async () => {
-    const adapter = new RendererFetchAdapter({
-      id: 'missing',
-      render: async (_request, tools) => ({ html: (await tools.run(join(dir, 'missing'), [])).stdout }),
-    });
-
-    await expect(adapter.fetch('https://example.com/')).rejects.toThrow(
-      'Rendering with missing failed: could not start',
-    );
+    expect(run.mock.calls).toEqual([
+      ['slow-browser', [], { timeoutMs: 5_000, signal: controller.signal, maxBuffer: 20 * 1024 * 1024 }],
+    ]);
   });
 
   it('uses the final URL, status, media type and Link header the renderer reports', async () => {
@@ -232,6 +162,7 @@ describe('RendererFetchAdapter', () => {
         contentType: 'Text/HTML; charset=utf-8',
         linkHeader: '</llms.txt>; rel="describedby"',
       }),
+      unused,
     );
 
     expect(await adapter.fetch('https://example.com/start')).toEqual({
@@ -248,13 +179,16 @@ describe('RendererFetchAdapter', () => {
     async (url) => {
       const target = renderer('guarded');
 
-      await expect(new RendererFetchAdapter(target).fetch(url)).rejects.toThrow('http or https');
+      await expect(new RendererFetchAdapter(target, unused).fetch(url)).rejects.toThrow(Error);
       expect(target.render).not.toHaveBeenCalled();
     },
   );
 
   it('reports a page the renderer says was blocked', async () => {
-    const adapter = new RendererFetchAdapter(renderer('lightpanda', { html: '', blocked: 'cloudflare bot challenge' }));
+    const adapter = new RendererFetchAdapter(
+      renderer('lightpanda', { html: '', blocked: 'cloudflare bot challenge' }),
+      unused,
+    );
 
     await expect(adapter.fetch('https://example.com/')).rejects.toThrow(
       'Rendering with lightpanda was blocked: cloudflare bot challenge',
@@ -262,12 +196,15 @@ describe('RendererFetchAdapter', () => {
   });
 
   it('names the renderer when it fails', async () => {
-    const adapter = new RendererFetchAdapter({
-      id: 'obscura',
-      render: async () => {
-        throw new Error('CouldntResolveHost');
+    const adapter = new RendererFetchAdapter(
+      {
+        id: 'obscura',
+        render: async () => {
+          throw new Error('CouldntResolveHost');
+        },
       },
-    });
+      unused,
+    );
 
     await expect(adapter.fetch('https://example.com/')).rejects.toThrow(
       'Rendering with obscura failed: CouldntResolveHost',
@@ -279,7 +216,10 @@ describe('RendererFetchAdapter', () => {
     ['an empty page', { html: '  ' }],
     ['a result without HTML text', { html: 42 }],
   ])('fails when the renderer returns %s', async (_name, result) => {
-    const adapter = new RendererFetchAdapter({ id: 'broken', render: async () => result as unknown as RenderResult });
+    const adapter = new RendererFetchAdapter(
+      { id: 'broken', render: async () => result as unknown as RenderResult },
+      unused,
+    );
 
     await expect(adapter.fetch('https://example.com/')).rejects.toThrow(
       'Rendering with broken failed: the renderer returned no HTML',

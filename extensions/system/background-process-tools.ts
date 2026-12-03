@@ -48,7 +48,7 @@ function describeExit(process: ProcessInfo): string {
   return process.exitSignal ? `signal: ${process.exitSignal}` : `exit code: ${process.exitCode}`;
 }
 
-function formatStreamOutput(label: string, output: ProcessOutput): string {
+export function formatStreamOutput(label: string, output: ProcessOutput): string {
   const lines = `${output.totalLines} line${output.totalLines === 1 ? '' : 's'}`;
   const header = `\n${label} (${lines}, ${formatSize(output.totalBytes)}):\n${output.text || '(empty)'}`;
   if (!output.truncated) return header;

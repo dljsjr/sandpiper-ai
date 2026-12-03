@@ -1,76 +1,49 @@
-/**
- * Tests for provider selection + Brave key resolution.
- * Mocks readSettingsKey so we exercise the settings-path logic without real files.
- * (This is the test that would have caught the nested-key bug.)
- */
+import { expect, it } from 'vitest';
+import { createFetchFixture, createTestHost } from '../../../devtools/testing/test-host.js';
+import { testSandbox } from '../../../devtools/testing/test-session.js';
+import { createSearchAdapterSelector } from './adapter-selection.js';
+import { createConfigValueResolver } from './config-resolver.js';
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
-vi.mock('./config-resolver.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./config-resolver.js')>();
-  return { ...actual, readSettingsKey: vi.fn() };
+it.each([
+  [{ 'web-search': { braveApiKey: 'namespaced' } }, {}, 'namespaced'],
+  [{ webSearch: { braveApiKey: 'camel-case' } }, {}, 'camel-case'],
+  [{ braveApiKey: 'top-level' }, {}, 'top-level'],
+  [{ braveApiKey: 'lower-priority' }, { BRAVE_API_KEY: '$API_KEY', API_KEY: 'environment-key' }, 'environment-key'],
+] as const)('selects Brave and uses the resolved key (%j)', async (settings, env, key) => {
+  const box = await testSandbox();
+  box.write('agent/settings.json', JSON.stringify(settings));
+  const fixture = createFetchFixture(() => new Response(JSON.stringify({ web: { results: [] } })));
+  const { host } = createTestHost({ env });
+  const select = createSearchAdapterSelector({ ...host, fetch: fixture.fetch });
+  const adapter = await select({ agentDir: box.agentDir, cwd: box.cwd, projectTrusted: true });
+  await expect(adapter.search('fixture')).resolves.toEqual([]);
+  expect(adapter.name).toBe('brave');
+  expect(fixture.requests[0]?.headers.get('x-subscription-token')).toBe(key);
 });
 
-import { resolveBraveKey, selectSearchAdapter } from './adapter-selection.js';
-import { BraveSearchAdapter } from './brave-adapter.js';
-import { readSettingsKey } from './config-resolver.js';
-import { ParallelMcpSearchAdapter } from './parallel-adapter.js';
-
-const mockReadSettings = vi.mocked(readSettingsKey);
-const savedEnvKey = process.env.BRAVE_API_KEY;
-const context = { cwd: '/unused', projectTrusted: true, agentDir: '/unused-agent-dir' };
-
-beforeEach(() => {
-  mockReadSettings.mockReset();
-  delete process.env.BRAVE_API_KEY;
+it('falls back to Parallel without credentials', async () => {
+  const box = await testSandbox();
+  const { host } = createTestHost();
+  const select = createSearchAdapterSelector(host);
+  expect((await select({ agentDir: box.agentDir, cwd: box.cwd, projectTrusted: true })).name).toBe('parallel');
 });
 
-afterEach(() => {
-  if (savedEnvKey === undefined) delete process.env.BRAVE_API_KEY;
-  else process.env.BRAVE_API_KEY = savedEnvKey;
+it('expands environment references and preserves escaped dollar and bang characters', async () => {
+  const { host } = createTestHost({ env: { FOO: 'abc' } });
+  const resolve = createConfigValueResolver(host);
+  expect(await resolve(`\${FOO}:$FOO:$$FOO:$!read:\${MISSING}`, '/project')).toBe('abc:abc:$FOO:!read:');
 });
 
-describe('resolveBraveKey', () => {
-  it('reads a literal key from settings web-search.braveApiKey (the real config location)', () => {
-    mockReadSettings.mockImplementation((k) => (k === 'web-search' ? { braveApiKey: 'sk-nested' } : undefined));
-    expect(resolveBraveKey(context)).toBe('sk-nested');
-  });
-
-  it('reads from the camelCase webSearch namespace too', () => {
-    mockReadSettings.mockImplementation((k) => (k === 'webSearch' ? { braveApiKey: 'sk-camel' } : undefined));
-    expect(resolveBraveKey(context)).toBe('sk-camel');
-  });
-
-  it('reads a top-level braveApiKey fallback', () => {
-    mockReadSettings.mockImplementation((k) => (k === 'braveApiKey' ? 'sk-top' : undefined));
-    expect(resolveBraveKey(context)).toBe('sk-top');
-  });
-
-  it('prefers the BRAVE_API_KEY env var over settings', () => {
-    process.env.BRAVE_API_KEY = 'sk-env';
-    mockReadSettings.mockImplementation((k) => (k === 'web-search' ? { braveApiKey: 'sk-settings' } : undefined));
-    expect(resolveBraveKey(context)).toBe('sk-env');
-  });
-
-  it('returns undefined when nothing is configured', () => {
-    mockReadSettings.mockReturnValue(undefined);
-    expect(resolveBraveKey(context)).toBeUndefined();
-  });
-});
-
-describe('selectSearchAdapter', () => {
-  it('returns the explicitly injected adapter when provided', () => {
-    const fake = { name: 'fake', search: async () => [] };
-    expect(selectSearchAdapter(context, fake)).toBe(fake);
-  });
-
-  it('returns Brave when a key resolves from web-search.braveApiKey', () => {
-    mockReadSettings.mockImplementation((k) => (k === 'web-search' ? { braveApiKey: 'sk-nested' } : undefined));
-    expect(selectSearchAdapter(context)).toBeInstanceOf(BraveSearchAdapter);
-  });
-
-  it('falls back to Parallel (free, no-key) when no key is configured', () => {
-    mockReadSettings.mockReturnValue(undefined);
-    expect(selectSearchAdapter(context)).toBeInstanceOf(ParallelMcpSearchAdapter);
-  });
+it('caches each shell result by directory, including non-zero exits', async () => {
+  const fake = createTestHost();
+  fake.command('lookup', [], { stdout: '  first key\n' });
+  fake.command('lookup', [], { stdout: 'do not leak', exitCode: 2 });
+  const resolve = createConfigValueResolver(fake.host);
+  expect(await Promise.all([resolve('!lookup', '/one'), resolve('!lookup', '/one')])).toEqual([
+    'first key',
+    'first key',
+  ]);
+  expect(await resolve('!lookup', '/other')).toBeUndefined();
+  expect(await resolve('!lookup', '/other')).toBeUndefined();
+  expect(fake.commands.map(({ options }) => options.cwd)).toEqual(['/one', '/other']);
 });

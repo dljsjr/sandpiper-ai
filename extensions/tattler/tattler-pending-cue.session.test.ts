@@ -10,8 +10,10 @@ import {
   type ScriptStep,
   startProcess,
 } from '../../devtools/testing/session-harness.js';
-import tattlerExtension from './index';
-import { sendAgentMessage } from './tattler-ipc';
+import { createTestTattlerTransport } from '../../devtools/testing/tattler-transport.js';
+import { createTestHost } from '../../devtools/testing/test-host.js';
+import { createTattlerExtension } from './index';
+import type { TattlerTransport } from './tattler-ipc';
 import { requestOwnIdentity } from './tattler-pi-events';
 import { buildMessage } from './tattler-protocol';
 
@@ -19,7 +21,10 @@ const CUE_SOURCE = 'source_id="tattler-pending-inbox"';
 const PEER_MESSAGE = 'hello from a peer';
 const DELIVER_TOOL = 'deliver_peer_message';
 
-async function deliverPeerMessageToSelf(pi: ExtensionAPI): Promise<void> {
+async function deliverPeerMessageToSelf(
+  pi: ExtensionAPI,
+  sendAgentMessage: TattlerTransport['sendAgentMessage'],
+): Promise<void> {
   const ownIdentity = await requestOwnIdentity(pi);
   await sendAgentMessage(
     ownIdentity,
@@ -27,28 +32,32 @@ async function deliverPeerMessageToSelf(pi: ExtensionAPI): Promise<void> {
   );
 }
 
-const deliverViaTool: ExtensionFactory = (pi) => {
-  pi.registerTool({
-    name: DELIVER_TOOL,
-    label: 'Deliver peer message',
-    description: 'Test fixture: delivers a Tattler message to this session while it is busy.',
-    parameters: Type.Object({}),
-    async execute() {
-      await deliverPeerMessageToSelf(pi);
-      return { content: [{ type: 'text', text: 'delivered' }], details: {} };
-    },
-  });
-};
+const deliverViaTool =
+  (send: TattlerTransport['sendAgentMessage']): ExtensionFactory =>
+  (pi) => {
+    pi.registerTool({
+      name: DELIVER_TOOL,
+      label: 'Deliver peer message',
+      description: 'Test fixture: delivers a Tattler message to this session while it is busy.',
+      parameters: Type.Object({}),
+      async execute() {
+        await deliverPeerMessageToSelf(pi, send);
+        return { content: [{ type: 'text', text: 'delivered' }], details: {} };
+      },
+    });
+  };
 
 // This handler runs after Tattler drains its inbox, while Pi counts the starting run as busy.
-const deliverDuringRunSetup: ExtensionFactory = (pi) => {
-  let delivered = false;
-  pi.on('before_agent_start', async () => {
-    if (delivered) return;
-    delivered = true;
-    await deliverPeerMessageToSelf(pi);
-  });
-};
+const deliverDuringRunSetup =
+  (send: TattlerTransport['sendAgentMessage']): ExtensionFactory =>
+  (pi) => {
+    let delivered = false;
+    pi.on('before_agent_start', async () => {
+      if (delivered) return;
+      delivered = true;
+      await deliverPeerMessageToSelf(pi, send);
+    });
+  };
 
 function userText(request: RecordedRequest): string {
   return request.messages
@@ -56,11 +65,18 @@ function userText(request: RecordedRequest): string {
     .join('\n');
 }
 
-async function promptWithPeerDelivery(probe: ExtensionFactory, ...steps: ScriptStep[]) {
+async function promptWithPeerDelivery(
+  probe: (send: TattlerTransport['sendAgentMessage']) => ExtensionFactory,
+  ...steps: ScriptStep[]
+) {
   const box = await createSandbox();
   onTestFinished(() => box.dispose());
   const model = createModelScript(...steps);
-  const proc = await startProcess(box, model, { extensions: [(pi) => tattlerExtension(pi, box.runtimeDir), probe] });
+  const { transport } = createTestTattlerTransport();
+  const { host } = createTestHost();
+  const proc = await startProcess(box, model, {
+    extensions: [createTattlerExtension(host, box.runtimeDir, transport), probe(transport.sendAgentMessage)],
+  });
   onTestFinished(() => proc.dispose());
   expect(await readdir(box.runtimeDir)).toContainEqual(expect.stringMatching(/\.sock$/));
   await proc.prompt('start');

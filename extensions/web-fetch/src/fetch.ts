@@ -3,6 +3,7 @@
  * Framework-independent — no pi imports.
  */
 
+import type { Host } from '../../../packages/core/src/host.js';
 import { mediaType } from './media-types.js';
 import type { FetchAdapter, FetchOptions, FetchResult } from './types.js';
 
@@ -15,12 +16,14 @@ const ACCEPT_MARKDOWN_FIRST =
   'text/markdown,text/html;q=0.9,application/xhtml+xml;q=0.9,application/xml;q=0.8,*/*;q=0.7';
 
 export class SimpleFetchAdapter implements FetchAdapter {
+  constructor(private readonly host: Pick<Host, 'fetch'>) {}
+
   async fetch(url: string, options: FetchOptions = {}): Promise<FetchResult> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
 
     try {
-      const response = await globalThis.fetch(url, {
+      const response = await this.host.fetch(url, {
         headers: { 'User-Agent': USER_AGENT, Accept: options.htmlOnly ? ACCEPT_HTML : ACCEPT_MARKDOWN_FIRST },
         signal: options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal,
         redirect: 'follow',

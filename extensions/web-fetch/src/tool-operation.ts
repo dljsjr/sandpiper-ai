@@ -1,4 +1,4 @@
-import { fetchAndExtract as defaultFetchAndExtract } from './pipeline.js';
+import type { createFetchPipeline } from './pipeline.js';
 import { NO_RENDERER } from './render.js';
 import type {
   FetchAdapter,
@@ -39,7 +39,7 @@ export interface WebFetchToolResult {
 }
 
 export interface WebFetchToolDependencies {
-  readonly fetchAndExtract?: typeof defaultFetchAndExtract;
+  readonly fetchAndExtract: ReturnType<typeof createFetchPipeline>;
   /** Adapters that load pages in a headless browser, by renderer id. */
   readonly renderAdapters?: ReadonlyMap<string, FetchAdapter>;
   /** The agent turn's abort signal. Aborting it stops the fetch. */
@@ -149,12 +149,10 @@ function selectAdapter(
 export async function executeWebFetchTool(
   adapter: FetchAdapter,
   input: WebFetchToolInput,
-  dependencies: WebFetchToolDependencies = {},
+  dependencies: WebFetchToolDependencies,
 ): Promise<WebFetchToolResult> {
-  const fetchAndExtract = dependencies.fetchAndExtract ?? defaultFetchAndExtract;
-
   try {
-    const result = await fetchAndExtract(selectAdapter(adapter, input, dependencies), input.url, {
+    const result = await dependencies.fetchAndExtract(selectAdapter(adapter, input, dependencies), input.url, {
       filter: input.filter,
       followLinks: input.followLinks,
       signal: dependencies.signal,

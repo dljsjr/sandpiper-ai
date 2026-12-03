@@ -1,128 +1,104 @@
 import { describe, expect, it, vi } from 'vitest';
-import { buildSandpiperStartupPrompt, type StartupPromptDependencies } from './startup-prompt.js';
+import { createTestHost } from '../../../devtools/testing/test-host.js';
+import {
+  buildSandpiperStartupPrompt,
+  loadStartupPromptContext,
+  type StartupPromptDependencies,
+} from './startup-prompt.js';
 import { loadSystemPromptTemplates } from './system-prompt.js';
 
-function createDependencies(overrides: Partial<StartupPromptDependencies> = {}): StartupPromptDependencies {
+const promptOptions = { cwd: '/repo' };
+const fake = createTestHost({
+  env: {
+    PI_CODING_AGENT_PACKAGE: '/pi/package',
+    PI_CODING_AGENT_VERSION: '1.2.3',
+    SANDPIPER_CODING_AGENT_PACKAGE: '/sandpiper/package',
+  },
+});
+
+function operations() {
   return {
-    buildSystemPrompt: vi.fn((options) => ({ text: JSON.stringify(options), spans: [] })),
-    detectVersionControl: vi.fn(() => ({ system: 'none' as const, detection: 'session_start' as const })),
-    env: {
-      PI_CODING_AGENT_PACKAGE: '/pi/package',
-      PI_CODING_AGENT_VERSION: '1.2.3',
-      SANDPIPER_CODING_AGENT_PACKAGE: '/sandpiper/package',
-    },
-    fileExists: vi.fn(() => false),
-    readFile: vi.fn(() => ''),
+    buildSystemPrompt: vi.fn<NonNullable<StartupPromptDependencies['buildSystemPrompt']>>(() => ({
+      text: 'prompt',
+      spans: [],
+    })),
+    detectVersionControl: vi.fn(async () => ({
+      system: 'jj' as const,
+      colocatedGit: true,
+      detection: 'session_start' as const,
+    })),
+    fileExists: vi.fn(() => true),
+    readFile: vi.fn(() => '# Profile'),
     readUserProfile: vi.fn(() => ''),
-    ...overrides,
   };
 }
 
 describe('startup prompt operations', () => {
-  it('returns undefined for custom prompts', async () => {
-    const prompt = buildSandpiperStartupPrompt(
-      { cwd: '/repo', systemPromptOptions: { cwd: '/repo', customPrompt: 'custom' } },
-      createDependencies(),
-    );
-
-    expect(prompt).toBeUndefined();
+  it('does not render over a custom prompt', () => {
+    const dependencies = operations();
+    expect(
+      buildSandpiperStartupPrompt(
+        { systemPromptOptions: { ...promptOptions, customPrompt: 'custom' } },
+        fake.host,
+        dependencies,
+      ),
+    ).toBeUndefined();
+    expect(dependencies.buildSystemPrompt).not.toHaveBeenCalled();
   });
 
-  it('builds prompt context from package metadata and the version control detected in cwd', async () => {
-    const dependencies = createDependencies({
-      detectVersionControl: vi.fn(() => ({
-        system: 'jj' as const,
-        colocatedGit: true,
-        detection: 'session_start' as const,
-      })),
-      fileExists: vi.fn(() => true),
+  it('loads VCS from cwd and the user profile from the supplied agent directory', async () => {
+    const dependencies = operations();
+    const context = await loadStartupPromptContext('/repo', '/agent', fake.host, dependencies);
+    expect(dependencies.detectVersionControl).toHaveBeenCalledWith('/repo', {
+      fileExists: dependencies.fileExists,
+      run: fake.host.run,
     });
-
-    const prompt = buildSandpiperStartupPrompt(
-      {
-        agentDir: '/agent',
-        cwd: '/repo',
-        systemPromptOptions: { cwd: '/repo' },
-        sessionStartDate: '2026-09-08',
-      },
-      dependencies,
-    );
-
-    expect(prompt?.text).not.toContain('"cwd"');
-    expect(dependencies.detectVersionControl).toHaveBeenCalledWith('/repo', { fileExists: dependencies.fileExists });
-    expect(prompt?.text).toContain('"sessionStartDate":"2026-09-08"');
-    expect(prompt?.text).toContain('"piCodingAgentPackage":"/pi/package"');
-    expect(prompt?.text).toContain('"piCodingAgentVersion":"1.2.3"');
-    expect(prompt?.text).toContain('"sandpiperCodingAgentPackage":"/sandpiper/package"');
-    expect(prompt?.text).toContain('"userProfile":""');
-    expect(prompt?.text).toContain('"userProfilePath":"/agent/USER.md"');
-    expect(prompt?.text).toContain('"versionControl":{"system":"jj","colocatedGit":true,"detection":"session_start"}');
-  });
-
-  it('builds from supplied session inputs without detecting VCS or reading even an empty profile again', async () => {
-    const dependencies = createDependencies();
-    const prompt = buildSandpiperStartupPrompt(
-      {
-        agentDir: '/agent',
-        cwd: '/repo',
-        systemPromptOptions: { cwd: '/repo' },
-        versionControl: { system: 'jj', detection: 'session_start' },
-        userProfile: '',
-      },
-      dependencies,
-    );
-
-    expect(dependencies.detectVersionControl).not.toHaveBeenCalled();
-    expect(dependencies.readUserProfile).not.toHaveBeenCalled();
-    expect(prompt?.text).toContain('"versionControl":{"system":"jj","detection":"session_start"}');
-    expect(prompt?.text).toContain('"userProfile":""');
-  });
-
-  it('passes the user profile into system prompt construction', async () => {
-    const dependencies = createDependencies({
-      readUserProfile: vi.fn(() => '# User\nLikes plans'),
-    });
-
-    const prompt = buildSandpiperStartupPrompt(
-      { agentDir: '/agent', cwd: '/repo', systemPromptOptions: { cwd: '/repo' } },
-      dependencies,
-    );
-
     expect(dependencies.readUserProfile).toHaveBeenCalledWith({
       agentDir: '/agent',
       fileExists: dependencies.fileExists,
       readFile: dependencies.readFile,
     });
-    expect(prompt?.text).toContain('"userProfile":"# User\\nLikes plans"');
+    expect(context).toEqual({
+      versionControl: { system: 'jj', colocatedGit: true, detection: 'session_start' },
+      userProfile: '',
+    });
   });
 
-  it('passes the identity file, appended prompt parts, skill tool exposure, and session templates into system prompt construction', async () => {
+  it('passes cached inputs and host values to the prompt renderer without accessing the environment itself', () => {
+    const dependencies = operations();
     const templates = loadSystemPromptTemplates();
-    const dependencies = createDependencies();
-
-    buildSandpiperStartupPrompt(
-      {
-        cwd: '/repo',
-        systemPromptOptions: { cwd: '/repo' },
-        identityContent: '<identity>from file</identity>',
-        identityPath: '/identity.md',
-        appendSystemPromptParts: [{ content: 'appended', path: '/append.md' }],
-        skillToolExposure: 'deferred',
-        templates,
-      },
-      dependencies,
-    );
-
+    const input = {
+      agentDir: '/agent',
+      identityContent: '<identity>from file</identity>',
+      identityPath: '/identity.md',
+      appendSystemPromptParts: [{ content: 'appended', path: '/append.md' }],
+      skillToolExposure: 'deferred',
+      versionControl: { system: 'jj', detection: 'session_start' } as const,
+      userProfile: '',
+      sessionStartDate: '2026-09-08',
+      systemPromptOptions: promptOptions,
+      templates,
+    };
+    expect(buildSandpiperStartupPrompt(input, fake.host, dependencies)).toEqual({ text: 'prompt', spans: [] });
     expect(dependencies.buildSystemPrompt).toHaveBeenCalledWith(
       expect.objectContaining({
-        identityOverride: '<identity>from file</identity>',
-        identityPath: '/identity.md',
-        appendSystemPromptParts: [{ content: 'appended', path: '/append.md' }],
-        userProfilePath: undefined,
-        skillToolExposure: 'deferred',
+        piCodingAgentPackage: '/pi/package',
+        piCodingAgentVersion: '1.2.3',
+        sandpiperCodingAgentPackage: '/sandpiper/package',
+        platform: 'linux',
+        versionControl: input.versionControl,
+        userProfile: '',
+        userProfilePath: '/agent/USER.md',
+        identityOverride: input.identityContent,
+        identityPath: input.identityPath,
+        appendSystemPromptParts: input.appendSystemPromptParts,
+        skillToolExposure: input.skillToolExposure,
+        sessionStartDate: input.sessionStartDate,
         templates,
       }),
-      { cwd: '/repo' },
+      promptOptions,
     );
+    expect(dependencies.detectVersionControl).not.toHaveBeenCalled();
+    expect(dependencies.readUserProfile).not.toHaveBeenCalled();
   });
 });

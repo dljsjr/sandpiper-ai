@@ -1,6 +1,6 @@
-import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import type { Host } from './host.js';
 
 export type VersionControlSystem = 'jj' | 'git' | 'none' | 'unknown';
 
@@ -10,9 +10,8 @@ export interface SandpiperVersionControlContext {
   readonly detection?: 'session_start';
 }
 
-export interface VersionControlDetectionDependencies {
+export interface VersionControlDetectionDependencies extends Pick<Host, 'run'> {
   readonly fileExists?: (path: string) => boolean;
-  readonly runCommand?: (command: string, args: readonly string[], cwd: string) => string;
 }
 
 function findAncestorContaining(cwd: string, name: string, fileExists: (path: string) => boolean): string | undefined {
@@ -25,41 +24,29 @@ function findAncestorContaining(cwd: string, name: string, fileExists: (path: st
   }
 }
 
-function defaultRunCommand(command: string, args: readonly string[], cwd: string): string {
-  return execFileSync(command, [...args], {
-    cwd,
-    encoding: 'utf-8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-    timeout: 1000,
-  });
-}
-
-function detectJjColocation(
-  cwd: string,
-  runCommand: (command: string, args: readonly string[], cwd: string) => string,
-) {
+async function detectJjColocation(cwd: string, run: Host['run']): Promise<boolean | undefined> {
   try {
-    const output = runCommand('jj', ['git', 'colocation', 'status'], cwd);
-    if (/not currently colocated/i.test(output)) return false;
-    if (/currently colocated with Git/i.test(output)) return true;
+    const { exitCode, stdout } = await run('jj', ['git', 'colocation', 'status'], { cwd, timeoutMs: 1_000 });
+    if (exitCode !== 0) return undefined;
+    if (/not currently colocated/i.test(stdout)) return false;
+    if (/currently colocated with Git/i.test(stdout)) return true;
   } catch {
     return undefined;
   }
   return undefined;
 }
 
-export function detectVersionControl(
+export async function detectVersionControl(
   cwd: string,
-  dependencies: VersionControlDetectionDependencies = {},
-): SandpiperVersionControlContext {
+  dependencies: VersionControlDetectionDependencies,
+): Promise<SandpiperVersionControlContext> {
   const syncFileExists = dependencies.fileExists ?? existsSync;
-  const runCommand = dependencies.runCommand ?? defaultRunCommand;
 
   const jjRoot = findAncestorContaining(cwd, '.jj', syncFileExists);
   if (jjRoot) {
     return {
       system: 'jj',
-      colocatedGit: detectJjColocation(jjRoot, runCommand),
+      colocatedGit: await detectJjColocation(jjRoot, dependencies.run),
       detection: 'session_start',
     };
   }

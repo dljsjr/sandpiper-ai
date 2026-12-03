@@ -3,8 +3,15 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createTestChild, createTestHost } from '../../../devtools/testing/test-host.js';
 import type { DiagnosticPrompt } from './diagnostic.js';
-import { type EditorWindow, editorCall, parseEditorMessage, runEditorSession } from './session.js';
+import {
+  type EditorWindow,
+  editorCall,
+  openSourceWithSystem,
+  parseEditorMessage,
+  runEditorSession,
+} from './session.js';
 import { PromptEditorState } from './state.js';
 
 class FakeWindow extends EventEmitter implements EditorWindow {
@@ -63,6 +70,22 @@ async function startSession(openSource = vi.fn(async () => {})) {
   const session = runEditorSession(window, state, { openSource, watchIntervalMs: 60_000 });
   return { state, window, session, openSource };
 }
+
+describe('openSourceWithSystem', () => {
+  it.each([
+    ['darwin', 'open', ['-R', '/project/IDENTITY.md']],
+    ['linux', 'xdg-open', ['/project']],
+  ] as const)('starts the file manager and detaches it on %s', async (platform, command, args) => {
+    const fake = createTestHost({ platform });
+    const child = createTestChild(2);
+    fake.child(command, args, child.process);
+    const opening = openSourceWithSystem('/project/IDENTITY.md', true, fake.host);
+    expect(fake.spawns).toEqual([{ command, args, options: { stdio: 'ignore' } }]);
+    child.start();
+    await opening;
+    expect(child.referenced).toBe(false);
+  });
+});
 
 describe('parseEditorMessage', () => {
   it('reads the messages the page sends', () => {

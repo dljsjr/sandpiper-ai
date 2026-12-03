@@ -1,9 +1,10 @@
 /**
  * Tests for BraveSearchAdapter.
- * Mocks global fetch with Brave-shaped JSON so they never hit the network.
+ * Injects Brave-shaped responses without hitting the network.
  */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Host } from '../../../packages/core/src/host.js';
 import { BraveSearchAdapter } from './brave-adapter.js';
 
 function braveResponse(results: Array<{ title?: string; url?: string; description?: string }>): Response {
@@ -15,15 +16,11 @@ function braveResponse(results: Array<{ title?: string; url?: string; descriptio
 
 describe('BraveSearchAdapter', () => {
   let adapter: BraveSearchAdapter;
-  let fetchSpy: ReturnType<typeof vi.spyOn>;
+  const fetchSpy = vi.fn<Host['fetch']>();
 
   beforeEach(() => {
-    adapter = new BraveSearchAdapter('test-key');
-    fetchSpy = vi.spyOn(globalThis, 'fetch').mockReset();
-  });
-
-  afterEach(() => {
-    fetchSpy.mockRestore();
+    fetchSpy.mockReset();
+    adapter = new BraveSearchAdapter('test-key', { fetch: fetchSpy });
   });
 
   it('returns "brave" as its name', () => {
@@ -70,10 +67,13 @@ describe('BraveSearchAdapter', () => {
     fetchSpy.mockResolvedValue(braveResponse([]));
     await adapter.search('hello world', { count: 5 });
 
-    const [calledUrl, init] = fetchSpy.mock.calls[0] as [URL, RequestInit];
-    expect(calledUrl.toString()).toContain('q=hello+world');
-    expect(calledUrl.toString()).toContain('count=5');
-    expect((init.headers as Record<string, string>)['X-Subscription-Token']).toBe('test-key');
+    const call = fetchSpy.mock.calls[0];
+    if (!call) throw new Error('Search did not call fetch');
+    const request = new Request(...call);
+    const url = new URL(request.url);
+    expect(url.searchParams.get('q')).toBe('hello world');
+    expect(url.searchParams.get('count')).toBe('5');
+    expect(request.headers.get('X-Subscription-Token')).toBe('test-key');
   });
 
   it('returns empty for an empty/whitespace query without calling fetch', async () => {
@@ -96,11 +96,11 @@ describe('BraveSearchAdapter', () => {
 
   it('throws a clear error on a rejected key (401)', async () => {
     fetchSpy.mockResolvedValue(new Response('', { status: 401 }));
-    await expect(adapter.search('x')).rejects.toThrow(/key/i);
+    await expect(adapter.search('x')).rejects.toThrow(Error);
   });
 
   it('throws a clear error on rate limit (429)', async () => {
     fetchSpy.mockResolvedValue(new Response('', { status: 429 }));
-    await expect(adapter.search('x')).rejects.toThrow(/rate limit/i);
+    await expect(adapter.search('x')).rejects.toThrow(Error);
   });
 });

@@ -1,123 +1,65 @@
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { createTestHost } from '../../../devtools/testing/test-host.js';
 import { SimpleFetchAdapter } from './fetch.js';
 
-let server: Server;
-let baseUrl: string;
+const url = 'https://fetch.test/page';
 
-function handler(req: IncomingMessage, res: ServerResponse) {
-  const url = req.url ?? '/';
-
-  if (url === '/hello') {
-    res.writeHead(200, { 'Content-Type': 'text/html' });
-    res.end('<html><body><h1>Hello</h1></body></html>');
-    return;
-  }
-
-  if (url === '/linked') {
-    res.writeHead(200, { 'Content-Type': 'text/html', Link: '</docs/llms.txt>; rel="describedby"' });
-    res.end('<html><body><h1>Linked</h1></body></html>');
-    return;
-  }
-
-  if (url === '/negotiate') {
-    const wantsMarkdown = (req.headers.accept ?? '').trimStart().startsWith('text/markdown');
-    res.writeHead(200, { 'Content-Type': wantsMarkdown ? 'text/markdown' : 'text/html' });
-    res.end(wantsMarkdown ? '# Negotiated' : '<html><body><h1>Negotiated</h1></body></html>');
-    return;
-  }
-
-  if (url === '/redirect') {
-    res.writeHead(302, { Location: '/hello' });
-    res.end();
-    return;
-  }
-
-  if (url === '/hang') {
-    res.writeHead(200, { 'Content-Type': 'text/html' });
-    res.write('<html>');
-    return;
-  }
-
-  if (url === '/not-found') {
-    res.writeHead(404, { 'Content-Type': 'text/html' });
-    res.end('<html><body>Not Found</body></html>');
-    return;
-  }
-
-  res.writeHead(200, { 'Content-Type': 'Text/Plain; charset=utf-8' });
-  res.end('default');
+function answer(respond: (request: Request) => Response | Promise<Response>) {
+  const fake = createTestHost();
+  fake.route(url, respond);
+  return { adapter: new SimpleFetchAdapter(fake.host), requests: fake.requests };
 }
 
-beforeAll(async () => {
-  server = createServer(handler);
-  await new Promise<void>((resolve) => {
-    server.listen(0, '127.0.0.1', () => resolve());
-  });
-  const addr = server.address();
-  if (typeof addr === 'object' && addr) {
-    baseUrl = `http://127.0.0.1:${addr.port}`;
-  }
-});
-
-afterAll(async () => {
-  await new Promise<void>((resolve) => {
-    server.close(() => resolve());
-  });
-});
-
 describe('SimpleFetchAdapter', () => {
-  const adapter = new SimpleFetchAdapter();
+  it('returns the resolved URL, content, media type and Link header, and instructs fetch to follow redirects', async () => {
+    const finalUrl = 'https://fetch.test/redirected';
+    const body = '<html><body><h1>Hello</h1></body></html>';
+    const linkHeader = '</docs/llms.txt>; rel="describedby"';
+    const { adapter, requests } = answer(() => {
+      const response = new Response(body, {
+        headers: { 'Content-Type': 'Text/HTML; charset=utf-8', Link: linkHeader },
+      });
+      Object.defineProperty(response, 'url', { value: finalUrl });
+      return response;
+    });
 
-  it('should fetch a simple HTML page', async () => {
-    const result = await adapter.fetch(`${baseUrl}/hello`);
-    expect(result.statusCode).toBe(200);
-    expect(result.body).toContain('<h1>Hello</h1>');
+    expect(await adapter.fetch(url)).toEqual({
+      url: finalUrl,
+      statusCode: 200,
+      body,
+      contentType: 'text/html',
+      linkHeader,
+    });
+    expect(requests[0]?.redirect).toBe('follow');
   });
 
-  it('should follow redirects and return the final URL', async () => {
-    const result = await adapter.fetch(`${baseUrl}/redirect`);
-    expect(result.statusCode).toBe(200);
-    expect(result.url).toContain('/hello');
-    expect(result.body).toContain('<h1>Hello</h1>');
+  it('prefers Markdown by default and does not request it for an HTML-only extraction', async () => {
+    const { adapter, requests } = answer(() => new Response(null));
+    await adapter.fetch(url);
+    await adapter.fetch(url, { htmlOnly: true });
+    expect(requests[0]?.headers.get('accept')?.split(',')[0]).toBe('text/markdown');
+    expect(requests[1]?.headers.get('accept')?.split(',')[0]).toBe('text/html');
+    expect(requests[1]?.headers.get('accept')).not.toContain('text/markdown');
   });
 
-  it('should report the media type without its parameters', async () => {
-    const html = await adapter.fetch(`${baseUrl}/hello`);
-    const text = await adapter.fetch(`${baseUrl}/charset`);
-
-    expect(html.contentType).toBe('text/html');
-    expect(text.contentType).toBe('text/plain');
-    expect(text.body).toBe('default');
-  });
-
-  it('should report the Link header when the server sends one', async () => {
-    const linked = await adapter.fetch(`${baseUrl}/linked`);
-    const plain = await adapter.fetch(`${baseUrl}/hello`);
-
-    expect(linked.linkHeader).toBe('</docs/llms.txt>; rel="describedby"');
-    expect(plain.linkHeader).toBeUndefined();
-  });
-
-  it('should ask for Markdown first, and for HTML only when told to', async () => {
-    const preferred = await adapter.fetch(`${baseUrl}/negotiate`);
-    const html = await adapter.fetch(`${baseUrl}/negotiate`, { htmlOnly: true });
-
-    expect(preferred).toMatchObject({ contentType: 'text/markdown', body: '# Negotiated' });
-    expect(html.contentType).toBe('text/html');
-  });
-
-  it('should stop a request when the caller aborts it', async () => {
+  it('passes the cancellation reason to the underlying fetch', async () => {
     const controller = new AbortController();
-    const started = Date.now();
-    setTimeout(() => controller.abort(), 50);
-
-    await expect(adapter.fetch(`${baseUrl}/hang`, { signal: controller.signal })).rejects.toThrow(/abort/i);
-    expect(Date.now() - started).toBeLessThan(5_000);
+    const { adapter, requests } = answer(
+      ({ signal }) =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        }),
+    );
+    const pending = adapter.fetch(url, { signal: controller.signal });
+    const reason = new Error('fixture cancellation');
+    controller.abort(reason);
+    await expect(pending).rejects.toBe(reason);
+    expect(requests[0]?.signal.aborted).toBe(true);
   });
 
-  it('should return 404 status for not-found pages', async () => {
-    const result = await adapter.fetch(`${baseUrl}/not-found`);
-    expect(result.statusCode).toBe(404);
+  it('returns a 404 response with no Link header', async () => {
+    const { adapter } = answer(() => new Response('Not found', { status: 404 }));
+    expect(await adapter.fetch(url)).toMatchObject({ url, statusCode: 404 });
+    expect((await adapter.fetch(url)).linkHeader).toBeUndefined();
   });
 });

@@ -9,7 +9,7 @@
  * buffered output on demand.
  */
 
-import { type ChildProcess, spawn as nodeSpawn, type SpawnOptionsWithoutStdio } from 'node:child_process';
+import type { Host, SpawnedProcess } from './host.js';
 
 // ─── Types ──────────────────────────────────────────────────────
 
@@ -52,6 +52,7 @@ export interface ProcessOutputBuffer {
 export type CreateProcessOutputBuffer = (processId: string, stream: ProcessOutputStream) => ProcessOutputBuffer;
 
 export interface ProcessManagerOptions {
+  readonly host: Pick<Host, 'spawn' | 'env'>;
   readonly createOutputBuffer: CreateProcessOutputBuffer;
 }
 
@@ -80,7 +81,7 @@ type ExitHandler = (code: number | null, signal: string | null) => void;
 
 export class ManagedProcess {
   readonly id: string;
-  private process: ChildProcess | null = null;
+  private process: SpawnedProcess | null = null;
   private _exitCode: number | null = null;
   private _exitSignal: string | null = null;
   private _running = false;
@@ -151,35 +152,22 @@ export class ManagedProcess {
    * Start the process. Called by ProcessManager — not intended for direct use.
    * @internal
    */
-  _start(options: SpawnOptions): void {
+  _start(host: Pick<Host, 'spawn' | 'env'>, options: SpawnOptions): void {
     if (this._running) return;
 
-    const args = [...(options.args ?? [])];
-    const spawnOpts: SpawnOptionsWithoutStdio = {
-      cwd: options.cwd,
-      env: process.env,
-      stdio: ['pipe', 'pipe', 'pipe'],
-    };
-    const proc = nodeSpawn(options.command, args, spawnOpts);
+    const proc = host.spawn(options.command, options.args ?? [], { cwd: options.cwd, env: host.env });
 
     this.process = proc;
     this._running = true;
 
-    proc.stdout?.on('data', (data: Buffer) => {
-      this.stdoutBuffer.append(data);
-    });
-
-    proc.stderr?.on('data', (data: Buffer) => {
-      this.stderrBuffer.append(data);
-    });
-
-    // Bun passes an undefined signal where Node passes null, for example when the command cannot start.
-    proc.on('close', (code, signal) => {
-      void this.settle(code, signal ?? null);
+    proc.onOutput('stdout', (data) => this.stdoutBuffer.append(data));
+    proc.onOutput('stderr', (data) => this.stderrBuffer.append(data));
+    proc.onClose((code, signal) => {
+      void this.settle(code, signal);
     });
 
     // A spawn failure emits 'error' and then 'close' with the negative error number, so 'close' alone reports the exit.
-    proc.on('error', (err) => {
+    proc.onError((err) => {
       this.stderrBuffer.append(Buffer.from(`spawn error: ${err.message}\n`));
     });
   }
@@ -236,11 +224,8 @@ function readOutput(buffer: ProcessOutputBuffer, options?: ReadOutputOptions): P
 
 export class ProcessManager {
   private processes = new Map<string, ManagedProcess>();
-  private readonly createOutputBuffer: CreateProcessOutputBuffer;
 
-  constructor(options: ProcessManagerOptions) {
-    this.createOutputBuffer = options.createOutputBuffer;
-  }
+  constructor(private readonly options: ProcessManagerOptions) {}
 
   /**
    * Spawn a new managed process. Throws if a process with this ID is still running.
@@ -253,9 +238,9 @@ export class ProcessManager {
       throw new Error(`Process "${options.id}" is already running. Wait for it to exit or use a different ID.`);
     }
 
-    const managed = new ManagedProcess(options.id, this.createOutputBuffer);
+    const managed = new ManagedProcess(options.id, this.options.createOutputBuffer);
+    managed._start(this.options.host, options);
     this.processes.set(options.id, managed);
-    managed._start(options);
     return managed;
   }
 

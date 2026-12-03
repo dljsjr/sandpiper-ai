@@ -6,19 +6,25 @@
 import { StringEnum } from '@earendil-works/pi-ai';
 import type { AgentToolResult, ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
+import type { Host } from '../../../packages/core/src/host.js';
 import { SimpleFetchAdapter } from './fetch.js';
+import { createFetchPipeline } from './pipeline.js';
 import { NO_RENDERER, RendererCollector, RendererFetchAdapter, WEB_FETCH_RENDERER_CHANNEL } from './render.js';
 import { executeWebFetchTool as defaultExecuteWebFetchTool, type WebFetchToolDetails } from './tool-operation.js';
 import { renderWebFetchCall, renderWebFetchResult } from './tool-rendering.js';
 import { type FetchAdapter, WebFetchFilterType } from './types.js';
 
-interface WebFetchExtensionDependencies {
+export interface WebFetchExtensionDependencies {
+  readonly host: Pick<Host, 'run' | 'fetch' | 'now'>;
   readonly adapter?: FetchAdapter;
   readonly executeWebFetchTool?: typeof defaultExecuteWebFetchTool;
+  readonly fetchAndExtract?: ReturnType<typeof createFetchPipeline>;
 }
 
-export default async function init(pi: ExtensionAPI, dependencies: WebFetchExtensionDependencies = {}) {
-  const adapter = dependencies.adapter ?? new SimpleFetchAdapter();
+export default function init(pi: ExtensionAPI, dependencies: WebFetchExtensionDependencies) {
+  const { host } = dependencies;
+  const adapter = dependencies.adapter ?? new SimpleFetchAdapter(host);
+  const fetchAndExtract = dependencies.fetchAndExtract ?? createFetchPipeline(host);
   const executeWebFetchTool = dependencies.executeWebFetchTool ?? defaultExecuteWebFetchTool;
   const renderers = new RendererCollector();
   // One adapter per registered renderer, in id order. Empty until the first run settles them.
@@ -107,7 +113,7 @@ export default async function init(pi: ExtensionAPI, dependencies: WebFetchExten
       promptSnippet: 'Fetch a web page and return clean markdown content',
       parameters: toolParameters(),
       async execute(_toolCallId, params, signal): Promise<AgentToolResult<WebFetchToolDetails>> {
-        return executeWebFetchTool(adapter, params, { renderAdapters, signal });
+        return executeWebFetchTool(adapter, params, { fetchAndExtract, renderAdapters, signal });
       },
       renderCall: renderWebFetchCall,
       renderResult: renderWebFetchResult,
@@ -131,7 +137,7 @@ export default async function init(pi: ExtensionAPI, dependencies: WebFetchExten
 
     const registered = renderers.renderers();
     if (registered.length === 0) return;
-    renderAdapters = new Map(registered.map((renderer) => [renderer.id, new RendererFetchAdapter(renderer)]));
+    renderAdapters = new Map(registered.map((renderer) => [renderer.id, new RendererFetchAdapter(renderer, host)]));
     registerTool();
   });
 

@@ -8,8 +8,9 @@ export async function bootstrapOnePassword(
   cwd: string,
   agentDir: string,
   startup: OnePasswordStartup,
+  env: NodeJS.ProcessEnv,
 ): Promise<void> {
-  if (args.includes('--offline') || /^(1|true|yes)$/i.test(process.env.PI_OFFLINE ?? '')) return;
+  if (args.includes('--offline') || /^(1|true|yes)$/i.test(env.PI_OFFLINE ?? '')) return;
   const parsed = parseArgs(args);
   if (parsed.help || parsed.version || parsed.diagnostics.some(({ type }) => type === 'error')) return;
 

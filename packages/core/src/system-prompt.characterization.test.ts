@@ -10,7 +10,7 @@ import {
 
 interface PromptCase {
   readonly name: string;
-  readonly options: SandpiperSystemPromptOptions;
+  readonly options: Omit<SandpiperSystemPromptOptions, 'platform'>;
   readonly promptOptions: SandpiperBaseSystemPromptOptions;
 }
 

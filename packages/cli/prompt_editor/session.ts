@@ -1,5 +1,5 @@
-import { spawn } from 'node:child_process';
 import { dirname } from 'node:path';
+import type { Host } from '../../core/src/host.js';
 import { PromptDiagnosticError } from './diagnostic.js';
 import type { PromptEditorState } from './state.js';
 import { SourceWatcher } from './watcher.js';
@@ -120,15 +120,19 @@ async function dispatch(
 }
 
 /** Shows a file in the file manager, or opens it in its default application. */
-export function openSourceWithSystem(path: string, reveal: boolean): Promise<void> {
+export function openSourceWithSystem(
+  path: string,
+  reveal: boolean,
+  host: Pick<Host, 'platform' | 'spawn'>,
+): Promise<void> {
   const [command, args] =
-    process.platform === 'darwin'
+    host.platform === 'darwin'
       ? ['open', reveal ? ['-R', path] : [path]]
       : ['xdg-open', [reveal ? dirname(path) : path]];
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { stdio: 'ignore' });
-    child.once('error', reject);
-    child.once('spawn', () => {
+    const child = host.spawn(command, args, { stdio: 'ignore' });
+    child.onError(reject);
+    child.onSpawn(() => {
       child.unref();
       resolve();
     });

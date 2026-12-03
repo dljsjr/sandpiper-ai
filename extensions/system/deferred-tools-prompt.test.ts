@@ -10,6 +10,7 @@ import {
   type Sandbox,
   startProcess,
 } from '../../devtools/testing/session-harness.js';
+import { createTestHost } from '../../devtools/testing/test-host.js';
 // Pi does not export the prompt builder; this is the installed module that Sandpiper's local patch changes.
 import {
   type BuildSystemPromptOptions,
@@ -131,7 +132,7 @@ const sandpiperExtensions: readonly ExtensionFactory[] = [
     registerStartupPromptHooks(pi, {
       agentDir: box.agentDir,
       promptChangeDiffDir: undefined,
-      setExitCode: () => {},
+      host: createTestHost().host,
       reporter: { report: () => {} },
     }),
   registerDeferredToolHooks,
@@ -155,10 +156,13 @@ function section(request: RecordedRequest | undefined, name: string): string {
 }
 
 // One renderer, so web_fetch registers again on the first run with a `render` switch.
-const fixtureRendererExtension = createRendererExtension(() => ({
-  id: 'fixture',
-  render: async () => ({ html: '<html><body>fixture</body></html>' }),
-}));
+const fixtureRendererExtension = createRendererExtension(
+  () => ({
+    id: 'fixture',
+    render: async () => ({ html: '<html><body>fixture</body></html>' }),
+  }),
+  {},
+);
 
 describe('loading a deferred tool in a session', () => {
   beforeEach(async () => {
@@ -190,7 +194,8 @@ describe('loading a deferred tool in a session', () => {
   });
 
   it('keeps web_fetch loaded after resuming, when it registers again on the first run', async () => {
-    const extensions = [...sandpiperExtensions, webFetchExtension, fixtureRendererExtension];
+    const webFetch: ExtensionFactory = (pi) => webFetchExtension(pi, { host: createTestHost().host });
+    const extensions = [...sandpiperExtensions, webFetch, fixtureRendererExtension];
     const model = createModelScript(
       { toolCall: 'tool_search', arguments: { query: 'web_fetch' } },
       { text: 'ok' },

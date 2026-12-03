@@ -1,4 +1,5 @@
 import { createPrivateKey, type KeyObject, sign } from 'node:crypto';
+import type { Host } from '../../packages/core/src/host.js';
 import { emitSecretMask, type SecretEventBus } from '../../packages/core/src/secret-channel.js';
 import { isRecord } from '../../packages/core/src/utils.js';
 import { type GitHubIdentity, GitHubIdentityError, parseGitHubId } from './identity.js';
@@ -20,9 +21,9 @@ export function parseAppKey(pem: string): KeyObject {
   return key;
 }
 
-function appJwt(appId: string, privateKey: KeyObject): string {
+function appJwt(appId: string, privateKey: KeyObject, time: number): string {
   const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
-  const now = Math.floor(Date.now() / 1_000);
+  const now = Math.floor(time / 1_000);
   const unsigned = `${encode({ alg: 'RS256', typ: 'JWT' })}.${encode({ iss: appId, iat: now - 60, exp: now + 9 * 60 })}`;
   return `${unsigned}.${sign('RSA-SHA256', Buffer.from(unsigned), privateKey).toString('base64url')}`;
 }
@@ -32,14 +33,15 @@ export async function exchangeInstallationToken(
   privateKey: KeyObject,
   events: SecretEventBus,
   signal: AbortSignal,
+  host: Pick<Host, 'fetch' | 'now'>,
   previous?: InstallationToken,
 ): Promise<InstallationToken> {
-  const jwt = appJwt(identity.appId, privateKey);
+  const jwt = appJwt(identity.appId, privateKey, host.now());
   emitSecretMask(events, 'GITHUB_APP_JWT', jwt);
   const request = async (path: string, body?: object): Promise<unknown> => {
     let response: Response;
     try {
-      response = await fetch(new URL(path, identity.apiBaseUrl), {
+      response = await host.fetch(new URL(path, identity.apiBaseUrl), {
         method: body ? 'POST' : 'GET',
         body: body ? JSON.stringify(body) : undefined,
         headers: {
@@ -84,7 +86,7 @@ export async function exchangeInstallationToken(
   }
   emitSecretMask(events, 'GH_TOKEN', result.token);
   const expiresAt = typeof result.expires_at === 'string' ? Date.parse(result.expires_at) : Number.NaN;
-  if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
+  if (!Number.isFinite(expiresAt) || expiresAt <= host.now()) {
     throw new GitHubIdentityError('The GitHub App API returned an invalid installation token expiry.');
   }
   return { installationId, value: result.token, expiresAt };

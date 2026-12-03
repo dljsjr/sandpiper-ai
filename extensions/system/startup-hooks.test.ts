@@ -1,411 +1,192 @@
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { EditableSpan, RenderedText } from '../../packages/core/src/prompt-template.js';
-import { registerBackgroundProcessLifecycleHooks } from './background-process-hooks.js';
+import type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
+import { expect, it, vi } from 'vitest';
+import {
+  createModelScript,
+  type ModelScript,
+  type ProcessOptions,
+  type Sandbox,
+} from '../../devtools/testing/session-harness.js';
+import { createTestHost } from '../../devtools/testing/test-host.js';
+import { testSandbox, testSession } from '../../devtools/testing/test-session.js';
+import type { RenderedText } from '../../packages/core/src/prompt-template.js';
+import type { StartupPromptDependencies } from '../../packages/core/src/startup-prompt.js';
 import { SANDPIPER_PROMPT_CONTRIBUTION_CHANNEL } from './prompt-contributions.js';
 import {
-  registerStartupPromptHooks as registerHooks,
   registerSessionContinuityHooks,
+  registerStartupPromptHooks,
   type StartupPromptHookOptions,
 } from './startup-hooks.js';
-import { createBackgroundLifecycleProcessManagerStub, createEventStub } from './test-helpers.js';
 
-const mockBuildSandpiperStartupPrompt = vi.hoisted(() => vi.fn());
+const dateEntry = 'sandpiper:session-start-date';
+const text = '<system_prompt>sandpiper</system_prompt>';
+const build = (result: RenderedText = { text, spans: [] }) =>
+  vi.fn<NonNullable<StartupPromptDependencies['buildSystemPrompt']>>(() => result);
 
-function registerStartupPromptHooks(
-  pi: Parameters<typeof registerHooks>[0],
-  options: Omit<StartupPromptHookOptions, 'setExitCode' | 'reporter'>,
+async function open(
+  box: Sandbox,
+  model: ModelScript,
+  options: Omit<ProcessOptions, 'extensions'> = {},
+  overrides: Partial<StartupPromptHookOptions> = {},
+  extra: ExtensionFactory[] = [],
 ) {
-  registerHooks(pi, { ...options, setExitCode: () => {}, reporter: { report: () => {} } });
+  const fake = createTestHost({ now: new Date(2026, 8, 9, 10).getTime() });
+  const buildSystemPrompt = build();
+  const proc = await testSession(box, model, {
+    ...options,
+    extensions: [
+      (pi) => {
+        registerStartupPromptHooks(pi, {
+          agentDir: box.agentDir,
+          host: fake.host,
+          promptChangeDiffDir: undefined,
+          reporter: { report: () => {} },
+          ...overrides,
+          startupPrompt: { buildSystemPrompt, ...overrides.startupPrompt },
+        });
+        registerSessionContinuityHooks(pi, fake.host.env);
+      },
+      ...extra,
+    ],
+  });
+  return { proc, fake, buildSystemPrompt };
 }
 
-type TestEventHandler = (...args: readonly unknown[]) => unknown;
-type TestBusHandler = (payload: unknown) => unknown;
-type TestCommand = {
-  readonly handler: (args: string, ctx: unknown) => unknown;
-};
+it('uses the sandbox project and agent settings to build the first prompt', async () => {
+  const box = await testSandbox();
+  const model = createModelScript({ text: 'done' });
+  const detectVersionControl = vi.fn(async () => ({ system: 'none' as const }));
+  const readUserProfile = vi.fn(() => 'profile');
+  const { proc, buildSystemPrompt } = await open(
+    box,
+    model,
+    {},
+    { startupPrompt: { detectVersionControl, readUserProfile } },
+  );
+  await proc.prompt('hello');
 
-function createStartupPromptHookStub(
-  flags: Record<string, boolean | string | undefined> = {},
-  initialEntries: readonly unknown[] = [],
-) {
-  const handlers = new Map<string, TestEventHandler>();
-  const commands = new Map<string, TestCommand>();
-  const busHandlers = new Map<string, Set<TestBusHandler>>();
-  const appendedEntries: Array<{ readonly customType: string; readonly data: unknown }> = [];
-  const sessionEntries: unknown[] = [...initialEntries];
-  const events = {
-    emit: vi.fn((channel: string, payload: unknown) => {
-      for (const handler of busHandlers.get(channel) ?? []) {
-        handler(payload);
-      }
+  expect(detectVersionControl.mock.calls).toMatchObject([[box.cwd, { run: expect.any(Function) }]]);
+  expect(readUserProfile.mock.calls).toMatchObject([[{ agentDir: box.agentDir }]]);
+  expect(buildSystemPrompt).toHaveBeenCalledWith(
+    expect.objectContaining({
+      userProfile: 'profile',
+      userProfilePath: join(box.agentDir, 'USER.md'),
+      versionControl: { system: 'none' },
     }),
-    on: vi.fn((channel: string, handler: TestBusHandler) => {
-      const handlersForChannel = busHandlers.get(channel) ?? new Set<TestBusHandler>();
-      handlersForChannel.add(handler);
-      busHandlers.set(channel, handlersForChannel);
-      return () => {
-        handlersForChannel.delete(handler);
-      };
-    }),
-  };
-
-  const pi = {
-    getFlag: ((name: string) => flags[name]) as Parameters<typeof registerStartupPromptHooks>[0]['getFlag'],
-    on: ((event: string, handler: TestEventHandler) => {
-      handlers.set(event, handler);
-    }) as Parameters<typeof registerStartupPromptHooks>[0]['on'],
-    registerCommand: ((name: string, command: TestCommand) => {
-      commands.set(name, command);
-    }) as Parameters<typeof registerStartupPromptHooks>[0]['registerCommand'],
-    registerFlag: vi.fn() as Parameters<typeof registerStartupPromptHooks>[0]['registerFlag'],
-    appendEntry: ((customType: string, data?: unknown) => {
-      appendedEntries.push({ customType, data });
-      sessionEntries.push({ type: 'custom', customType, data });
-    }) as Parameters<typeof registerStartupPromptHooks>[0]['appendEntry'],
-    events: events as Parameters<typeof registerStartupPromptHooks>[0]['events'],
-    getAllTools: (() => []) as Parameters<typeof registerStartupPromptHooks>[0]['getAllTools'],
-  } as Parameters<typeof registerStartupPromptHooks>[0];
-
-  return {
-    pi,
-    handlers,
-    commands,
-    events,
-    appendedEntries,
-    sessionEntries,
-  };
-}
-
-function rendered(text: string, spans: readonly EditableSpan[] = []): RenderedText {
-  return { text, spans };
-}
-
-function beforeAgentStartEvent(systemPromptOptions: Record<string, unknown> = {}) {
-  return { systemPrompt: 'base prompt', systemPromptOptions: { ...systemPromptOptions } };
-}
-
-function createPromptSessionContext(entries: readonly unknown[] = []) {
-  return {
-    cwd: '/repo',
-    sessionManager: {
-      getSessionId: () => 'session-1234',
-      getEntries: () => entries,
-      getBranch: () => entries,
-    },
-  };
-}
-
-vi.mock('../../packages/core/src/startup-prompt.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../packages/core/src/startup-prompt.js')>();
-  return {
-    ...actual,
-    buildSandpiperStartupPrompt: (...args: unknown[]) => mockBuildSandpiperStartupPrompt(...args),
-  };
+    expect.objectContaining({ cwd: box.cwd }),
+  );
+  expect(model.requests[0]?.systemPrompt).toContain(text);
 });
 
-describe('startup hooks', () => {
-  let agentDir: string;
-
-  beforeEach(() => {
-    agentDir = mkdtempSync(join(tmpdir(), 'sandpiper-startup-hooks-'));
-    mockBuildSandpiperStartupPrompt.mockImplementation((input: { agentDir?: string; cwd: string }) =>
-      rendered(
-        JSON.stringify({
-          agentDir: input.agentDir,
-          cwd: input.cwd,
-        }),
-      ),
-    );
-  });
-
-  afterEach(() => {
-    vi.restoreAllMocks();
-    rmSync(agentDir, { recursive: true, force: true });
-  });
-
-  it('builds startup prompt from agentDir and cwd on before_agent_start', async () => {
-    const { pi, handlers, sessionEntries } = createStartupPromptHookStub();
-    registerStartupPromptHooks(pi, { agentDir, promptChangeDiffDir: undefined });
-
-    const handler = handlers.get('before_agent_start');
-    if (!handler) {
-      throw new Error('before_agent_start handler not registered');
-    }
-
-    const event = beforeAgentStartEvent();
-    const result = await handler(event, createPromptSessionContext(sessionEntries));
-
-    expect(result).toBeUndefined();
-    expect(event.systemPromptOptions.customPrompt).toContain(`"agentDir":${JSON.stringify(agentDir)}`);
-    expect(event.systemPromptOptions.customPrompt).toContain('"cwd":"/repo"');
-  });
-
-  it('aborts before Pi can send a request when prompt construction throws', async () => {
-    const abort = vi.fn();
-    const { pi, handlers, sessionEntries } = createStartupPromptHookStub();
-    registerStartupPromptHooks(pi, { agentDir, promptChangeDiffDir: undefined });
-    mockBuildSandpiperStartupPrompt.mockImplementationOnce(() => {
-      throw new Error('could not render the prompt');
-    });
-
-    const ctx = { ...createPromptSessionContext(sessionEntries), abort };
-    await expect(handlers.get('before_agent_start')?.(beforeAgentStartEvent(), ctx)).rejects.toThrow(
-      'could not render the prompt',
-    );
-    expect(abort).toHaveBeenCalledOnce();
-  });
-
-  it('persists one local session start date and reuses it across later turns', async () => {
-    vi.useFakeTimers();
-    try {
-      vi.setSystemTime(new Date(2026, 8, 9, 10, 0, 0));
-      const { pi, handlers, appendedEntries, sessionEntries } = createStartupPromptHookStub();
-      registerStartupPromptHooks(pi, { agentDir, promptChangeDiffDir: undefined });
-      const sessionContext = createPromptSessionContext(sessionEntries);
-
-      await handlers.get('session_start')?.({ reason: 'startup' }, sessionContext);
-      const beforeAgentStart = handlers.get('before_agent_start');
-      await beforeAgentStart?.({ systemPrompt: 'base prompt', systemPromptOptions: {} }, sessionContext);
-      expect(appendedEntries).toEqual([
-        {
-          customType: 'sandpiper:session-start-date',
-          data: { version: 1, date: '2026-09-09' },
+it('aborts the turn before a model request and sets a print exit status when construction fails', async () => {
+  const model = createModelScript();
+  const cause = new Error('fixture render failure');
+  const { proc, fake } = await open(
+    await testSandbox(),
+    model,
+    {},
+    {
+      startupPrompt: {
+        buildSystemPrompt: () => {
+          throw cause;
         },
-      ]);
-
-      vi.setSystemTime(new Date(2026, 8, 10, 10, 0, 0));
-      await beforeAgentStart?.({ systemPrompt: 'base prompt', systemPromptOptions: {} }, sessionContext);
-
-      expect(mockBuildSandpiperStartupPrompt).toHaveBeenNthCalledWith(
-        1,
-        expect.objectContaining({ sessionStartDate: '2026-09-09' }),
-      );
-      expect(mockBuildSandpiperStartupPrompt).toHaveBeenNthCalledWith(
-        2,
-        expect.objectContaining({ sessionStartDate: '2026-09-09' }),
-      );
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('restores the persisted session start date after process restart', async () => {
-    const { pi, handlers, appendedEntries, sessionEntries } = createStartupPromptHookStub({}, [
-      {
-        type: 'custom',
-        customType: 'sandpiper:session-start-date',
-        data: { version: 1, date: '2026-09-08' },
       },
-    ]);
-    registerStartupPromptHooks(pi, { agentDir, promptChangeDiffDir: undefined });
-    const sessionContext = createPromptSessionContext(sessionEntries);
+    },
+  );
+  await expect(proc.prompt('do not send')).rejects.toMatchObject({ cause: { event: 'before_agent_start' } });
+  expect(fake.exitCode).toBe(1);
+  expect(model.requests).toEqual([]);
+});
 
-    await handlers.get('session_start')?.({ reason: 'resume' }, sessionContext);
-    await handlers.get('before_agent_start')?.(
-      { systemPrompt: 'base prompt', systemPromptOptions: {} },
-      sessionContext,
-    );
-
-    expect(appendedEntries).toEqual([]);
-    expect(mockBuildSandpiperStartupPrompt).toHaveBeenCalledWith(
-      expect.objectContaining({ sessionStartDate: '2026-09-08' }),
-    );
+it('persists the first local start date and session paths across turns and resumes', async () => {
+  const box = await testSandbox();
+  const model = createModelScript({ text: 'first' }, { text: 'second' }, { text: 'resumed' });
+  const first = await open(box, model, { session: 'new-file' });
+  await first.proc.prompt('hello');
+  first.fake.setTime(new Date(2026, 8, 10, 10).getTime());
+  await first.proc.prompt('again');
+  const file = first.proc.sessionFile();
+  if (!file) throw new Error('Session not saved');
+  expect(first.fake.host.env).toEqual({
+    SANDPIPER_SESSION_ID: first.proc.session.sessionManager.getSessionId(),
+    SANDPIPER_SESSION_FILE: file,
   });
+  await first.proc.dispose();
+  const nextHost = createTestHost({ now: new Date(2026, 8, 11, 10).getTime() });
+  const next = await open(box, model, { session: { open: file } }, { host: nextHost.host });
+  await next.proc.prompt('resume');
+  expect(
+    next.proc.entries().filter((entry) => entry.type === 'custom' && entry.customType === dateEntry),
+  ).toMatchObject([{ data: { version: 1, date: '2026-09-09' } }]);
+  expect(
+    [...first.buildSystemPrompt.mock.calls, ...next.buildSystemPrompt.mock.calls].map(
+      ([input]) => input.sessionStartDate,
+    ),
+  ).toEqual(Array(3).fill('2026-09-09'));
+});
 
-  // Guardrail: the prompt-contribution channel is a PUBLIC extension API (external consumers like
-  // pi-yaams's memory bootstrap inject through it). These tests fail loudly if the channel wiring is
-  // removed again — the exact regression eff4bda53 introduced when the collector was swept up as
-  // "dead code" (no *internal* emitters) and no test guarded it.
-  it('appends prompt contributions registered on the contribution channel (first-turn only)', async () => {
-    mockBuildSandpiperStartupPrompt.mockReturnValueOnce(rendered('<system_prompt>sandpiper</system_prompt>'));
+it('collects public startup contributions once, deduplicates ids and orders phases', async () => {
+  const model = createModelScript({ text: 'first' }, { text: 'second' });
+  const getContent = vi.fn(() => '<memory>recent facts</memory>');
+  const { proc } = await open(await testSandbox(), model, {}, {}, [
+    (pi) => {
+      pi.on('session_start', () => {
+        pi.events.emit(SANDPIPER_PROMPT_CONTRIBUTION_CHANNEL, {
+          id: 'header',
+          phase: 'prepend',
+          getContent: () => '<header/>',
+        });
+        pi.events.emit(SANDPIPER_PROMPT_CONTRIBUTION_CHANNEL, {
+          id: 'header',
+          phase: 'prepend',
+          getContent: () => '<duplicate/>',
+        });
+        pi.events.emit(SANDPIPER_PROMPT_CONTRIBUTION_CHANNEL, { id: 'yaams-memory-bootstrap', getContent });
+      });
+    },
+  ]);
+  await proc.prompt('first');
+  await proc.prompt('second');
+  expect(getContent).toHaveBeenCalledOnce();
+  expect(model.requests).toHaveLength(2);
+  for (const request of model.requests)
+    expect(request.systemPrompt.startsWith(`<header/>\n\n${text}\n\n<memory>recent facts</memory>`)).toBe(true);
+});
 
-    const { pi, handlers, events, sessionEntries } = createStartupPromptHookStub();
-    registerStartupPromptHooks(pi, { agentDir, promptChangeDiffDir: undefined });
-    const sessionContext = createPromptSessionContext(sessionEntries);
-
-    const onStart = handlers.get('session_start');
-    const beforeAgentStart = handlers.get('before_agent_start');
-    if (!onStart || !beforeAgentStart) {
-      throw new Error('startup prompt lifecycle hooks not registered');
-    }
-
-    await onStart({ reason: 'startup' }, sessionContext);
-    events.emit(SANDPIPER_PROMPT_CONTRIBUTION_CHANNEL, {
-      id: 'yaams-memory-bootstrap',
-      getContent: () => '<memory source="yaams">recent facts</memory>',
-    });
-
-    const event = beforeAgentStartEvent();
-    await beforeAgentStart(event, sessionContext);
-
-    expect(event.systemPromptOptions.customPrompt).toBe(
-      '<system_prompt>sandpiper</system_prompt>\n\n<memory source="yaams">recent facts</memory>',
-    );
-  });
-
-  it('renders the contributed prompt from an extension command without starting an agent turn', async () => {
-    mockBuildSandpiperStartupPrompt.mockReturnValueOnce(rendered('<system_prompt>sandpiper</system_prompt>'));
-
-    const onPrompt = vi.fn();
-    const { pi, handlers, commands, events, sessionEntries } = createStartupPromptHookStub();
-    registerStartupPromptHooks(pi, {
-      agentDir,
-      promptChangeDiffDir: undefined,
-      diagnosticCommand: {
-        commandName: '__sandpiper-system-prompt',
-        onPrompt,
+it('runs the diagnostic command without a model request and maps spans past prepended contributions', async () => {
+  const model = createModelScript({ text: 'done' });
+  const onPrompt = vi.fn();
+  const onPreamble = vi.fn();
+  const span = { start: 15, end: 24, path: '/fixture/template.md', sourceStart: 0, sourceEnd: 9 };
+  const parts = [{ content: 'appended', path: '/fixture/append.md' }];
+  const buildSystemPrompt = build({ text, spans: [span] });
+  const { proc } = await open(
+    await testSandbox(),
+    model,
+    {},
+    {
+      startupPrompt: { buildSystemPrompt },
+      diagnosticCommand: { commandName: 'diagnose', onPrompt, onPreamble, appendSystemPromptParts: () => parts },
+    },
+    [
+      (pi) => {
+        pi.on('session_start', () => {
+          pi.events.emit(SANDPIPER_PROMPT_CONTRIBUTION_CHANNEL, {
+            id: 'header',
+            phase: 'prepend',
+            getContent: () => '<header/>',
+          });
+        });
       },
-    });
-
-    const sessionContext = createPromptSessionContext(sessionEntries);
-    await handlers.get('session_start')?.({ reason: 'startup' }, sessionContext);
-    events.emit(SANDPIPER_PROMPT_CONTRIBUTION_CHANNEL, {
-      id: 'diagnostic-contribution',
-      getContent: () => '<diagnostic>included</diagnostic>',
-    });
-
-    const command = commands.get('__sandpiper-system-prompt');
-    if (!command) {
-      throw new Error('system prompt diagnostic command not registered');
-    }
-
-    await command.handler('', {
-      ...sessionContext,
-      getSystemPrompt: () => 'base prompt',
-      getSystemPromptOptions: () => ({ cwd: '/repo' }),
-    });
-
-    expect(onPrompt).toHaveBeenCalledWith(
-      '<system_prompt>sandpiper</system_prompt>\n\n<diagnostic>included</diagnostic>',
-      { identity: undefined },
-    );
+    ],
+  );
+  await proc.command('diagnose');
+  expect(onPrompt).toHaveBeenCalledExactlyOnceWith(`<header/>\n\n${text}`, { identity: undefined });
+  expect(model.requests).toEqual([]);
+  await proc.prompt('send');
+  expect(onPreamble).toHaveBeenCalledExactlyOnceWith({
+    text: `<header/>\n\n${text}`,
+    spans: [{ ...span, start: 26, end: 35 }],
   });
-
-  it('hands the diagnostic the preamble with its spans shifted past prepended contributions', async () => {
-    const span: EditableSpan = { start: 15, end: 24, path: '/t.md', sourceStart: 0, sourceEnd: 9 };
-    mockBuildSandpiperStartupPrompt.mockReturnValueOnce(rendered('<system_prompt>sandpiper</system_prompt>', [span]));
-
-    const onPreamble = vi.fn();
-    const { pi, handlers, events, sessionEntries } = createStartupPromptHookStub();
-    registerStartupPromptHooks(pi, {
-      agentDir,
-      promptChangeDiffDir: undefined,
-      diagnosticCommand: {
-        commandName: '__sandpiper-system-prompt',
-        onPrompt: vi.fn(),
-        onPreamble,
-      },
-    });
-    const sessionContext = createPromptSessionContext(sessionEntries);
-
-    await handlers.get('session_start')?.({ reason: 'startup' }, sessionContext);
-    events.emit(SANDPIPER_PROMPT_CONTRIBUTION_CHANNEL, {
-      id: 'header',
-      phase: 'prepend',
-      getContent: () => '<header/>',
-    });
-    const event = beforeAgentStartEvent();
-    await handlers.get('before_agent_start')?.(event, sessionContext);
-
-    expect(onPreamble).toHaveBeenCalledWith(
-      rendered('<header/>\n\n<system_prompt>sandpiper</system_prompt>', [{ ...span, start: 26, end: 35 }]),
-    );
-    expect(event.systemPromptOptions.customPrompt).toBe('<header/>\n\n<system_prompt>sandpiper</system_prompt>');
-  });
-
-  it("passes the diagnostic's appended prompt parts into prompt construction", async () => {
-    const parts = [{ content: 'appended', path: '/append.md' }];
-    const { pi, handlers, sessionEntries } = createStartupPromptHookStub();
-    registerStartupPromptHooks(pi, {
-      agentDir,
-      promptChangeDiffDir: undefined,
-      diagnosticCommand: {
-        commandName: '__sandpiper-system-prompt',
-        onPrompt: vi.fn(),
-        appendSystemPromptParts: () => parts,
-      },
-    });
-
-    await handlers.get('before_agent_start')?.(beforeAgentStartEvent(), createPromptSessionContext(sessionEntries));
-
-    expect(mockBuildSandpiperStartupPrompt).toHaveBeenCalledWith(
-      expect.objectContaining({ appendSystemPromptParts: parts }),
-    );
-  });
-
-  it('dedupes prompt contributions by id and preserves prepend/append phases', async () => {
-    mockBuildSandpiperStartupPrompt.mockReturnValueOnce(rendered('<system_prompt>sandpiper</system_prompt>'));
-
-    const { pi, handlers, events, sessionEntries } = createStartupPromptHookStub();
-    registerStartupPromptHooks(pi, { agentDir, promptChangeDiffDir: undefined });
-    const sessionContext = createPromptSessionContext(sessionEntries);
-
-    await handlers.get('session_start')?.({ reason: 'startup' }, sessionContext);
-    events.emit(SANDPIPER_PROMPT_CONTRIBUTION_CHANNEL, {
-      id: 'header',
-      phase: 'prepend',
-      getContent: () => '<header>first</header>',
-    });
-    events.emit(SANDPIPER_PROMPT_CONTRIBUTION_CHANNEL, {
-      id: 'header',
-      phase: 'prepend',
-      getContent: () => '<header>duplicate</header>',
-    });
-    events.emit(SANDPIPER_PROMPT_CONTRIBUTION_CHANNEL, {
-      id: 'footer',
-      phase: 'append',
-      getContent: () => '<footer>tail</footer>',
-    });
-
-    const event = beforeAgentStartEvent();
-    await handlers.get('before_agent_start')?.(event, sessionContext);
-
-    expect(event.systemPromptOptions.customPrompt).toBe(
-      '<header>first</header>\n\n<system_prompt>sandpiper</system_prompt>\n\n<footer>tail</footer>',
-    );
-  });
-
-  it('sets session env vars on session_start', async () => {
-    const env: NodeJS.ProcessEnv = {};
-    const { pi, handlers } = createEventStub();
-
-    registerSessionContinuityHooks(pi as Parameters<typeof registerSessionContinuityHooks>[0], env);
-
-    const onStart = handlers.get('session_start');
-    if (!onStart) {
-      throw new Error('session_start handler not registered');
-    }
-
-    const getSessionFile = vi.fn(() => '/tmp/session.jsonl');
-    const getSessionId = vi.fn(() => 'session-1234');
-    const sessionCtx = { sessionManager: { getSessionFile, getSessionId } };
-
-    await onStart({ reason: 'startup' }, sessionCtx);
-
-    expect(env).toEqual({ SANDPIPER_SESSION_ID: 'session-1234', SANDPIPER_SESSION_FILE: '/tmp/session.jsonl' });
-  });
-
-  it('kills all background processes on shutdown without registering completion context hooks', async () => {
-    const { pi, handlers } = createEventStub();
-    const killAll = vi.fn();
-    const processManager = createBackgroundLifecycleProcessManagerStub({ killAll });
-
-    registerBackgroundProcessLifecycleHooks(
-      pi as Parameters<typeof registerBackgroundProcessLifecycleHooks>[0],
-      processManager as Parameters<typeof registerBackgroundProcessLifecycleHooks>[1],
-    );
-
-    const onShutdown = handlers.get('session_shutdown');
-    if (!onShutdown) {
-      throw new Error('background process lifecycle hook not registered');
-    }
-
-    expect(handlers.has('context')).toBe(false);
-
-    await onShutdown({}, {});
-    expect(killAll).toHaveBeenCalled();
-  });
+  expect(buildSystemPrompt.mock.calls.map(([input]) => input.appendSystemPromptParts)).toEqual([parts, parts]);
 });

@@ -46,7 +46,6 @@
         "packages/**/*.ts",
         "extensions/**/*.ts",
         "!**/*.test.ts",
-        "!**/test-helpers.ts",
         "!**/test-output-buffer.ts"
       ],
       "linter": {
@@ -154,7 +153,6 @@
         "packages/**/*.ts",
         "extensions/**/*.ts",
         "!**/*.test.ts",
-        "!**/test-helpers.ts",
         "!**/test-output-buffer.ts",
         "!extensions/chorus.ts",
         "!extensions/chorus/chorus-runtime.ts",
@@ -175,22 +173,12 @@
         "**/*.test.ts",
         "!**/*.contract.test.ts",
         "!**/*.e2e.test.ts",
-        "!**/test-helpers.ts",
         "!**/test-output-buffer.ts"
       ],
       "plugins": ["./devtools/lint/no-global-this-process.grit"]
     },
     {
-      "includes": [
-        "**/*.test.ts",
-        "!extensions/github/index.test.ts",
-        "!extensions/system/startup-hooks.test.ts",
-        "!extensions/system/startup-prompt-cache.test.ts",
-        "!extensions/web-search/src/adapter-selection.test.ts",
-        "!extensions/web-search/src/index.test.ts",
-        "!extensions/web-search/src/project-trust.test.ts",
-        "!packages/cli/sandpiper_resources.test.ts"
-      ],
+      "includes": ["**/*.test.ts"],
       "plugins": ["./devtools/lint/no-module-replacement.grit"]
     },
     {
@@ -212,76 +200,9 @@
     },
     {
       "includes": [
-        "extensions/web-fetch/src/render.ts",
-        "packages/cli/prompt_editor/diagnostic.ts",
-        "packages/core/src/version-control.ts"
-      ],
-      "linter": {
-        "rules": {
-          "style": {
-            "noRestrictedImports": {
-              "level": "error",
-              "options": {
-                "paths": {
-                  "node:process": "Production code reaches the process through the Host port.",
-                  "process": "Production code reaches the process through the Host port.",
-                  "node:os": {
-                    "allowImportNames": ["constants"],
-                    "message": "Production code gets the home and temporary directories from the Host."
-                  },
-                  "os": {
-                    "allowImportNames": ["constants"],
-                    "message": "Production code gets the home and temporary directories from the Host."
-                  },
-                  "@earendil-works/pi-coding-agent": {
-                    "importNames": ["getAgentDir"],
-                    "message": "The composition root resolves the agent directory once and passes it on."
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "includes": ["extensions/onepassword/backend.ts"],
-      "linter": {
-        "rules": {
-          "style": {
-            "noRestrictedImports": {
-              "level": "error",
-              "options": {
-                "paths": {
-                  "node:process": "Production code reaches the process through the Host port.",
-                  "process": "Production code reaches the process through the Host port.",
-                  "@earendil-works/pi-coding-agent": {
-                    "importNames": ["getAgentDir"],
-                    "message": "The composition root resolves the agent directory once and passes it on."
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "includes": [
         "extensions/chorus.ts",
-        "extensions/github/identity.ts",
-        "extensions/github/index.ts",
-        "extensions/onepassword/startup.ts",
-        "extensions/tattler/index.ts",
-        "extensions/tattler/tattler-identity.ts",
-        "extensions/web-fetch/src/renderer-extensions.ts",
-        "extensions/web-search/src/adapter-selection.ts",
-        "packages/cli/onepassword_bootstrap.ts",
         "packages/cli/sandpiper_standalone.ts",
-        "packages/cli/sandpiper_system_prompt.ts",
-        "packages/cli/standalone_bootstrap.ts",
-        "packages/core/src/startup-prompt.ts",
-        "packages/core/src/system-prompt.ts"
+        "packages/cli/sandpiper_system_prompt.ts"
       ],
       "linter": {
         "rules": {
@@ -299,129 +220,7 @@
       }
     },
     {
-      "includes": [
-        "extensions/github/jj.ts",
-        "extensions/web-search/src/config-resolver.ts",
-        "packages/cli/prompt_editor/page_assets.ts",
-        "packages/cli/prompt_editor/session.ts",
-        "packages/core/src/process-manager.ts"
-      ],
-      "linter": {
-        "rules": {
-          "style": {
-            "noRestrictedGlobals": {
-              "level": "error",
-              "options": {
-                "deniedGlobals": {
-                  "Bun": "Production code runs on Node and Bun, so it does not use Bun APIs."
-                }
-              }
-            },
-            "noRestrictedImports": {
-              "level": "error",
-              "options": {
-                "paths": {
-                  "node:process": "Production code reaches the process through the Host port.",
-                  "process": "Production code reaches the process through the Host port.",
-                  "node:os": {
-                    "allowImportNames": ["constants"],
-                    "message": "Production code gets the home and temporary directories from the Host."
-                  },
-                  "os": {
-                    "allowImportNames": ["constants"],
-                    "message": "Production code gets the home and temporary directories from the Host."
-                  },
-                  "@earendil-works/pi-coding-agent": {
-                    "importNames": ["getAgentDir"],
-                    "message": "The composition root resolves the agent directory once and passes it on."
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "includes": [
-        "extensions/github/vcs.ts",
-        "extensions/tattler/tattler-runtime-dir.ts"
-      ],
-      "linter": {
-        "rules": {
-          "style": {
-            "noRestrictedGlobals": {
-              "level": "error",
-              "options": {
-                "deniedGlobals": {
-                  "Bun": "Production code runs on Node and Bun, so it does not use Bun APIs."
-                }
-              }
-            },
-            "noRestrictedImports": {
-              "level": "error",
-              "options": {
-                "paths": {
-                  "node:child_process": "Production code starts processes through Host.run or Host.spawn.",
-                  "child_process": "Production code starts processes through Host.run or Host.spawn.",
-                  "node:process": "Production code reaches the process through the Host port.",
-                  "process": "Production code reaches the process through the Host port.",
-                  "@earendil-works/pi-coding-agent": {
-                    "importNames": ["getAgentDir"],
-                    "message": "The composition root resolves the agent directory once and passes it on."
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "includes": ["packages/cli/prompt_editor/command.ts"],
-      "linter": {
-        "rules": {
-          "style": {
-            "noRestrictedGlobals": {
-              "level": "error",
-              "options": {
-                "deniedGlobals": {
-                  "Bun": "Production code runs on Node and Bun, so it does not use Bun APIs."
-                }
-              }
-            },
-            "noRestrictedImports": {
-              "level": "error",
-              "options": {
-                "paths": {
-                  "node:child_process": "Production code starts processes through Host.run or Host.spawn.",
-                  "child_process": "Production code starts processes through Host.run or Host.spawn.",
-                  "node:process": "Production code reaches the process through the Host port.",
-                  "process": "Production code reaches the process through the Host port.",
-                  "node:os": {
-                    "allowImportNames": ["constants"],
-                    "message": "Production code gets the home and temporary directories from the Host."
-                  },
-                  "os": {
-                    "allowImportNames": ["constants"],
-                    "message": "Production code gets the home and temporary directories from the Host."
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "includes": [
-        "devtools/e2e/harness.test.ts",
-        "extensions/onepassword/backend.test.ts",
-        "extensions/tattler/index.test.ts",
-        "extensions/web-search/src/adapter-selection.test.ts",
-        "extensions/web-search/src/project-trust.test.ts",
-        "packages/cli/prompt_editor/diagnostic.test.ts"
-      ],
+      "includes": ["devtools/e2e/harness.test.ts"],
       "linter": {
         "rules": {
           "style": {
@@ -439,10 +238,7 @@
     },
     {
       "includes": [
-        "extensions/github/index.test.ts",
-        "extensions/tattler/tattler-identity.test.ts",
         "packages/cli/onepassword_bootstrap.test.ts",
-        "packages/cli/prompt_editor/page_assets.test.ts",
         "packages/cli/standalone_bootstrap.test.ts",
         "packages/cli/system_prompt_diagnostic.test.ts"
       ],

@@ -1,77 +1,55 @@
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { clearLlmsTxtProbeCache, declaredLlmsTxt, discoverLlmsTxt, llmsTxtCandidates } from './llms-txt.js';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { createFetchFixture } from '../../../devtools/testing/test-host.js';
+import { createLlmsTxtDiscovery, declaredLlmsTxt, llmsTxtCandidates } from './llms-txt.js';
 
 type Mode = 'found' | 'found-as-markdown' | 'html-page' | 'untyped' | 'method-not-allowed' | 'server-error';
 
-let server: Server;
-let baseUrl: string;
-/** How the server answers each llms.txt path. Unlisted paths are 404. */
+const baseUrl = 'https://llms.test';
 let files: Map<string, Mode>;
-let headCounts: Map<string, number>;
-let getCount = 0;
-/** When set, HEAD responses wait until this many HEAD requests are in flight. */
-let holdUntilConcurrent = 0;
-let held: (() => void)[] = [];
+let holdUntilConcurrent: number;
+let held: (() => void)[];
+let discoverLlmsTxt: ReturnType<typeof createLlmsTxtDiscovery>;
+let requests: Request[];
+let offline: boolean;
 
-function respond(res: ServerResponse, mode: Mode | undefined): void {
-  if (mode === 'found') {
-    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
-  } else if (mode === 'found-as-markdown') {
-    res.writeHead(200, { 'Content-Type': 'text/markdown' });
-  } else if (mode === 'html-page') {
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-  } else if (mode === 'untyped') {
-    res.writeHead(204);
-  } else if (mode === 'method-not-allowed') {
-    res.writeHead(405, { Allow: 'GET' });
-  } else if (mode === 'server-error') {
-    res.writeHead(500);
-  } else {
-    res.writeHead(404);
-  }
-  res.end();
-}
-
-function handler(req: IncomingMessage, res: ServerResponse) {
-  const path = req.url ?? '/';
-  if (req.method === 'GET') getCount += 1;
-  if (req.method === 'HEAD') headCounts.set(path, (headCounts.get(path) ?? 0) + 1);
-
-  const send = () => respond(res, files.get(path));
-  if (holdUntilConcurrent === 0) return send();
-
-  held.push(send);
-  if (held.length >= holdUntilConcurrent) {
-    for (const release of held) release();
-    held = [];
+function respond(mode: Mode | undefined): Response {
+  switch (mode) {
+    case 'found':
+      return new Response(null, { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+    case 'found-as-markdown':
+      return new Response(null, { headers: { 'Content-Type': 'text/markdown' } });
+    case 'html-page':
+      return new Response(null, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+    case 'untyped':
+      return new Response(null, { status: 204 });
+    case 'method-not-allowed':
+      return new Response(null, { status: 405, headers: { Allow: 'GET' } });
+    case 'server-error':
+      return new Response(null, { status: 500 });
+    case undefined:
+      return new Response(null, { status: 404 });
   }
 }
-
-beforeAll(async () => {
-  server = createServer(handler);
-  await new Promise<void>((resolve) => {
-    server.listen(0, '127.0.0.1', () => resolve());
-  });
-  const addr = server.address();
-  if (typeof addr === 'object' && addr) {
-    baseUrl = `http://127.0.0.1:${addr.port}`;
-  }
-});
-
-afterAll(async () => {
-  await new Promise<void>((resolve) => {
-    server.close(() => resolve());
-  });
-});
 
 beforeEach(() => {
   files = new Map([['/llms.txt', 'found']]);
-  headCounts = new Map();
-  getCount = 0;
   holdUntilConcurrent = 0;
   held = [];
-  clearLlmsTxtProbeCache();
+  offline = false;
+  const fixture = createFetchFixture((request) => {
+    if (offline) throw new Error('fixture offline');
+    const mode = files.get(new URL(request.url).pathname);
+    if (holdUntilConcurrent === 0) return respond(mode);
+
+    return new Promise((resolve) => {
+      held.push(() => resolve(respond(mode)));
+      if (held.length >= holdUntilConcurrent) {
+        for (const release of held.splice(0)) release();
+      }
+    });
+  });
+  requests = fixture.requests;
+  discoverLlmsTxt = createLlmsTxtDiscovery({ ...fixture, now: () => 0 }, 50);
 });
 
 describe('llmsTxtCandidates', () => {
@@ -112,7 +90,7 @@ describe('discoverLlmsTxt', () => {
       statusCode: 200,
       url: `${baseUrl}/llms.txt`,
     });
-    expect(getCount).toBe(0);
+    expect(requests.every(({ method }) => method === 'HEAD')).toBe(true);
   });
 
   it('accepts an answer served as Markdown', async () => {
@@ -170,14 +148,18 @@ describe('discoverLlmsTxt', () => {
     await discoverLlmsTxt(`${baseUrl}/docs/b.html`);
     await discoverLlmsTxt(`${baseUrl}/api/c.html`);
 
-    expect(Object.fromEntries(headCounts)).toEqual({ '/llms.txt': 1, '/docs/llms.txt': 1, '/api/llms.txt': 1 });
+    expect(requests.map(({ url }) => new URL(url).pathname).sort()).toEqual([
+      '/api/llms.txt',
+      '/docs/llms.txt',
+      '/llms.txt',
+    ]);
   });
 
   it('probes the locations at the same time', async () => {
     files.set('/a/b/llms.txt', 'found');
     holdUntilConcurrent = 3;
 
-    const result = await discoverLlmsTxt(`${baseUrl}/a/b/page`, { timeoutMs: 1_000 });
+    const result = await discoverLlmsTxt(`${baseUrl}/a/b/page`);
 
     expect(result).toMatchObject({ status: 'found', url: `${baseUrl}/a/b/llms.txt` });
   });
@@ -194,7 +176,7 @@ describe('discoverLlmsTxt', () => {
       statusCode: 404,
       url: `${baseUrl}/llms.txt`,
     });
-    expect(getCount).toBe(0);
+    expect(requests.every(({ method }) => method === 'HEAD')).toBe(true);
   });
 
   it('reports unknown on 405 without falling back to GET', async () => {
@@ -211,18 +193,20 @@ describe('discoverLlmsTxt', () => {
       allow: 'GET',
       url: `${baseUrl}/llms.txt`,
     });
-    expect(getCount).toBe(0);
+    expect(requests.every(({ method }) => method === 'HEAD')).toBe(true);
   });
 
   it('reports unknown instead of throwing when the probe fails, and does not retry', async () => {
-    const result = await discoverLlmsTxt('http://127.0.0.1:1/docs/page', { timeoutMs: 50 });
-    const again = await discoverLlmsTxt('http://127.0.0.1:1/docs/page', { timeoutMs: 50 });
+    offline = true;
+    const result = await discoverLlmsTxt(`${baseUrl}/docs/page`);
+    const again = await discoverLlmsTxt(`${baseUrl}/docs/page`);
 
     expect(result.checked).toBe(true);
     expect(result.exists).toBeNull();
     expect(result.status).toBe('unknown');
     expect(result.reason).toBeDefined();
     expect(again).toBe(result);
+    expect(requests).toHaveLength(2);
   });
 
   it('reports unknown for unexpected non-404 failures', async () => {
@@ -243,7 +227,7 @@ describe('discoverLlmsTxt', () => {
 describe('declaredLlmsTxt', () => {
   it('reports a file the page declared as found without a request', () => {
     expect(
-      declaredLlmsTxt('https://example.com/docs/llms.txt', { now: () => new Date('2026-11-11T00:00:00Z') }),
+      declaredLlmsTxt('https://example.com/docs/llms.txt', { now: () => Date.parse('2026-11-11T00:00:00Z') }),
     ).toEqual({
       checked: false,
       exists: true,

@@ -2,6 +2,7 @@ import type { ExtensionFactory, InlineExtension } from '@earendil-works/pi-codin
 import autotoonExtension from '../../extensions/autotoon/autotoon.js';
 import { createGitHubExtension } from '../../extensions/github/index.js';
 import { createOnePasswordExtension } from '../../extensions/onepassword/index.js';
+import type { OnePasswordStartup } from '../../extensions/onepassword/startup.js';
 import {
   createBackgroundProcessExtension,
   createClockExtension,
@@ -11,66 +12,82 @@ import {
   createTurnControlExtension,
   type SandpiperIdentityExtensionOptions,
 } from '../../extensions/system/extension-factories.js';
+import type { SkillLoadingToolOperations } from '../../extensions/system/skill-loading-tool.js';
 import { type CredentialPromptSources, createIdentityProcessState } from '../../extensions/system/startup-hooks.js';
-import tattlerExtension from '../../extensions/tattler/index.js';
-import webFetchExtension from '../../extensions/web-fetch/src/index.js';
+import { createTattlerExtension } from '../../extensions/tattler/index.js';
+import type { TattlerTransport } from '../../extensions/tattler/tattler-ipc.js';
+import webFetchExtension, { type WebFetchExtensionDependencies } from '../../extensions/web-fetch/src/index.js';
+import { createFetchPipeline } from '../../extensions/web-fetch/src/pipeline.js';
 import {
-  lightpandaRendererExtension,
-  obscuraRendererExtension,
+  createLightpandaExtension,
+  createObscuraExtension,
 } from '../../extensions/web-fetch/src/renderer-extensions.js';
-import webSearchExtension from '../../extensions/web-search/src/index.js';
+import { createSearchAdapterSelector } from '../../extensions/web-search/src/adapter-selection.js';
+import webSearchExtension, { type WebSearchExtensionDependencies } from '../../extensions/web-search/src/index.js';
+import type { Host } from '../core/src/host.js';
 
 function inlineExtension(name: string, factory: ExtensionFactory): InlineExtension {
   return { name, factory };
 }
 
 export interface NeutralCapabilityExtensionOptions {
+  readonly host: Host;
   readonly agentDir: string;
+  readonly onePassword: OnePasswordStartup;
   readonly diagnostic?: boolean;
   readonly tattlerRuntimeDir: string | undefined;
   readonly credentialPromptSources?: CredentialPromptSources;
+  readonly skillLoading?: SkillLoadingToolOperations;
+  readonly tattlerTransport?: TattlerTransport;
+  readonly webFetch?: Omit<WebFetchExtensionDependencies, 'host'>;
+  readonly webSearch?: Omit<WebSearchExtensionDependencies, 'host' | 'agentDir'>;
 }
 
 export function createNeutralCapabilityExtensionFactories(
   options: NeutralCapabilityExtensionOptions,
 ): readonly InlineExtension[] {
-  const { tattlerRuntimeDir } = options;
+  const { host, agentDir, onePassword, tattlerRuntimeDir, webFetch, webSearch } = options;
+  const fetchAndExtract = webFetch?.fetchAndExtract ?? createFetchPipeline(host);
+  const selectAdapter = webSearch?.selectAdapter ?? createSearchAdapterSelector(host);
   const factories = [
-    inlineExtension('onepassword', createOnePasswordExtension(options)),
+    inlineExtension('onepassword', createOnePasswordExtension(options, onePassword)),
     inlineExtension('github', createGitHubExtension(options)),
-    inlineExtension('skill-loading', createSkillLoadingExtension(options.agentDir)),
+    inlineExtension('skill-loading', createSkillLoadingExtension(agentDir, options.skillLoading)),
     inlineExtension('turn-control', createTurnControlExtension()),
     inlineExtension('context-management', createContextManagementExtension()),
     inlineExtension('clock', createClockExtension()),
-    inlineExtension('background-process', createBackgroundProcessExtension()),
-    inlineExtension('web-fetch', webFetchExtension),
-    inlineExtension('web-fetch-lightpanda', lightpandaRendererExtension),
-    inlineExtension('web-fetch-obscura', obscuraRendererExtension),
-    inlineExtension('web-search', (pi) => webSearchExtension(pi, { agentDir: options.agentDir })),
+    inlineExtension('background-process', createBackgroundProcessExtension({ host })),
+    inlineExtension('web-fetch', (pi) => webFetchExtension(pi, { ...webFetch, host, fetchAndExtract })),
+    inlineExtension('web-fetch-lightpanda', createLightpandaExtension(host.env)),
+    inlineExtension('web-fetch-obscura', createObscuraExtension(host.env)),
+    inlineExtension('web-search', (pi) => webSearchExtension(pi, { ...webSearch, host, agentDir, selectAdapter })),
     inlineExtension('autotoon', autotoonExtension),
   ];
   if (tattlerRuntimeDir !== undefined) {
-    factories.push(inlineExtension('tattler', (pi) => tattlerExtension(pi, tattlerRuntimeDir)));
+    factories.push(
+      inlineExtension('tattler', createTattlerExtension(host, tattlerRuntimeDir, options.tattlerTransport)),
+    );
   }
   return factories;
 }
 
-interface SandpiperExtensionOptions extends SandpiperIdentityExtensionOptions {
-  readonly tattlerRuntimeDir: string | undefined;
-}
+export interface SandpiperExtensionDeps
+  extends Omit<NeutralCapabilityExtensionOptions, 'diagnostic' | 'credentialPromptSources'>,
+    Pick<
+      SandpiperIdentityExtensionOptions,
+      'promptChangeDiffDir' | 'startupPrompt' | 'reporter' | 'systemPromptDiagnostic'
+    > {}
 
-export function createSandpiperExtensionFactories(identityOptions: SandpiperExtensionOptions): InlineExtension[] {
+export function createSandpiperExtensionFactories(deps: SandpiperExtensionDeps): InlineExtension[] {
   const credentialPromptSources: CredentialPromptSources = {};
-  const identityState = createIdentityProcessState();
   return [
     inlineExtension(
       'sandpiper-core',
-      createSandpiperIdentityExtension({ ...identityOptions, credentialPromptSources }, identityState),
+      createSandpiperIdentityExtension({ ...deps, credentialPromptSources }, createIdentityProcessState()),
     ),
     ...createNeutralCapabilityExtensionFactories({
-      agentDir: identityOptions.agentDir,
-      tattlerRuntimeDir: identityOptions.tattlerRuntimeDir,
-      diagnostic: identityOptions.systemPromptDiagnostic !== undefined,
+      ...deps,
+      diagnostic: deps.systemPromptDiagnostic !== undefined,
       credentialPromptSources,
     }),
   ];

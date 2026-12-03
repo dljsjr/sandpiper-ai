@@ -1,56 +1,62 @@
-import type { ExtensionAPI, ExtensionToolContext } from '@earendil-works/pi-coding-agent';
-import { describe, expect, it, vi } from 'vitest';
-import type { WebSearchToolInput, WebSearchToolResult } from './tool-operation.js';
+import { expect, it, vi } from 'vitest';
+import { createModelScript } from '../../../devtools/testing/session-harness.js';
+import { createTestHost } from '../../../devtools/testing/test-host.js';
+import { testSandbox, testSession } from '../../../devtools/testing/test-session.js';
+import init from './index.js';
+import type { executeWebSearchTool } from './tool-operation.js';
 import type { SearchAdapter } from './types.js';
 
-const mocks = vi.hoisted(() => ({
-  selectSearchAdapter: vi.fn(),
-}));
-
-vi.mock('./adapter-selection.js', () => ({
-  selectSearchAdapter: mocks.selectSearchAdapter,
-}));
-
-import init from './index.js';
-
-interface RegisteredWebSearchTool {
-  execute(
-    toolCallId: string,
-    params: WebSearchToolInput,
-    signal: undefined,
-    onUpdate: undefined,
-    ctx: ExtensionToolContext,
-  ): Promise<WebSearchToolResult>;
-}
-
-describe('web-search extension', () => {
-  it('selects the default adapter on first execution and reuses it', async () => {
-    const adapter: SearchAdapter = {
-      name: 'fake',
-      search: vi.fn(async () => []),
-    };
-    mocks.selectSearchAdapter.mockReturnValue(adapter);
-    let registeredTool: RegisteredWebSearchTool | undefined;
-    const pi = {
-      registerTool: vi.fn((tool: RegisteredWebSearchTool) => {
-        registeredTool = tool;
-      }),
-    } as unknown as ExtensionAPI;
-
-    await init(pi, { agentDir: '/unused-agent-dir' });
-
-    expect(mocks.selectSearchAdapter).not.toHaveBeenCalled();
-
-    const ctx = { cwd: '/project', isProjectTrusted: () => false } as ExtensionToolContext;
-    await registeredTool?.execute('call-1', { query: 'first' }, undefined, undefined, ctx);
-    await registeredTool?.execute('call-2', { query: 'second' }, undefined, undefined, ctx);
-
-    expect(mocks.selectSearchAdapter).toHaveBeenCalledTimes(1);
-    expect(mocks.selectSearchAdapter).toHaveBeenCalledWith({
-      cwd: '/project',
-      projectTrusted: false,
-      agentDir: '/unused-agent-dir',
+it.each([false, true])(
+  'selects the adapter only on first use unless one is injected (injected: %s)',
+  async (injected) => {
+    const adapter: SearchAdapter = { name: 'fixture', search: async () => [] };
+    const selectAdapter = vi.fn(async () => adapter);
+    const execute = vi.fn<typeof executeWebSearchTool>(async (_adapter, input) => ({
+      content: [],
+      details: {
+        query: input.query,
+        provider: 'fixture',
+        resultCount: 0,
+      },
+    }));
+    const box = await testSandbox();
+    const { host } = createTestHost();
+    const model = createModelScript(
+      { toolCall: 'web_search', arguments: { query: 'first' } },
+      { toolCall: 'web_search', arguments: { query: 'second', count: 2 } },
+      { text: 'done' },
+    );
+    const proc = await testSession(box, model, {
+      extensions: [
+        (pi) =>
+          init(pi, {
+            agentDir: box.agentDir,
+            host,
+            adapter: injected ? adapter : undefined,
+            selectAdapter,
+            executeWebSearchTool: execute,
+          }),
+      ],
+      tools: ['web_search'],
     });
-    expect(adapter.search).toHaveBeenCalledTimes(2);
-  });
-});
+    proc.runtime.services.settingsManager.setProjectTrusted(true);
+    expect(selectAdapter).not.toHaveBeenCalled();
+    await proc.prompt('search twice');
+
+    if (injected) expect(selectAdapter).not.toHaveBeenCalled();
+    else
+      expect(selectAdapter).toHaveBeenCalledExactlyOnceWith({
+        cwd: box.cwd,
+        agentDir: box.agentDir,
+        projectTrusted: true,
+      });
+    expect(execute.mock.calls).toEqual([
+      [adapter, { query: 'first', count: undefined }],
+      [adapter, { query: 'second', count: 2 }],
+    ]);
+    expect(proc.toolResults().map(({ toolName, isError }) => ({ toolName, isError }))).toEqual([
+      { toolName: 'web_search', isError: false },
+      { toolName: 'web_search', isError: false },
+    ]);
+  },
+);

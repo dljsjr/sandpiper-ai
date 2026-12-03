@@ -71,7 +71,7 @@ type TattlerMessageSender = {
   ): unknown;
 };
 
-type TattlerIpcRuntime = TattlerMessageSender &
+export type TattlerIpcRuntime = TattlerMessageSender &
   HasPiEventBus & {
     readonly pendingInbox?: TattlerPendingInbox;
     isIdle?(): boolean;
@@ -80,6 +80,38 @@ type TattlerIpcRuntime = TattlerMessageSender &
     /** How long a connection may stay silent before the server closes it. Default 10 s. */
     readonly idleTimeoutMs?: number;
   };
+
+export interface TattlerListener {
+  close(): Promise<void>;
+}
+
+export interface TattlerTransport {
+  listen(socketPath: string, runtime: TattlerIpcRuntime): Promise<TattlerListener>;
+  probeSocket: typeof probeSocket;
+  sendAgentMessage: typeof sendAgentMessage;
+}
+
+export const nodeTattlerTransport: TattlerTransport = {
+  async listen(socketPath, runtime) {
+    const server = createServerWithNotificationSender(runtime);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(socketPath, () => {
+          server.removeListener('error', reject);
+          resolve();
+        });
+      });
+    } catch (error) {
+      server.close();
+      throw error;
+    }
+
+    return { close: () => shutdownTattlerServer(server) };
+  },
+  probeSocket,
+  sendAgentMessage,
+};
 
 const DEFAULT_IDLE_TIMEOUT_MS = 10_000;
 
@@ -90,7 +122,7 @@ function sendAgentMessageBatch(sender: TattlerMessageSender, message: TattlerAge
   });
 }
 
-function dispatchIncomingPayloadFrame(
+export function dispatchIncomingPayloadFrame(
   runtime: TattlerIpcRuntime | undefined,
   message: TattlerIncomingPayloadFrame,
 ): void {

@@ -1,15 +1,23 @@
 import type { ExtensionAPI, ExtensionFactory } from '@earendil-works/pi-coding-agent';
-import { ProcessManager } from '../../packages/core/src/process-manager.js';
+import type { Host } from '../../packages/core/src/host.js';
+import { type CreateProcessOutputBuffer, ProcessManager } from '../../packages/core/src/process-manager.js';
 import { registerBackgroundProcessLifecycleHooks } from './background-process-hooks.js';
 import { createBackgroundProcessOutputBuffer, registerBackgroundProcessTools } from './background-process-tools.js';
 import { registerClockHooks } from './clock.js';
 import { registerContextManagementHooks } from './context-management.js';
-import { createSkillLoadingOperations, registerSkillLoadingTool } from './skill-loading-tool.js';
+import {
+  createSkillLoadingOperations,
+  registerSkillLoadingTool,
+  type SkillLoadingToolOperations,
+} from './skill-loading-tool.js';
 import { registerTurnControlTool } from './turn-control-tool.js';
 
-export function createSkillLoadingExtension(agentDir: string): ExtensionFactory {
+export function createSkillLoadingExtension(
+  agentDir: string,
+  operations: SkillLoadingToolOperations = createSkillLoadingOperations(agentDir),
+): ExtensionFactory {
   return (pi: ExtensionAPI) => {
-    registerSkillLoadingTool(pi, createSkillLoadingOperations(agentDir));
+    registerSkillLoadingTool(pi, operations);
   };
 }
 
@@ -32,12 +40,15 @@ export function createClockExtension(): ExtensionFactory {
 }
 
 export interface BackgroundProcessExtensionOptions {
-  readonly processManager?: ProcessManager;
+  readonly host: Pick<Host, 'spawn' | 'env'>;
+  readonly createOutputBuffer?: CreateProcessOutputBuffer;
 }
 
-export function createBackgroundProcessExtension(options: BackgroundProcessExtensionOptions = {}): ExtensionFactory {
-  const processManager =
-    options.processManager ?? new ProcessManager({ createOutputBuffer: createBackgroundProcessOutputBuffer });
+export function createBackgroundProcessExtension(options: BackgroundProcessExtensionOptions): ExtensionFactory {
+  const processManager = new ProcessManager({
+    host: options.host,
+    createOutputBuffer: options.createOutputBuffer ?? createBackgroundProcessOutputBuffer,
+  });
 
   return (pi: ExtensionAPI) => {
     registerBackgroundProcessTools(pi, processManager);

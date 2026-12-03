@@ -24,7 +24,9 @@ import {
   SessionManager,
   SettingsManager,
 } from '@earendil-works/pi-coding-agent';
+import type { OnePasswordStartup } from '../../extensions/onepassword/startup.js';
 import { createReporter } from '../../extensions/system/reporter.js';
+import type { Host } from '../core/src/host.js';
 import { type EditableSpan, type RenderedText, verifyEditableSpans } from '../core/src/prompt-template.js';
 import type { SandpiperAppendSystemPromptPart } from '../core/src/system-prompt.js';
 import { createSandpiperExtensionFactories } from './sandpiper_resources.js';
@@ -34,6 +36,8 @@ const CAPTURE_PROVIDER = 'sandpiper-prompt-capture';
 const CAPTURE_MODEL = 'capture';
 
 export interface SystemPromptDiagnosticOptions {
+  readonly host: Host;
+  readonly onePassword: OnePasswordStartup;
   readonly args: readonly string[];
   readonly cwd: string;
   readonly agentDir: string;
@@ -166,7 +170,7 @@ export async function renderSystemPrompt(
   const warnings = parsed.diagnostics
     .filter((diagnostic) => diagnostic.type === 'warning')
     .map((diagnostic) => diagnostic.message);
-  const { agentDir, tattlerRuntimeDir } = options;
+  const { host, agentDir, tattlerRuntimeDir, onePassword } = options;
   const settingsManager = SettingsManager.create(options.cwd, agentDir, {
     projectTrusted: resolveProjectTrust(options.cwd, agentDir, parsed.projectTrustOverride),
   });
@@ -186,15 +190,15 @@ export async function renderSystemPrompt(
     // tools as it does there. The other built-ins (MCP, codemode, llama.cpp) are not loaded.
     { name: 'tool-search', factory: createToolSearchExtension(), replaceable: true, builtin: true },
     ...createSandpiperExtensionFactories({
+      host,
+      onePassword,
       agentDir,
       tattlerRuntimeDir,
       // One render sends one prompt, so the warning about a prompt that changed mid-session cannot fire.
       promptChangeDiffDir: undefined,
-      sessionEnv: {},
       reporter: createReporter((message) => {
         extensionErrors.add(message);
       }),
-      setExitCode: () => {},
       systemPromptDiagnostic: {
         commandName: DIAGNOSTIC_COMMAND,
         onPrompt: (_prompt, sources) => {

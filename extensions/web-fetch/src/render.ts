@@ -6,9 +6,9 @@
  * register renderers on WEB_FETCH_RENDERER_CHANNEL. web_fetch has none of its own.
  */
 
-import { execFile } from 'node:child_process';
 import { accessSync, constants, statSync } from 'node:fs';
 import { delimiter, join, resolve } from 'node:path';
+import type { Host } from '../../../packages/core/src/host.js';
 import { mediaType } from './media-types.js';
 import type { FetchAdapter, FetchOptions, FetchResult } from './types.js';
 
@@ -20,11 +20,6 @@ export const NO_RENDERER = 'none';
 const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_OUTPUT_BYTES = 20 * 1024 * 1024;
 
-/** The `timeoutMs` that lets {@link runCommand} run a command with no time limit. */
-export const NO_TIME_LIMIT = 0;
-// The longest delay a Node or Bun timer holds. A longer one overflows, and the command is stopped after 1 ms.
-const MAX_TIME_LIMIT_MS = 2 ** 31 - 1;
-
 export interface RenderRequest {
   /** Normalized `http` or `https` URL. */
   readonly url: string;
@@ -32,19 +27,9 @@ export interface RenderRequest {
   readonly timeoutMs: number;
 }
 
-export interface CommandResult {
-  readonly stdout: string;
-  readonly stderr: string;
-  readonly exitCode: number;
-}
-
 export interface RenderTools {
-  /**
-   * Run a browser command and collect its output. The command starts directly from the argument
-   * list, with no shell, and is stopped at the request's time limit or when the fetch is cancelled.
-   * A non-zero exit is returned, not thrown, because browsers report failures in their output.
-   */
-  run(executable: string, args: readonly string[]): Promise<CommandResult>;
+  /** Run directly, with the request's deadline, cancellation signal, and output limit. */
+  run(command: string, args: readonly string[]): ReturnType<Host['run']>;
 }
 
 export interface RenderResult {
@@ -88,50 +73,6 @@ export function findExecutable(name: string, pathVariable: string | undefined): 
         .map((directory) => join(directory, name));
 
   return candidates.find(isExecutableFile);
-}
-
-function isTimeLimit(timeoutMs: number): boolean {
-  return (
-    timeoutMs === NO_TIME_LIMIT || (Number.isInteger(timeoutMs) && timeoutMs >= 1 && timeoutMs <= MAX_TIME_LIMIT_MS)
-  );
-}
-
-/**
- * Run a command directly from its argument list, with no shell, and collect its output. A non-zero
- * exit resolves with its code. A command that cannot start, runs past the time limit, or is aborted
- * through `signal` rejects.
- *
- * `timeoutMs` is a whole number of milliseconds from 1 to 2**31-1, or {@link NO_TIME_LIMIT} for no
- * limit (execFile reads a timeout of 0 as none). Any other value rejects before the command starts.
- */
-export function runCommand(
-  executable: string,
-  args: readonly string[],
-  options: { readonly timeoutMs: number; readonly signal?: AbortSignal },
-): Promise<CommandResult> {
-  if (!isTimeLimit(options.timeoutMs)) {
-    return Promise.reject(
-      new RangeError(
-        `timeoutMs must be NO_TIME_LIMIT (0) or a whole number of milliseconds from 1 to ${MAX_TIME_LIMIT_MS}, not ${options.timeoutMs}`,
-      ),
-    );
-  }
-
-  return new Promise((resolveResult, reject) => {
-    execFile(
-      executable,
-      [...args],
-      { timeout: options.timeoutMs, maxBuffer: MAX_OUTPUT_BYTES, encoding: 'utf8', signal: options.signal },
-      (error, stdout, stderr) => {
-        if (!error) return resolveResult({ stdout, stderr, exitCode: 0 });
-        if (options.signal?.aborted) return reject(options.signal.reason);
-        if (error.killed) return reject(new Error(`no result after ${options.timeoutMs} ms`));
-        if (typeof error.code === 'number') return resolveResult({ stdout, stderr, exitCode: error.code });
-
-        reject(new Error(`could not start ${executable}: ${error.message}`));
-      },
-    );
-  });
 }
 
 function isRenderer(value: unknown): value is WebFetchRenderer {
@@ -179,18 +120,11 @@ function httpUrl(url: string): string {
 /** Fetch adapter backed by a renderer. Checks what the renderer returns: it is code this extension does not own. */
 export class RendererFetchAdapter implements FetchAdapter {
   private readonly timeoutMs: number;
-  private readonly run: typeof runCommand;
-
   constructor(
     private readonly renderer: WebFetchRenderer,
-    options: {
-      readonly timeoutMs?: number;
-      /** Runs the renderer's commands with the request's time limit and the fetch's signal. Defaults to `runCommand`. */
-      readonly run?: typeof runCommand;
-    } = {},
+    private readonly options: Pick<Host, 'run'> & { readonly timeoutMs?: number },
   ) {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    this.run = options.run ?? runCommand;
   }
 
   async fetch(url: string, options: FetchOptions = {}): Promise<FetchResult> {
@@ -203,7 +137,10 @@ export class RendererFetchAdapter implements FetchAdapter {
     try {
       result = await this.renderer.render(
         { url: target, timeoutMs },
-        { run: (executable, args) => this.run(executable, args, { timeoutMs, signal }) },
+        {
+          run: (executable, args) =>
+            this.options.run(executable, args, { timeoutMs, signal, maxBuffer: MAX_OUTPUT_BYTES }),
+        },
       );
     } catch (error) {
       throw new Error(`Rendering with ${id} failed: ${error instanceof Error ? error.message : String(error)}`);

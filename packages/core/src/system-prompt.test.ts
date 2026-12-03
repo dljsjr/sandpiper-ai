@@ -1,12 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildSandpiperSystemPrompt,
   environmentBlock,
+  buildSandpiperSystemPrompt as renderPreamble,
   type SandpiperBaseSystemPromptOptions,
   type SandpiperPromptSkill,
   type SandpiperSystemPromptOptions,
 } from './system-prompt.js';
 import type { SandpiperVersionControlContext } from './version-control.js';
+
+function buildSandpiperSystemPrompt(
+  options: Partial<SandpiperSystemPromptOptions>,
+  promptOptions: SandpiperBaseSystemPromptOptions,
+) {
+  return renderPreamble({ platform: 'darwin', sessionStartDate: '2026-09-08', ...options }, promptOptions);
+}
 
 function createPromptOptions(
   overrides: Partial<SandpiperBaseSystemPromptOptions> = {},
@@ -21,13 +28,10 @@ function createPromptOptions(
 }
 
 async function renderPrompt(
-  options: SandpiperSystemPromptOptions = {},
+  options: Partial<SandpiperSystemPromptOptions> = {},
   promptOptions: SandpiperBaseSystemPromptOptions = createPromptOptions(),
 ): Promise<string> {
-  const { text } = buildSandpiperSystemPrompt(
-    { platform: 'darwin', sessionStartDate: '2026-09-08', ...options },
-    promptOptions,
-  );
+  const { text } = buildSandpiperSystemPrompt(options, promptOptions);
   return text;
 }
 
@@ -623,7 +627,7 @@ describe('system-prompt exact output', () => {
       ).toContain(`\n${expectedSkillsBlock(SKILLS_TOOL_SEARCH_INSTRUCTION, JJ_AVAILABLE_SKILLS)}`);
     });
 
-    it.each<[string, Partial<SandpiperBaseSystemPromptOptions>, SandpiperSystemPromptOptions]>([
+    it.each<[string, Partial<SandpiperBaseSystemPromptOptions>, Partial<SandpiperSystemPromptOptions>]>([
       ['no tools are selected', { selectedTools: [] }, {}],
       ['only file readers are selected', { selectedTools: ['read', 'bash'] }, {}],
       ['the skill tool is hidden', { selectedTools: ['read', 'skill'], hiddenTools: ['skill'] }, {}],

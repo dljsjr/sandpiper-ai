@@ -4,6 +4,7 @@ import {
   startBackgroundProcess,
   stopBackgroundProcess,
 } from './background-process-capability.js';
+import { createNodeHost } from './node-host.js';
 import { ProcessManager } from './process-manager.js';
 import { recordingOutputBuffers } from './test-output-buffer.js';
 
@@ -38,7 +39,10 @@ describe('background process capability operations', () => {
   let processManager: ProcessManager;
 
   beforeEach(() => {
-    processManager = new ProcessManager({ createOutputBuffer: recordingOutputBuffers().create });
+    processManager = new ProcessManager({
+      host: createNodeHost(),
+      createOutputBuffer: recordingOutputBuffers().create,
+    });
   });
 
   afterEach(() => {
@@ -101,7 +105,7 @@ describe('background process capability operations', () => {
 
   it('reports the status when a clearing check starts, even if the process exits during the close', async () => {
     const buffers = recordingOutputBuffers();
-    processManager = new ProcessManager({ createOutputBuffer: buffers.create });
+    processManager = new ProcessManager({ host: createNodeHost(), createOutputBuffer: buffers.create });
     const started = processManager.spawn({
       id: 'job',
       command: process.execPath,

@@ -110,7 +110,7 @@ describe('system prompt source map', () => {
     const templates = loadSystemPromptTemplates();
     const botName = 'fixture-app[bot]';
     const { text, spans } = buildSandpiperSystemPrompt(
-      { templates, credentials: { githubBotName: botName, onePasswordEnvironmentLoaded: true } },
+      { ...RENDER_DEFAULTS, templates, credentials: { githubBotName: botName, onePasswordEnvironmentLoaded: true } },
       {},
     );
     const mapped = verifyEditableSpans(text, spans);
@@ -124,8 +124,8 @@ describe('system prompt source map', () => {
     const identity = '<identity>from file</identity>\n';
     writeFileSync(identityPath, identity);
 
-    const fromFile = buildSandpiperSystemPrompt({ identityOverride: identity, identityPath }, {});
-    const raw = buildSandpiperSystemPrompt({ identityOverride: identity }, {});
+    const fromFile = buildSandpiperSystemPrompt({ ...RENDER_DEFAULTS, identityOverride: identity, identityPath }, {});
+    const raw = buildSandpiperSystemPrompt({ ...RENDER_DEFAULTS, identityOverride: identity }, {});
 
     expect(verifyEditableSpans(fromFile.text, fromFile.spans)).toContainEqual({
       start: '<system_prompt>'.length,

@@ -18,6 +18,20 @@ type CommandResponse =
   | ((call: CommandCall<RunOptions>) => Partial<RunResult> | Promise<Partial<RunResult>>);
 type FetchResponse = (request: Request) => Response | Promise<Response>;
 
+export function createFetchFixture(respond: FetchResponse) {
+  const requests: Request[] = [];
+  const fetch: Host['fetch'] = async (input, init) => {
+    const request = new Request(input, init);
+    requests.push(request);
+    request.signal.throwIfAborted();
+    const response = await respond(request);
+    // Response's constructor has no URL argument. Match the wire response API for unredirected fixtures.
+    if (!response.url) Object.defineProperty(response, 'url', { value: request.url });
+    return response;
+  };
+  return { fetch, requests };
+}
+
 function commandTable<T>() {
   const table = new Map<string, T[]>();
   const key = (command: string, args: readonly string[]) => JSON.stringify([command, args]);
@@ -41,11 +55,15 @@ export function createTestHost(options: TestHostOptions = {}) {
   const { env, now = 0, alivePids = [], ...values } = options;
   const commands: CommandCall<RunOptions>[] = [];
   const spawns: CommandCall<SpawnOptions>[] = [];
-  const requests: Request[] = [];
   const handlers = new Set<() => void>();
   const runTable = commandTable<CommandResponse>();
   const spawnTable = commandTable<SpawnedProcess>();
   const routes = new Map<string, FetchResponse>();
+  const { fetch, requests } = createFetchFixture((request) => {
+    const route = routes.get(request.url);
+    if (!route) throw new Error(`Unscripted fetch: ${request.method} ${request.url}`);
+    return route(request);
+  });
   let time = now;
   let exitCode: number | undefined;
   let title: string | undefined;
@@ -61,14 +79,7 @@ export function createTestHost(options: TestHostOptions = {}) {
     ...values,
     env: { ...env },
     now: () => time,
-    async fetch(input, init) {
-      const request = new Request(input, init);
-      requests.push(request);
-      request.signal.throwIfAborted();
-      const route = routes.get(request.url);
-      if (!route) throw new Error(`Unscripted fetch: ${request.method} ${request.url}`);
-      return route(request);
-    },
+    fetch,
     async run(command, args, options = {}) {
       const call = {
         command,
@@ -112,6 +123,9 @@ export function createTestHost(options: TestHostOptions = {}) {
     requests,
     get exitCode() {
       return exitCode;
+    },
+    get exitHandlerCount() {
+      return handlers.size;
     },
     get title() {
       return title;

@@ -1,7 +1,7 @@
 import { mkdir, readFile, stat } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import sanitize from 'sanitize-filename';
+import type { Host } from '../../packages/core/src/host.js';
 import { errorMessage, isRecord } from '../../packages/core/src/utils.js';
 
 // runtime directory constants
@@ -66,8 +66,8 @@ async function readPiConfigMetadata(packageDir: string | undefined): Promise<PiC
   }
 }
 
-function namespaceFromProcessTitle(): string | undefined {
-  const title = basename(process.title).trim();
+function namespaceFromProcessTitle(processTitle: string): string | undefined {
+  const title = basename(processTitle).trim();
   if (!title || /\s/.test(title)) {
     return undefined;
   }
@@ -80,14 +80,14 @@ function namespaceFromProcessTitle(): string | undefined {
   return namespace;
 }
 
-export async function harnessConfigName(): Promise<string> {
-  const packagePiConfig = await readPiConfigMetadata(process.env[PI_PACKAGE_DIR_ENV_KEY]);
+async function harnessConfigName(env: NodeJS.ProcessEnv, processTitle: string): Promise<string> {
+  const packagePiConfig = await readPiConfigMetadata(env[PI_PACKAGE_DIR_ENV_KEY]);
 
   return (
-    normalizeRuntimeNamespace(process.env[TATTLER_RUNTIME_NAMESPACE_ENV_KEY]) ??
+    normalizeRuntimeNamespace(env[TATTLER_RUNTIME_NAMESPACE_ENV_KEY]) ??
     namespaceFromConfigDir(packagePiConfig?.configDir) ??
     normalizeRuntimeNamespace(packagePiConfig?.name) ??
-    namespaceFromProcessTitle() ??
+    namespaceFromProcessTitle(processTitle) ??
     DEFAULT_RUNTIME_NAMESPACE
   );
 }
@@ -96,68 +96,15 @@ export async function checkRuntimeDir(tattlerRuntimeDir: string): Promise<boolea
   return (tattlerRuntimeDir && (await stat(tattlerRuntimeDir, { throwIfNoEntry: false }))?.isDirectory()) || false;
 }
 
-async function getTmpChecked(): Promise<string> {
-  if (Object.hasOwn(process.env, 'TMPDIR') && process.env.TMPDIR) {
-    try {
-      await mkdir(process.env.TMPDIR, { recursive: true });
-      return process.env.TMPDIR;
-    } catch (mkdirErr) {
-      throw new Error(`${process.env.TMPDIR} unavailable: `, { cause: mkdirErr });
-    }
-  }
-
-  // if we're using /tmp and there's an access or other filesystem issue,
-  // we're totally screwed, so we throw.
-  try {
-    await mkdir('/tmp', { recursive: true });
-    return '/tmp';
-  } catch (mkdirErr) {
-    throw new Error('Unable to access "/tmp": ', { cause: mkdirErr });
-  }
+async function ensureDirectory(path: string | undefined): Promise<string> {
+  if (!path) throw new Error('Runtime directory not specified');
+  await mkdir(path, { recursive: true });
+  return path;
 }
 
-async function getXdgBasedir(): Promise<string> {
-  const xdgRuntimeDir = process.env[XDG_RUNTIME_DIR_ENV_KEY];
-  if (!xdgRuntimeDir) {
-    throw new Error(`${XDG_RUNTIME_DIR_ENV_KEY} not set in environment`);
-  }
-
-  try {
-    await mkdir(xdgRuntimeDir, { recursive: true });
-    return xdgRuntimeDir;
-  } catch (mkdirErr) {
-    throw new Error(`${xdgRuntimeDir} unavailable: `, { cause: mkdirErr });
-  }
-}
-
-async function darwinRuntimeBasedir(): Promise<string> {
-  const osTmpdir = tmpdir();
-  try {
-    await mkdir(osTmpdir, { recursive: true });
-    return osTmpdir;
-  } catch (mkdirErr) {
-    throw new Error(`${osTmpdir} unavailable: `, { cause: mkdirErr });
-  }
-}
-
-async function linuxRuntimeBasedir(): Promise<string> {
-  const uid = process.getuid?.();
-  if (uid === undefined) {
-    throw new Error('Unable to determine UID');
-  }
-
-  const runDir = `/run/user/${uid}`;
-  try {
-    const dirStats = await stat(runDir);
-    if (!dirStats.isDirectory()) {
-      const error = new Error(`${runDir} is not a directory`) as NodeJS.ErrnoException;
-      error.code = 'ENOTDIR';
-      throw error;
-    }
-    return runDir;
-  } catch (runDirExistsErr) {
-    throw new Error(`${runDir} unavailable: `, { cause: runDirExistsErr });
-  }
+async function existingDirectory(path: string | undefined): Promise<string> {
+  if (path === undefined || !(await checkRuntimeDir(path))) throw new Error('No per-user runtime directory');
+  return path;
 }
 
 // `XDG_RUNTIME_DIR` is the only XDG basedir spec member that doesn't have a default fallback.
@@ -172,16 +119,18 @@ async function linuxRuntimeBasedir(): Promise<string> {
 //   - on Linux, we attempt to use `/run/user/<uid>/<harness_name>`, as this is a common convention.
 //   - In the event that either of the above fail, we fall back to `${TMPDIR:-/tmp}/<harness_name>`
 export async function resolveTattlerRuntimeDir(
+  host: Pick<Host, 'env' | 'platform' | 'tmpDir'>,
+  paths: { readonly processTitle: string; readonly userRunDir: string | undefined; readonly fallbackTmpDir: string },
   reportUnavailable: (message: string) => void,
 ): Promise<string | undefined> {
   try {
     const base = await firstDefined([
-      getXdgBasedir,
-      process.platform === 'darwin' ? darwinRuntimeBasedir : linuxRuntimeBasedir,
-      getTmpChecked,
+      () => ensureDirectory(host.env[XDG_RUNTIME_DIR_ENV_KEY]),
+      host.platform === 'darwin' ? () => ensureDirectory(host.tmpDir) : () => existingDirectory(paths.userRunDir),
+      () => ensureDirectory(host.env.TMPDIR || paths.fallbackTmpDir),
     ]);
 
-    const runtimeDir = join(base, await harnessConfigName());
+    const runtimeDir = join(base, await harnessConfigName(host.env, paths.processTitle));
     await mkdir(runtimeDir, { recursive: true, mode: 0o700 });
     return runtimeDir;
   } catch (error) {

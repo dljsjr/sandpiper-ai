@@ -1,6 +1,7 @@
+import type { Host } from '../../packages/core/src/host.js';
 import type { SandpiperSecretMask } from '../../packages/core/src/secret-channel.js';
 import { errorMessage, isRecord } from '../../packages/core/src/utils.js';
-import { type LoadedOnePasswordEnvironment, loadOnePasswordEnvironment, type OnePasswordConfig } from './backend.js';
+import { createOnePasswordLoader, type LoadedOnePasswordEnvironment, type OnePasswordConfig } from './backend.js';
 import { EMPTY_SNAPSHOT, type EnvironmentSnapshot, syncEnvironment } from './environment-sync.js';
 
 type StartupState =
@@ -34,29 +35,16 @@ export type RefreshOutcome =
   | { readonly kind: 'synced'; readonly changed: readonly SandpiperSecretMask[] }
   | { readonly kind: 'failed'; readonly message: string };
 
-interface OnePasswordStartupOptions {
-  readonly loadEnvironment?: typeof loadOnePasswordEnvironment;
-  readonly now?: () => number;
-  readonly env?: NodeJS.ProcessEnv;
+interface OnePasswordStartupOptions extends Pick<Host, 'env' | 'now'> {
+  readonly loadEnvironment: (config: OnePasswordConfig) => Promise<LoadedOnePasswordEnvironment>;
 }
 
 export class OnePasswordStartup {
   #state: StartupState = { kind: 'idle' };
   #snapshot: EnvironmentSnapshot = EMPTY_SNAPSHOT;
   #lastRead = 0;
-  readonly #loadEnvironment: typeof loadOnePasswordEnvironment;
-  readonly #now: () => number;
-  readonly #env: NodeJS.ProcessEnv;
 
-  constructor({
-    loadEnvironment = loadOnePasswordEnvironment,
-    now = Date.now,
-    env = process.env,
-  }: OnePasswordStartupOptions = {}) {
-    this.#loadEnvironment = loadEnvironment;
-    this.#now = now;
-    this.#env = env;
-  }
+  constructor(private readonly options: OnePasswordStartupOptions) {}
 
   get result(): Promise<LoadedOnePasswordEnvironment> | undefined {
     return this.#state.kind === 'idle' ? undefined : this.#state.result;
@@ -90,20 +78,24 @@ export class OnePasswordStartup {
   }
 
   async #export(config: OnePasswordConfig): Promise<LoadedOnePasswordEnvironment> {
-    const environment = await this.#loadEnvironment(config);
-    this.#snapshot = syncEnvironment(this.#snapshot, environment.variables, this.#env).snapshot;
-    this.#lastRead = this.#now();
+    const environment = await this.options.loadEnvironment(config);
+    this.#snapshot = syncEnvironment(this.#snapshot, environment.variables, this.options.env).snapshot;
+    this.#lastRead = this.options.now();
     return environment;
   }
 
   async refresh(): Promise<RefreshOutcome> {
-    if (this.#state.kind !== 'configured' || this.#now() - this.#lastRead < REFRESH_INTERVAL_MS) {
+    if (this.#state.kind !== 'configured' || this.options.now() - this.#lastRead < REFRESH_INTERVAL_MS) {
       return { kind: 'skipped' };
     }
-    this.#lastRead = this.#now();
+    this.#lastRead = this.options.now();
     const environment = await this.#state.result;
     try {
-      const { snapshot, changed } = syncEnvironment(this.#snapshot, await environment.readVariables(), this.#env);
+      const { snapshot, changed } = syncEnvironment(
+        this.#snapshot,
+        await environment.readVariables(),
+        this.options.env,
+      );
       this.#snapshot = snapshot;
       return { kind: 'synced', changed };
     } catch (error) {
@@ -112,4 +104,6 @@ export class OnePasswordStartup {
   }
 }
 
-export const onePasswordStartup = new OnePasswordStartup();
+export function createOnePasswordStartup(host: Pick<Host, 'env' | 'now' | 'run' | 'homeDir'>): OnePasswordStartup {
+  return new OnePasswordStartup({ loadEnvironment: createOnePasswordLoader(host), env: host.env, now: host.now });
+}

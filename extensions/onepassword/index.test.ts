@@ -1,69 +1,54 @@
-import { createEventBus, type ExtensionAPI } from '@earendil-works/pi-coding-agent';
-import { describe, expect, it, vi } from 'vitest';
-import type { SandpiperSecretMask } from '../../packages/core/src/secret-channel.js';
+import { Type } from 'typebox';
+import { expect, it, vi } from 'vitest';
+import { createModelScript } from '../../devtools/testing/session-harness.js';
+import { createTestHost } from '../../devtools/testing/test-host.js';
+import { testSandbox, testSession } from '../../devtools/testing/test-session.js';
 import { createOnePasswordExtension } from './index.js';
 import { OnePasswordStartup, REFRESH_INTERVAL_MS } from './startup.js';
 
-type Handler = (event: unknown, ctx: unknown) => unknown;
-
-async function setup() {
-  let time = 1_000_000;
-  const env: NodeJS.ProcessEnv = {};
-  const readVariables = vi.fn<() => Promise<readonly SandpiperSecretMask[]>>();
+it.each([true, false])('refreshes the Environment before a turn (success: %s)', async (succeeds) => {
+  const box = await testSandbox();
+  const fake = createTestHost();
+  const readVariables = vi.fn(async () => {
+    if (!succeeds) throw new Error('fixture connection reset');
+    return [{ name: 'MODEL_KEY', value: 'rotated-model-secret' }];
+  });
   const startup = new OnePasswordStartup({
+    ...fake.host,
     loadEnvironment: async () => ({
-      variables: [{ name: 'MODEL_KEY', value: 'model-secret' }],
+      variables: [{ name: 'MODEL_KEY', value: 'initial-model-secret' }],
       readVariables,
       resolveSecret: async () => 'unused',
     }),
-    now: () => time,
-    env,
   });
-  await startup.initialize(() => ({ keychainService: 'sandpiper-test', environmentId: 'test-environment' }));
-
-  const handlers = new Map<string, Handler>();
-  const pi = {
-    events: createEventBus(),
-    on(name: string, handler: Handler) {
-      handlers.set(name, handler);
-    },
-  } as unknown as ExtensionAPI;
-  await createOnePasswordExtension({}, startup)(pi);
-  const notify = vi.fn();
-  const ctx = { hasUI: true, ui: { notify } };
-  return {
-    env,
-    notify,
-    readVariables,
-    startTurn: async () => {
-      time += REFRESH_INTERVAL_MS;
-      await handlers.get('before_agent_start')?.({ type: 'before_agent_start' }, ctx);
-    },
-    toolResult: (text: string) =>
-      handlers.get('tool_result')?.({ type: 'tool_result', content: [{ type: 'text', text }] }, ctx),
-  };
-}
-
-describe('1Password extension refresh', () => {
-  it('applies an Environment change before a turn and masks the new value', async () => {
-    const harness = await setup();
-    harness.readVariables.mockResolvedValue([{ name: 'MODEL_KEY', value: 'rotated-model-secret' }]);
-
-    await harness.startTurn();
-
-    expect(harness.env.MODEL_KEY).toBe('rotated-model-secret');
-    expect(harness.toolResult('rotated-model-secret')).toEqual({
-      content: [{ type: 'text', text: '[masked:MODEL_KEY]' }],
-    });
+  await startup.initialize(() => ({ keychainService: 'fixture', environmentId: 'fixture' }));
+  const model = createModelScript({ toolCall: 'read_fixture' }, { text: 'done' });
+  const proc = await testSession(box, model, {
+    mode: 'tui',
+    tools: ['read_fixture'],
+    extensions: [
+      createOnePasswordExtension({}, startup),
+      (pi) => {
+        pi.registerTool({
+          name: 'read_fixture',
+          label: 'Fixture',
+          description: 'Return the fixture Environment value.',
+          parameters: Type.Object({}),
+          async execute() {
+            return { content: [{ type: 'text', text: fake.host.env.MODEL_KEY ?? '' }], details: {} };
+          },
+        });
+      },
+    ],
   });
 
-  it('warns and keeps the current values when the refresh fails', async () => {
-    const harness = await setup();
-    harness.readVariables.mockRejectedValue(new Error('connection reset'));
-
-    await harness.startTurn();
-
-    expect(harness.env.MODEL_KEY).toBe('model-secret');
-    expect(harness.notify).toHaveBeenCalledExactlyOnceWith(expect.any(String), 'warning');
-  });
+  fake.setTime(REFRESH_INTERVAL_MS);
+  await proc.prompt('read the fixture');
+  expect(readVariables).toHaveBeenCalledOnce();
+  expect(fake.host.env.MODEL_KEY).toBe(succeeds ? 'rotated-model-secret' : 'initial-model-secret');
+  const toolResult = model.requests[1]?.messages.find((message) => message.role === 'toolResult');
+  expect(toolResult?.content).toEqual([{ type: 'text', text: '[masked:MODEL_KEY]' }]);
+  expect(proc.ui.filter((event) => event.kind === 'notify').map(({ level }) => level)).toEqual(
+    succeeds ? [] : ['warning'],
+  );
 });

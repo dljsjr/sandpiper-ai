@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import type { Host } from './host.js';
 import type { RenderedText } from './prompt-template.js';
 import {
   buildSandpiperSystemPrompt,
@@ -15,7 +15,7 @@ export interface StartupPromptDependencies {
   readonly fileExists?: (path: string) => boolean;
   readonly readFile?: (path: string) => string;
   readonly buildSystemPrompt?: BuildSystemPrompt;
-  readonly env?: NodeJS.ProcessEnv;
+  readonly loadTemplates?: () => SystemPromptTemplates;
   readonly detectVersionControl?: typeof detectVersionControl;
   readonly readUserProfile?: typeof readSandpiperUserProfile;
 }
@@ -31,54 +31,43 @@ export interface StartupPromptInput {
   readonly templates?: SystemPromptTemplates;
   readonly versionControl?: SandpiperVersionControlContext;
   readonly userProfile?: string;
-  readonly cwd: string;
   readonly systemPromptOptions: Parameters<BuildSystemPrompt>[1];
   readonly sessionStartDate?: string;
   readonly credentials?: CredentialPromptCapabilities;
 }
 
-type ResolvedStartupPromptDependencies = Required<StartupPromptDependencies>;
-
-function withoutUndefinedValues<T extends Record<string, unknown>>(input: Partial<T>): Partial<T> {
-  return Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined)) as Partial<T>;
-}
-
-function resolveStartupPromptDependencies(dependencies: StartupPromptDependencies): ResolvedStartupPromptDependencies {
+export async function loadStartupPromptContext(
+  cwd: string,
+  agentDir: string,
+  host: Pick<Host, 'run'>,
+  dependencies: StartupPromptDependencies,
+) {
+  const detect = dependencies.detectVersionControl ?? detectVersionControl;
+  const readProfile = dependencies.readUserProfile ?? readSandpiperUserProfile;
   return {
-    fileExists: existsSync,
-    readFile: (path: string) => readFileSync(path, 'utf-8'),
-    buildSystemPrompt: buildSandpiperSystemPrompt,
-    env: process.env,
-    detectVersionControl,
-    readUserProfile: readSandpiperUserProfile,
-    ...withoutUndefinedValues<ResolvedStartupPromptDependencies>(dependencies),
+    versionControl: await detect(cwd, { run: host.run, fileExists: dependencies.fileExists }),
+    userProfile: readProfile({ agentDir, fileExists: dependencies.fileExists, readFile: dependencies.readFile }),
   };
 }
 
 export function buildSandpiperStartupPrompt(
   input: StartupPromptInput,
+  host: Pick<Host, 'env' | 'platform'>,
   dependencies: StartupPromptDependencies = {},
 ): RenderedText | undefined {
   if (input.systemPromptOptions.customPrompt) {
     return undefined;
   }
 
-  const resolved = resolveStartupPromptDependencies(dependencies);
-
-  return resolved.buildSystemPrompt(
+  const buildSystemPrompt = dependencies.buildSystemPrompt ?? buildSandpiperSystemPrompt;
+  return buildSystemPrompt(
     {
-      piCodingAgentPackage: resolved.env.PI_CODING_AGENT_PACKAGE,
-      piCodingAgentVersion: resolved.env.PI_CODING_AGENT_VERSION,
-      sandpiperCodingAgentPackage: resolved.env.SANDPIPER_CODING_AGENT_PACKAGE,
-      versionControl:
-        input.versionControl ?? resolved.detectVersionControl(input.cwd, { fileExists: resolved.fileExists }),
-      userProfile:
-        input.userProfile ??
-        resolved.readUserProfile({
-          agentDir: input.agentDir,
-          fileExists: resolved.fileExists,
-          readFile: resolved.readFile,
-        }),
+      piCodingAgentPackage: host.env.PI_CODING_AGENT_PACKAGE,
+      piCodingAgentVersion: host.env.PI_CODING_AGENT_VERSION,
+      sandpiperCodingAgentPackage: host.env.SANDPIPER_CODING_AGENT_PACKAGE,
+      platform: host.platform,
+      versionControl: input.versionControl,
+      userProfile: input.userProfile,
       userProfilePath: input.agentDir ? getSandpiperUserProfilePath(input.agentDir) : undefined,
       identityOverride: input.identityContent,
       identityPath: input.identityPath,

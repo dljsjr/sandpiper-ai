@@ -72,7 +72,7 @@ export interface SandpiperSystemPromptOptions {
   readonly piCodingAgentPackage?: string;
   readonly piCodingAgentVersion?: string;
   readonly sandpiperCodingAgentPackage?: string;
-  readonly platform?: NodeJS.Platform | string;
+  readonly platform: string;
   readonly versionControl?: SandpiperVersionControlContext;
   readonly userProfile?: string;
   /** The file `userProfile` was read from. */
@@ -306,7 +306,7 @@ export function buildSandpiperSystemPrompt(
     system_notification_protocol: renderPromptTemplate(input.templates.system_notification_protocol, {}),
     environment: environmentBlock({
       sessionStartDate: options.sessionStartDate ?? formatLocalDate(new Date()),
-      platform: options.platform ?? process.platform,
+      platform: options.platform,
       versionControl: options.versionControl,
     }),
   });

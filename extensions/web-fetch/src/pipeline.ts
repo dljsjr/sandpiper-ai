@@ -3,6 +3,7 @@
  * Framework-independent — no pi imports.
  */
 
+import type { Host } from '../../../packages/core/src/host.js';
 import { htmlToMarkdown } from './convert.js';
 import { extractContent, extractDocumentMetadata, extractLinksFromHtml, extractLinksFromMarkdown } from './extract.js';
 import {
@@ -19,7 +20,7 @@ import {
   parseHtmlLinks,
   parseLinkHeader,
 } from './link-relations.js';
-import { declaredLlmsTxt, discoverLlmsTxt } from './llms-txt.js';
+import { createLlmsTxtDiscovery, declaredLlmsTxt } from './llms-txt.js';
 import { isMarkdownMediaType } from './media-types.js';
 import {
   type FetchAdapter,
@@ -166,12 +167,19 @@ async function markdownTextResult(
 /**
  * Fetch a URL and return structured content with a markdown body.
  */
-export async function fetchAndExtract(
+export function createFetchPipeline(host: Pick<Host, 'fetch' | 'now'>) {
+  const discover = createLlmsTxtDiscovery(host);
+  return (adapter: FetchAdapter, url: string, options?: PipelineOptions): Promise<WebFetchResult> =>
+    fetchAndExtract(adapter, url, options, options?.probeLlmsTxt ?? discover, host);
+}
+
+async function fetchAndExtract(
   adapter: FetchAdapter,
   url: string,
-  options?: PipelineOptions,
+  options: PipelineOptions | undefined,
+  discover: (url: string) => Promise<LlmsTxtProbeResult>,
+  host: Pick<Host, 'now'>,
 ): Promise<WebFetchResult> {
-  const discover = options?.probeLlmsTxt ?? discoverLlmsTxt;
   const filter = createWebFetchFilter(options?.filter);
   const needsHtml = filter?.stage === 'html' || options?.render === true;
   // Start discovery with the page request, so the page rarely waits for it.
@@ -183,7 +191,7 @@ export async function fetchAndExtract(
   const alternateUrl = isText || needsHtml ? undefined : findMarkdownAlternate(relations, fetchResult.url);
   const [llmsTxt, alternate] = await Promise.all([
     declared !== undefined
-      ? declaredLlmsTxt(declared)
+      ? declaredLlmsTxt(declared, host)
       : fetchResult.url === url
         ? earlyDiscovery
         : discover(fetchResult.url),

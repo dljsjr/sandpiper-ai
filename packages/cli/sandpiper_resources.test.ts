@@ -1,209 +1,118 @@
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import type { ExtensionAPI, InlineExtension } from '@earendil-works/pi-coding-agent';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import { createModelScript, type Sandbox } from '../../devtools/testing/session-harness.js';
+import { createTestTattlerTransport } from '../../devtools/testing/tattler-transport.js';
+import { createTestHost } from '../../devtools/testing/test-host.js';
+import { testSandbox, testSession } from '../../devtools/testing/test-session.js';
+import { createOnePasswordStartup } from '../../extensions/onepassword/startup.js';
+import type { executeWebFetchTool } from '../../extensions/web-fetch/src/tool-operation.js';
+import type { executeWebSearchTool } from '../../extensions/web-search/src/tool-operation.js';
+import type { StartupPromptDependencies } from '../core/src/startup-prompt.js';
+import {
+  createNeutralCapabilityExtensionFactories,
+  createSandpiperExtensionFactories,
+  type SandpiperExtensionDeps,
+} from './sandpiper_resources.js';
 
-// web-search's real adapter-selection resolves the Brave key via readSettingsKey, which reads
-// the actual ~/.sandpiper/agent/settings.json -- and this developer's config resolves it through
-// a `!op read ...` shell-out. Mock it the same way extensions/web-search/src/adapter-selection.test.ts
-// does, so this cross-package test never touches real user config or invokes a real 1Password prompt.
-vi.mock('../../extensions/web-search/src/config-resolver.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../extensions/web-search/src/config-resolver.js')>();
-  return { ...actual, readSettingsKey: vi.fn(() => undefined) };
-});
-
-import { createNeutralCapabilityExtensionFactories, createSandpiperExtensionFactories } from './sandpiper_resources.js';
-
-let runtimeDir: string;
-
-beforeEach(() => {
-  runtimeDir = mkdtempSync(join(tmpdir(), 'sandpiper-resource-test-'));
-  vi.stubEnv('BRAVE_API_KEY', undefined);
-});
-
-afterEach(() => {
-  vi.unstubAllEnvs();
-  rmSync(runtimeDir, { recursive: true, force: true });
-});
-
-function neutralOptions() {
-  return { agentDir: join(runtimeDir, 'agent'), tattlerRuntimeDir: runtimeDir };
-}
-
-function createExtensionCapture(): {
-  readonly pi: Pick<
-    ExtensionAPI,
-    | 'appendEntry'
-    | 'events'
-    | 'getFlag'
-    | 'on'
-    | 'registerCommand'
-    | 'registerEntryRenderer'
-    | 'registerFlag'
-    | 'registerMessageRenderer'
-    | 'registerTool'
-  >;
-  readonly commands: string[];
-  readonly events: string[];
-  readonly flags: string[];
-  readonly renderers: string[];
-  readonly tools: string[];
-  readonly exposures: Map<string, string | undefined>;
-} {
-  const commands: string[] = [];
-  const events: string[] = [];
-  const flags: string[] = [];
-  const renderers: string[] = [];
-  const tools: string[] = [];
-  const exposures = new Map<string, string | undefined>();
-
+function options(box: Sandbox): SandpiperExtensionDeps {
+  const { host } = createTestHost({ cwd: box.cwd, tmpDir: box.root, homeDir: box.root });
   return {
-    pi: {
-      appendEntry: vi.fn() as ExtensionAPI['appendEntry'],
-      events: {
-        on: vi.fn(() => vi.fn()),
-        emit: vi.fn(),
-      } as unknown as ExtensionAPI['events'],
-      getFlag: vi.fn(() => false) as ExtensionAPI['getFlag'],
-      on: ((event: string) => {
-        events.push(event);
-        return () => {};
-      }) as ExtensionAPI['on'],
-      registerCommand: ((name: string) => {
-        commands.push(name);
-      }) as ExtensionAPI['registerCommand'],
-      registerFlag: ((name: string) => {
-        flags.push(name);
-      }) as ExtensionAPI['registerFlag'],
-      registerEntryRenderer: vi.fn() as ExtensionAPI['registerEntryRenderer'],
-      registerMessageRenderer: ((customType: string) => {
-        renderers.push(customType);
-      }) as ExtensionAPI['registerMessageRenderer'],
-      registerTool: ((tool: { readonly name: string; readonly exposure?: string }) => {
-        tools.push(tool.name);
-        exposures.set(tool.name, tool.exposure);
-      }) as ExtensionAPI['registerTool'],
-    },
-    commands,
-    events,
-    flags,
-    renderers,
-    tools,
-    exposures,
+    host,
+    agentDir: box.agentDir,
+    onePassword: createOnePasswordStartup(host),
+    tattlerRuntimeDir: box.runtimeDir,
+    tattlerTransport: createTestTattlerTransport().transport,
+    promptChangeDiffDir: undefined,
+    reporter: { report: () => {} },
   };
 }
 
-async function applyFactories(
-  factories: readonly InlineExtension[],
-): Promise<ReturnType<typeof createExtensionCapture>> {
-  const capture = createExtensionCapture();
-  for (const factory of factories) {
-    const fn = typeof factory === 'function' ? factory : factory.factory;
-    await fn(capture.pi as ExtensionAPI);
+it('orders secret provider registration before other neutral extensions', async () => {
+  const factories = createNeutralCapabilityExtensionFactories(options(await testSandbox()));
+  expect(factories[0]).toMatchObject({ name: 'onepassword' });
+});
+
+it('loads neutral tools with their intended exposure, without identity or parked Chorus', async () => {
+  const box = await testSandbox();
+  const proc = await testSession(box, createModelScript(), {
+    extensions: createNeutralCapabilityExtensionFactories(options(box)),
+  });
+  const definition = (name: string) => proc.session.getToolDefinition(name);
+  for (const name of ['web_fetch', 'web_search', 'tattler_receive', 'stop_background_process'])
+    expect(definition(name)?.exposure).toBe('deferred');
+  for (const name of ['skill', 'done', 'start_background_process', 'check_background_process']) {
+    expect(definition(name)).toBeDefined();
+    expect(definition(name)?.exposure).not.toBe('deferred');
   }
-  return capture;
-}
+  expect(definition('send_chorus_reply')).toBeUndefined();
+  expect(proc.session.extensionRunner.getCommand('chorus')).toBeUndefined();
+  expect(proc.session.extensionRunner.getFlags().has('identity')).toBe(false);
+});
 
-describe('Sandpiper resource adapter', () => {
-  it('registers the 1Password secret provider before other neutral extensions', () => {
-    expect(createNeutralCapabilityExtensionFactories(neutralOptions())[0]).toMatchObject({
-      name: 'onepassword',
-    });
+it('installs the clock in the normal capability bundle', async () => {
+  const box = await testSandbox();
+  const model = createModelScript({ text: 'first' }, { text: 'second' });
+  const proc = await testSession(box, model, { extensions: createNeutralCapabilityExtensionFactories(options(box)) });
+  await proc.prompt('first');
+  await proc.prompt('second');
+  expect(
+    proc.entries().filter((entry) => entry.type === 'custom' && entry.customType === 'sandpiper:clock-run'),
+  ).toHaveLength(2);
+});
+
+it.each([true, false])('classifies all bundled flags as persisted or diagnostic-only (%s)', async (diagnostic) => {
+  const box = await testSandbox();
+  const commandName = '__sandpiper-system-prompt';
+  const onPrompt = vi.fn();
+  const proc = await testSession(box, createModelScript(), {
+    extensions: createSandpiperExtensionFactories({
+      ...options(box),
+      systemPromptDiagnostic: diagnostic ? { commandName, onPrompt } : undefined,
+    }),
   });
+  const persistedFlags = ['github-identity', 'identity', 'tattler-id'];
+  const diagnosticOnly = ['json'];
+  expect([...proc.session.extensionRunner.getFlags().keys()].sort()).toEqual(
+    diagnostic ? [...persistedFlags, ...diagnosticOnly].sort() : persistedFlags,
+  );
+  expect(Boolean(proc.session.extensionRunner.getCommand(commandName))).toBe(diagnostic);
+  if (diagnostic) {
+    await proc.command(commandName);
+    expect(onPrompt).toHaveBeenCalledOnce();
+  }
+});
 
-  it('adds the clock reading at the start of every run and records each run when it settles', async () => {
-    const events: string[] = [];
-    const pi = {
-      ...createExtensionCapture().pi,
-      on: ((event: string) => {
-        events.push(event);
-        return () => {};
-      }) as ExtensionAPI['on'],
-    };
-    const clock = createNeutralCapabilityExtensionFactories(neutralOptions()).find(
-      (extension) => typeof extension !== 'function' && extension.name === 'clock',
-    );
-    if (!clock || typeof clock === 'function') throw new Error('clock extension is missing');
-
-    await clock.factory(pi as ExtensionAPI);
-
-    expect(events).toEqual(['before_agent_start', 'agent_settled']);
+it('passes the startup prompt and web operations from the composition root to the running tools', async () => {
+  const box = await testSandbox();
+  const buildSystemPrompt = vi.fn<NonNullable<StartupPromptDependencies['buildSystemPrompt']>>(() => ({
+    text: 'fixture preamble',
+    spans: [],
+  }));
+  const fetch = vi.fn<typeof executeWebFetchTool>(async (_adapter, input) => ({
+    content: [],
+    details: { url: input.url },
+  }));
+  const search = vi.fn<typeof executeWebSearchTool>(async (adapter, input) => ({
+    content: [],
+    details: { query: input.query, provider: adapter.name, resultCount: 0 },
+  }));
+  const model = createModelScript(
+    { toolCall: 'web_fetch', arguments: { url: 'https://example.test/' } },
+    { toolCall: 'web_search', arguments: { query: 'fixture' } },
+    { text: 'done' },
+  );
+  const proc = await testSession(box, model, {
+    tools: ['web_fetch', 'web_search'],
+    extensions: createSandpiperExtensionFactories({
+      ...options(box),
+      startupPrompt: { buildSystemPrompt },
+      webFetch: { executeWebFetchTool: fetch },
+      webSearch: { executeWebSearchTool: search, adapter: { name: 'injected', search: async () => [] } },
+    }),
   });
-
-  it('can create neutral capability factories without Sandpiper identity behavior', async () => {
-    const { commands, flags, tools } = await applyFactories(
-      createNeutralCapabilityExtensionFactories(neutralOptions()),
-    );
-
-    expect(tools).toEqual(expect.arrayContaining(['skill', 'start_background_process', 'check_background_process']));
-    expect(tools).toEqual(expect.arrayContaining(['web_fetch']));
-    // Chorus is parked until its rewrite: neither its tool nor its commands load.
-    expect(tools).not.toContain('send_chorus_reply');
-    expect(commands).not.toContain('chorus');
-    expect(flags).not.toContain('identity');
-  });
-
-  it('defers the rarely used tools and keeps skill, done, and the background process tools loaded', async () => {
-    const { exposures } = await applyFactories(createNeutralCapabilityExtensionFactories(neutralOptions()));
-
-    for (const name of ['web_fetch', 'web_search', 'tattler_receive', 'stop_background_process']) {
-      expect(exposures.get(name), name).toBe('deferred');
-    }
-    expect(exposures.has('skill')).toBe(true);
-    expect(exposures.get('skill')).toBeUndefined();
-    expect(exposures.has('done')).toBe(true);
-    expect(exposures.get('done')).toBeUndefined();
-    // Their guideline steers backgrounding away from bash, and Pi lists guidelines only for loaded tools.
-    for (const name of ['start_background_process', 'check_background_process']) {
-      expect(exposures.has(name), name).toBe(true);
-      expect(exposures.get(name), name).toBeUndefined();
-    }
-  });
-
-  it('adds the opt-in system prompt diagnostic command to the identity extension', async () => {
-    const { commands } = await applyFactories(
-      createSandpiperExtensionFactories({
-        ...neutralOptions(),
-        promptChangeDiffDir: undefined,
-        sessionEnv: {},
-        setExitCode: () => {},
-        reporter: { report: () => {} },
-        systemPromptDiagnostic: {
-          commandName: '__sandpiper-system-prompt',
-          onPrompt: vi.fn(),
-        },
-      }),
-    );
-
-    expect(commands).toContain('__sandpiper-system-prompt');
-  });
-
-  it('classifies every bundled flag as session-persisted or diagnostic-only', async () => {
-    const persistedFlags = ['github-identity', 'identity', 'tattler-id'];
-    const exemptFlags = { json: 'Only used by the in-memory system prompt diagnostic.' };
-
-    const sandpiper = await applyFactories(
-      createSandpiperExtensionFactories({
-        ...neutralOptions(),
-        promptChangeDiffDir: undefined,
-        sessionEnv: {},
-        setExitCode: () => {},
-        reporter: { report: () => {} },
-      }),
-    );
-    expect(sandpiper.flags.toSorted()).toEqual(persistedFlags.toSorted());
-
-    const diagnostic = await applyFactories(
-      createSandpiperExtensionFactories({
-        ...neutralOptions(),
-        promptChangeDiffDir: undefined,
-        sessionEnv: {},
-        setExitCode: () => {},
-        reporter: { report: () => {} },
-        systemPromptDiagnostic: { commandName: '__sandpiper-system-prompt', onPrompt: vi.fn() },
-      }),
-    );
-    expect(diagnostic.flags.toSorted()).toEqual([...persistedFlags, ...Object.keys(exemptFlags)].sort());
-  });
+  await proc.prompt('run both tools');
+  expect(buildSystemPrompt).toHaveBeenCalled();
+  expect(model.requests[0]?.systemPrompt.startsWith('fixture preamble')).toBe(true);
+  expect(fetch.mock.calls[0]?.[1]).toEqual({ url: 'https://example.test/' });
+  expect(search.mock.calls[0]?.[0].name).toBe('injected');
+  expect(proc.toolResults().map(({ isError }) => isError)).toEqual([false, false]);
 });

@@ -1,7 +1,7 @@
 import type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
 import type { CredentialPromptSources } from '../system/startup-hooks.js';
 import { registerSecretProvider } from './provider.js';
-import { type OnePasswordStartup, onePasswordStartup } from './startup.js';
+import type { OnePasswordStartup } from './startup.js';
 
 interface OnePasswordExtensionOptions {
   readonly diagnostic?: boolean;
@@ -9,8 +9,8 @@ interface OnePasswordExtensionOptions {
 }
 
 export function createOnePasswordExtension(
-  options: OnePasswordExtensionOptions = {},
-  startup: OnePasswordStartup = onePasswordStartup,
+  options: OnePasswordExtensionOptions,
+  startup: OnePasswordStartup,
 ): ExtensionFactory {
   return async (pi) => {
     if (options.diagnostic) return;
