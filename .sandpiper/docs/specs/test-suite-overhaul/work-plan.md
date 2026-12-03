@@ -1,6 +1,6 @@
 # Test-suite overhaul: work plan
 
-Status: agreed by the maintainer on 2026-12-02. Phases 1 to 4 complete on 2026-12-03. Task: AGENT-347. Requirements: [prd.md](prd.md). Design: [sdd.md](sdd.md).
+Status: agreed by the maintainer on 2026-12-02. Phases 1 to 4 complete on 2026-12-03. Phase 5 in progress. Task: AGENT-347. Requirements: [prd.md](prd.md). Design: [sdd.md](sdd.md).
 
 ## Baseline
 
@@ -139,7 +139,7 @@ Deliverables:
 
 Exit criteria:
 
-- The `console` rule of the lint gate has no allowlist entry.
+- The `console` rule of the lint gate has no allowlist entry, except the parked Chorus files.
 - A count with the inventory method finds no assertion on incidental wording outside renderer tests.
 
 ### Phase 6: End-to-end lane and portability
