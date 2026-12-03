@@ -37,6 +37,10 @@ const botName = 'test-app[bot]';
 const tokenUrl = 'https://github-fixture.invalid/app/installations/901/access_tokens';
 const appKeyRef = 'op://fixture/agent/app-private-key';
 const signingKeyRef = 'op://fixture/agent/ssh-signing-key';
+const invalidIdentityBody = 'PRIVATE-IDENTITY-FILE-FIXTURE';
+const invalidTokenBody = 'PRIVATE-TOKEN-API-FIXTURE';
+const secretSdkError = 'PRIVATE-1PASSWORD-SDK-FIXTURE';
+const privateProcessError = 'PRIVATE-KEY-CLEANUP-FIXTURE';
 const identity = {
   appId: 123,
   botUserId: 42,
@@ -72,6 +76,7 @@ async function fixture() {
         readonly secretFailure?: boolean;
         readonly offline?: boolean;
         readonly brokenApi?: boolean;
+        readonly failedProcessProbe?: boolean;
         readonly startedAt?: number;
       } = {},
     ) {
@@ -82,6 +87,7 @@ async function fixture() {
         secretFailure,
         offline,
         brokenApi,
+        failedProcessProbe,
         startedAt = now,
         ...processOptions
       } = options;
@@ -93,16 +99,23 @@ async function fixture() {
         now: startedAt,
         env: { ...env, ...(offline ? { PI_OFFLINE: '1' } : {}) },
       });
-      const { host } = fake;
+      const probeProcess = vi.fn(fake.host.isProcessAlive);
+      if (failedProcessProbe) {
+        box.write('runtime/sandpiper-github-234-aaaaaa/signing-key', signingKey);
+        probeProcess.mockImplementation(() => {
+          throw new Error(privateProcessError);
+        });
+      }
+      const host = { ...fake.host, isProcessAlive: probeProcess };
       fake.route(tokenUrl, () => {
-        if (brokenApi) return new Response('secret fixture invalid body', { status: 201 });
+        if (brokenApi) return new Response(invalidTokenBody, { status: 201 });
         return Response.json(
           { token, expires_at: new Date(host.now() + tokenLifetime).toISOString() },
           { status: 201 },
         );
       });
       const secrets = vi.fn(async (reference: string) => {
-        if (secretFailure) throw new Error('fixture secret resolution failed');
+        if (secretFailure) throw new Error(secretSdkError);
         if (reference === appKeyRef) return appKey;
         if (reference === signingKeyRef) return signingKey;
         throw new Error('Unscripted fixture secret');
@@ -149,6 +162,7 @@ async function fixture() {
         host,
         fake,
         secrets,
+        probeProcess,
         expire: () => fake.setTime(startedAt + tokenLifetime + 1),
         directory() {
           const activeGit = host.env.GIT_CONFIG_GLOBAL;
@@ -358,25 +372,40 @@ it('signals a missing identity once in RPC even with an early turn, without repl
   expect(started.fake.requests).toEqual([]);
 });
 
-it.each(['invalid file', 'offline', 'invalid API response', 'claimed secret failure'] as const)(
-  'preserves the ambient identity and sends one RPC notification for %s',
+it.each(['invalid file', 'offline', 'invalid API response', 'claimed secret failure', 'failed process probe'] as const)(
+  'preserves the ambient identity and reports %s without exposing private data',
   async (failure) => {
     const f = await fixture();
-    const flag = failure === 'invalid file' ? f.box.write('project/bad.json', 'invalid json fixture') : f.identityPath;
+    const flag = failure === 'invalid file' ? f.box.write('project/bad.json', invalidIdentityBody) : f.identityPath;
     const started = await f.start({
       flag,
       offline: failure === 'offline',
       brokenApi: failure === 'invalid API response',
       secretFailure: failure === 'claimed secret failure',
+      failedProcessProbe: failure === 'failed process probe',
     });
 
     await f.prompt(started.proc);
 
-    expect(alerts(started.proc)).toEqual(['error']);
+    const notices = started.proc.ui.filter((event) => event.kind === 'notify');
+    expect(notices.map(({ level }) => level)).toEqual(['error']);
+    for (const { message } of notices) {
+      for (const privateData of [
+        invalidIdentityBody,
+        invalidTokenBody,
+        secretSdkError,
+        privateProcessError,
+        'Could not resolve a 1Password secret.',
+      ]) {
+        expect(message).not.toContain(privateData);
+      }
+    }
     expect(started.host.env.GH_TOKEN).toBe(ambient);
-    const triedSecrets = failure === 'invalid API response' || failure === 'claimed secret failure';
+    const triedSecrets = ['invalid API response', 'claimed secret failure', 'failed process probe'].includes(failure);
+    const fetchedToken = failure === 'invalid API response' || failure === 'failed process probe';
     expect(started.secrets.mock.calls.flat()).toEqual(triedSecrets ? [appKeyRef, signingKeyRef] : []);
-    expect(started.fake.requests.map(({ url }) => url)).toEqual(failure === 'invalid API response' ? [tokenUrl] : []);
+    expect(started.fake.requests.map(({ url }) => url)).toEqual(fetchedToken ? [tokenUrl] : []);
+    expect(started.probeProcess.mock.calls.flat()).toEqual(failure === 'failed process probe' ? [234] : []);
   },
 );
 
