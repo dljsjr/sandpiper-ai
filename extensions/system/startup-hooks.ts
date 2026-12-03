@@ -23,11 +23,13 @@ import {
 import { readSandpiperUserProfile } from '../../packages/core/src/user-profile.js';
 import { errorMessage, isRecord } from '../../packages/core/src/utils.js';
 import { detectVersionControl, type SandpiperVersionControlContext } from '../../packages/core/src/version-control.js';
+import type { IdentityOutcome } from './identity-outcome.js';
 import {
   applyPromptContributions,
   SANDPIPER_PROMPT_CONTRIBUTION_CHANNEL,
   SandpiperPromptContributionCollector,
 } from './prompt-contributions.js';
+import type { Reporter } from './reporter.js';
 
 const SESSION_START_DATE_ENTRY_TYPE = 'sandpiper:session-start-date';
 const SESSION_IDENTITY_ENTRY_TYPE = 'sandpiper:identity';
@@ -104,16 +106,9 @@ function latestIdentityEntry(branch: readonly SessionEntry[]): CustomEntry | und
   );
 }
 
-function readSessionIdentity(entry: CustomEntry | undefined): SessionIdentityEntryData | undefined {
-  if (!entry) return undefined;
-  const identity = parseSessionIdentity(entry.data);
-  if (!identity) throw new Error(`Invalid or unsupported ${SESSION_IDENTITY_ENTRY_TYPE} session entry`);
-  return identity;
-}
-
-function failPrompt(ctx: ExtensionContext, error: unknown): never {
-  if (ctx.mode === 'print' || ctx.mode === 'json') process.exitCode = 1;
-  throw error;
+interface ResolvedIdentity {
+  readonly entryId?: string;
+  readonly data?: SessionIdentityEntryData;
 }
 
 export interface StartupPromptDiagnosticSources {
@@ -129,9 +124,18 @@ export interface StartupPromptDiagnosticCommand {
   readonly appendSystemPromptParts?: () => readonly SandpiperAppendSystemPromptPart[];
 }
 
-export interface IdentityFlagApplications {
+export interface IdentityProcessState {
   firstSessionId?: string;
-  readonly bySession: Map<string, string | null>;
+  readonly flagsBySession: Map<string, string | null>;
+  readonly reportedPrintFailures: Set<string>;
+}
+
+export function createIdentityProcessState(): IdentityProcessState {
+  return { flagsBySession: new Map(), reportedPrintFailures: new Set() };
+}
+
+function isPrintMode(ctx: ExtensionContext): boolean {
+  return ctx.mode === 'print' || ctx.mode === 'json';
 }
 
 export interface CredentialPromptSources {
@@ -144,13 +148,19 @@ export interface StartupPromptHookOptions {
   /** The directory for the diff of an unexpected system prompt change. Without it, Sandpiper writes no diff. */
   readonly promptChangeDiffDir: string | undefined;
   readonly diagnosticCommand?: StartupPromptDiagnosticCommand;
-  readonly applications?: IdentityFlagApplications;
+  readonly identityState?: IdentityProcessState;
   readonly credentialSources?: CredentialPromptSources;
+  readonly setExitCode: (code: number) => void;
+  readonly reporter: Reporter;
 }
 
 export function registerStartupPromptHooks(pi: ExtensionAPI, options: StartupPromptHookOptions): void {
-  const { agentDir, promptChangeDiffDir, diagnosticCommand, credentialSources } = options;
-  const applications: IdentityFlagApplications = options.applications ?? { bySession: new Map() };
+  const { agentDir, promptChangeDiffDir, diagnosticCommand, credentialSources, setExitCode, reporter } = options;
+
+  function markPromptFailed(ctx: ExtensionContext): void {
+    if (isPrintMode(ctx)) setExitCode(1);
+  }
+  const identityState = options.identityState ?? createIdentityProcessState();
   // First-turn-only: contributions are collected during session_start and folded into the
   // cached prompt once at before_agent_start. They never re-apply per turn, so this does not
   // reintroduce the across-turns mutation eff4bda53 removed. External consumers (e.g. pi-yaams's
@@ -182,43 +192,70 @@ export function registerStartupPromptHooks(pi: ExtensionAPI, options: StartupPro
     if (stored?.text !== identity.text || stored.path !== identity.path) {
       pi.appendEntry(SESSION_IDENTITY_ENTRY_TYPE, identity);
     }
-    applications.bySession.set(sessionId, null);
+    identityState.flagsBySession.set(sessionId, null);
   };
 
-  const getIdentity = async (ctx: ExtensionContext) => {
+  const resolveIdentity = async (ctx: ExtensionContext): Promise<ResolvedIdentity | IdentityOutcome> => {
     const { sessionManager } = ctx;
     const sessionId = sessionManager.getSessionId();
-    applications.firstSessionId ??= sessionId;
+    identityState.firstSessionId ??= sessionId;
     const branch = sessionManager.getBranch();
     let entry = latestIdentityEntry(branch);
-    let flag = applications.bySession.get(sessionId);
+    let flag = identityState.flagsBySession.get(sessionId);
     if (flag === undefined) {
       const argument = pi.getFlag('identity');
       const unanswered = !entry && !branch.some((item) => item.type === 'message' && item.message.role === 'assistant');
       flag =
-        (sessionId === applications.firstSessionId || unanswered) && typeof argument === 'string' && argument.length > 0
+        (sessionId === identityState.firstSessionId || unanswered) &&
+        typeof argument === 'string' &&
+        argument.length > 0
           ? argument
           : null;
-      applications.bySession.set(sessionId, flag);
+      identityState.flagsBySession.set(sessionId, flag);
     }
 
-    try {
-      if (flag !== null) {
+    if (flag !== null) {
+      try {
         flagApplication ??= applyIdentityFlag(ctx, sessionId, flag);
         await flagApplication;
-        entry = latestIdentityEntry(sessionManager.getBranch());
+      } catch (cause) {
+        return {
+          domain: 'identity',
+          level: 'error',
+          kind: 'flag-unreadable',
+          recovery: 'reload-or-restart',
+          flag,
+          cause: {
+            message: errorMessage(cause),
+            code: isRecord(cause) && typeof cause.code === 'string' ? cause.code : undefined,
+          },
+        };
       }
-      return { entryId: entry?.id, data: readSessionIdentity(entry) };
-    } catch (cause) {
-      const recovery =
-        flag === null
-          ? 'Repair the session entry and restart, or start with a replacement --identity.'
-          : 'Fix the identity file, then run /reload or restart.';
-      failPrompt(
-        ctx,
-        new Error(`Could not load the Sandpiper identity: ${errorMessage(cause)}. ${recovery}`, { cause }),
-      );
+      entry = latestIdentityEntry(sessionManager.getBranch());
     }
+    if (!entry) return {};
+    const data = parseSessionIdentity(entry.data);
+    if (data) return { entryId: entry.id, data };
+    return {
+      domain: 'identity',
+      level: 'error',
+      kind: 'saved-entry-invalid',
+      recovery: 'restart-or-replace',
+      entryId: entry.id,
+    };
+  };
+
+  const getIdentity = async (ctx: ExtensionContext): Promise<ResolvedIdentity | undefined> => {
+    const result = await resolveIdentity(ctx);
+    if (!('kind' in result)) return result;
+    if (isPrintMode(ctx)) {
+      // Both startup and input can encounter the same failure in one invocation.
+      const failureKey = JSON.stringify([ctx.sessionManager.getSessionId(), result]);
+      if (identityState.reportedPrintFailures.has(failureKey)) return;
+      identityState.reportedPrintFailures.add(failureKey);
+      setExitCode(1);
+    }
+    reporter.report(ctx, result);
   };
 
   pi.on('session_start', async (_event, ctx) => {
@@ -238,30 +275,23 @@ export function registerStartupPromptHooks(pi: ExtensionAPI, options: StartupPro
     resetPromptContributionListener();
   });
 
-  const reportIdentityError = async (ctx: ExtensionContext): Promise<boolean> => {
-    try {
-      await getIdentity(ctx);
-      return false;
-    } catch (error) {
-      if (ctx.mode === 'tui') ctx.ui.notify(errorMessage(error), 'error');
-      return true;
-    }
-  };
-
   pi.on('input', async (_event, ctx) => {
-    if (await reportIdentityError(ctx)) return { action: 'handled' };
+    if (!(await getIdentity(ctx))) return { action: 'handled' };
   });
 
   pi.on('session_before_compact', async (_event, ctx) => {
-    if (await reportIdentityError(ctx)) return { cancel: true };
+    if (!(await getIdentity(ctx))) return { cancel: true };
   });
 
   pi.on('session_before_tree', async (event, ctx) => {
-    if (event.preparation.userWantsSummary && (await reportIdentityError(ctx))) return { cancel: true };
+    if (event.preparation.userWantsSummary && !(await getIdentity(ctx))) return { cancel: true };
   });
 
-  const buildEffectiveSystemPrompt = async (ctx: ExtensionContext, systemPromptOptions: BuildSystemPromptOptions) => {
-    const resolvedIdentity = await getIdentity(ctx);
+  const buildEffectiveSystemPrompt = async (
+    ctx: ExtensionContext,
+    systemPromptOptions: BuildSystemPromptOptions,
+    resolvedIdentity: ResolvedIdentity,
+  ) => {
     const sessionStartDate = getOrCreateSessionStartDate(pi, ctx.sessionManager.getEntries());
     const skillToolExposure = pi.getAllTools().find((tool) => tool.name === SKILL_TOOL_NAME)?.exposure;
     const { cwd } = ctx;
@@ -311,7 +341,9 @@ export function registerStartupPromptHooks(pi: ExtensionAPI, options: StartupPro
     });
     pi.registerCommand(diagnosticCommand.commandName, {
       handler: async (_args, ctx) => {
-        const result = await buildEffectiveSystemPrompt(ctx, ctx.getSystemPromptOptions());
+        const identity = await getIdentity(ctx);
+        if (!identity) return;
+        const result = await buildEffectiveSystemPrompt(ctx, ctx.getSystemPromptOptions(), identity);
         const finalSystemPrompt =
           result.prompt === undefined ? ctx.getSystemPrompt() : (await applyResolvedContributions(result.prompt)).text;
         await diagnosticCommand.onPrompt(finalSystemPrompt, result.sources);
@@ -321,7 +353,12 @@ export function registerStartupPromptHooks(pi: ExtensionAPI, options: StartupPro
 
   pi.on('before_agent_start', async (event, ctx) => {
     try {
-      const result = await buildEffectiveSystemPrompt(ctx, event.systemPromptOptions);
+      const identity = await getIdentity(ctx);
+      if (!identity) {
+        ctx.abort();
+        return;
+      }
+      const result = await buildEffectiveSystemPrompt(ctx, event.systemPromptOptions, identity);
       if (result.prompt === undefined) {
         return;
       }
@@ -365,14 +402,15 @@ export function registerStartupPromptHooks(pi: ExtensionAPI, options: StartupPro
       }
     } catch (error) {
       ctx.abort();
-      failPrompt(ctx, error);
+      markPromptFailed(ctx);
+      throw error;
     }
   });
 }
 
-export function registerSessionContinuityHooks(pi: ExtensionAPI): void {
+export function registerSessionContinuityHooks(pi: ExtensionAPI, sessionEnv: NodeJS.ProcessEnv): void {
   pi.on('session_start', async (_event, ctx) => {
-    setSandpiperSessionEnv(process.env, {
+    setSandpiperSessionEnv(sessionEnv, {
       sessionId: ctx.sessionManager.getSessionId(),
       sessionFile: ctx.sessionManager.getSessionFile(),
     });

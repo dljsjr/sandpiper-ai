@@ -1,9 +1,10 @@
 import type { ExtensionAPI, ExtensionFactory } from '@earendil-works/pi-coding-agent';
 import { registerDeferredToolHooks } from './deferred-tools.js';
+import type { Reporter } from './reporter.js';
 import { registerStartupHeader } from './startup-header.js';
 import {
   type CredentialPromptSources,
-  type IdentityFlagApplications,
+  type IdentityProcessState,
   registerSessionContinuityHooks,
   registerStartupPromptHooks,
   type StartupPromptDiagnosticCommand,
@@ -22,20 +23,26 @@ export interface SandpiperIdentityExtensionOptions {
   readonly promptChangeDiffDir: string | undefined;
   readonly systemPromptDiagnostic?: StartupPromptDiagnosticCommand;
   readonly credentialPromptSources?: CredentialPromptSources;
+  readonly setExitCode: (code: number) => void;
+  readonly sessionEnv: NodeJS.ProcessEnv;
+  readonly reporter: Reporter;
 }
 
-const identityFlags: IdentityFlagApplications = { bySession: new Map() };
-
-export function createSandpiperIdentityExtension(options: SandpiperIdentityExtensionOptions): ExtensionFactory {
+export function createSandpiperIdentityExtension(
+  options: SandpiperIdentityExtensionOptions,
+  identityState: IdentityProcessState,
+): ExtensionFactory {
   return (pi: ExtensionAPI) => {
     registerStartupPromptHooks(pi, {
       agentDir: options.agentDir,
       promptChangeDiffDir: options.promptChangeDiffDir,
       diagnosticCommand: options.systemPromptDiagnostic,
-      applications: identityFlags,
+      identityState,
       credentialSources: options.credentialPromptSources,
+      setExitCode: options.setExitCode,
+      reporter: options.reporter,
     });
-    registerSessionContinuityHooks(pi);
+    registerSessionContinuityHooks(pi, options.sessionEnv);
     registerStartupHeader(pi);
     registerDeferredToolHooks(pi);
   };

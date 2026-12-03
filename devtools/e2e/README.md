@@ -42,6 +42,10 @@ sized scripted test conversation never has anything old enough for manual `compa
 anything, so the compaction coverage tests lower it to make compaction reachable without an
 unreasonably large scripted conversation.
 
+## Identity flag
+
+`identity-resume.e2e.test.ts` checks that `--identity` reaches the first model request through the real CLI. The [in-process identity suite](../../extensions/system/identity-resume.test.ts) covers the session lifecycle and print replies.
+
 ## Drivers
 
 - [`print-mode-driver.ts`](./print-mode-driver.ts) — one-shot `-p` prompts, synchronous

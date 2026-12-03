@@ -5,10 +5,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EditableSpan, RenderedText } from '../../packages/core/src/prompt-template.js';
 import { registerBackgroundProcessLifecycleHooks } from './background-process-hooks.js';
 import { SANDPIPER_PROMPT_CONTRIBUTION_CHANNEL } from './prompt-contributions.js';
-import { registerSessionContinuityHooks, registerStartupPromptHooks } from './startup-hooks.js';
+import {
+  registerStartupPromptHooks as registerHooks,
+  registerSessionContinuityHooks,
+  type StartupPromptHookOptions,
+} from './startup-hooks.js';
 import { createBackgroundLifecycleProcessManagerStub, createEventStub } from './test-helpers.js';
 
 const mockBuildSandpiperStartupPrompt = vi.hoisted(() => vi.fn());
+
+function registerStartupPromptHooks(
+  pi: Parameters<typeof registerHooks>[0],
+  options: Omit<StartupPromptHookOptions, 'setExitCode' | 'reporter'>,
+) {
+  registerHooks(pi, { ...options, setExitCode: () => {}, reporter: { report: () => {} } });
+}
 
 type TestEventHandler = (...args: readonly unknown[]) => unknown;
 type TestBusHandler = (payload: unknown) => unknown;
@@ -113,7 +124,6 @@ describe('startup hooks', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
-    vi.unstubAllEnvs();
     rmSync(agentDir, { recursive: true, force: true });
   });
 
@@ -424,11 +434,10 @@ describe('startup hooks', () => {
   });
 
   it('sets session env vars on session_start', async () => {
-    vi.stubEnv('SANDPIPER_SESSION_ID', '');
-    vi.stubEnv('SANDPIPER_SESSION_FILE', '');
+    const env: NodeJS.ProcessEnv = {};
     const { pi, handlers } = createEventStub();
 
-    registerSessionContinuityHooks(pi as Parameters<typeof registerSessionContinuityHooks>[0]);
+    registerSessionContinuityHooks(pi as Parameters<typeof registerSessionContinuityHooks>[0], env);
 
     const onStart = handlers.get('session_start');
     if (!onStart) {
@@ -441,8 +450,7 @@ describe('startup hooks', () => {
 
     await onStart({ reason: 'startup' }, sessionCtx);
 
-    expect(process.env.SANDPIPER_SESSION_ID).toBe('session-1234');
-    expect(process.env.SANDPIPER_SESSION_FILE).toBe('/tmp/session.jsonl');
+    expect(env).toEqual({ SANDPIPER_SESSION_ID: 'session-1234', SANDPIPER_SESSION_FILE: '/tmp/session.jsonl' });
   });
 
   it('kills all background processes on shutdown without registering completion context hooks', async () => {

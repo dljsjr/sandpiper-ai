@@ -3,6 +3,7 @@
 import { readFileSync, writeSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createReporter } from '../../extensions/system/reporter.js';
 import {
   clearInheritedSecretExports,
   configurePiEnvironment,
@@ -77,5 +78,12 @@ await pi.main(args, {
   extensionFactories: createSandpiperExtensionFactories({
     agentDir: pi.getAgentDir(),
     promptChangeDiffDir: process.env.HOME,
+    sessionEnv: process.env,
+    reporter: createReporter((message) => {
+      writeSync(process.stderr.fd, `${message}\n`);
+    }),
+    setExitCode: (code) => {
+      process.exitCode = code;
+    },
   }),
 });

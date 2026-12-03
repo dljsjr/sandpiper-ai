@@ -275,7 +275,6 @@
         "extensions/github/identity.ts",
         "extensions/github/index.ts",
         "extensions/onepassword/startup.ts",
-        "extensions/system/startup-hooks.ts",
         "extensions/tattler/index.ts",
         "extensions/tattler/tattler-identity.ts",
         "extensions/web-fetch/src/renderer-extensions.ts",
@@ -422,7 +421,6 @@
         "devtools/e2e/harness.test.ts",
         "extensions/onepassword/backend.test.ts",
         "extensions/system/prompt-ownership.test.ts",
-        "extensions/system/startup-hooks.test.ts",
         "extensions/tattler/index.test.ts",
         "extensions/tattler/tattler-pending-cue.session.test.ts",
         "extensions/web-search/src/adapter-selection.test.ts",
@@ -448,7 +446,6 @@
     {
       "includes": [
         "extensions/github/index.test.ts",
-        "extensions/system/startup-prompt-cache.test.ts",
         "extensions/tattler/tattler-identity.test.ts",
         "packages/cli/onepassword_bootstrap.test.ts",
         "packages/cli/prompt_editor/page_assets.test.ts",

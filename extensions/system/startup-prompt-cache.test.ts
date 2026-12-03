@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { appendFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -11,14 +10,15 @@ import {
   type SessionStartEvent,
 } from '@earendil-works/pi-coding-agent';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { type IdentityFlagApplications, registerStartupPromptHooks } from './startup-hooks.js';
+import { createIdentityProcessState, registerStartupPromptHooks } from './startup-hooks.js';
 
+const execFileSync = vi.hoisted(() => vi.fn());
 const templateDir = vi.hoisted((): { current?: string } => ({}));
 const shippedTemplateDir = join(dirname(fileURLToPath(import.meta.url)), '../../packages/core/system-prompt');
 
 vi.mock('node:child_process', async (importOriginal) => ({
   ...(await importOriginal<typeof import('node:child_process')>()),
-  execFileSync: vi.fn(),
+  execFileSync,
 }));
 vi.mock('../../packages/core/src/system-prompt.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../packages/core/src/system-prompt.js')>();
@@ -46,6 +46,8 @@ function createPromptSession(
   type Handler = (...args: readonly unknown[]) => unknown;
   const handlers = new Map<string, Handler>();
   const notify = vi.fn();
+  const report = vi.fn();
+  const setExitCode = vi.fn();
   let sessionManager = SessionManager.inMemory(cwd);
   const ctx = {
     cwd,
@@ -64,9 +66,11 @@ function createPromptSession(
     events: { on: () => () => {} },
     getAllTools: () => [],
   } as unknown as Parameters<typeof registerStartupPromptHooks>[0];
-  let applications: IdentityFlagApplications = { bySession: new Map() };
+  let identityState = createIdentityProcessState();
   return {
     notify,
+    report,
+    setExitCode,
     input: () => handlers.get('input')?.({ type: 'input', text: 'hello' }, ctx),
     beforeCompact: () => handlers.get('session_before_compact')?.({ type: 'session_before_compact' }, ctx),
     beforeTree: (userWantsSummary: boolean) =>
@@ -81,9 +85,15 @@ function createPromptSession(
     },
     start: (reason: SessionStartEvent['reason'], nextSession = sessionManager) => {
       sessionManager = nextSession;
-      if (reason === 'startup') applications = { bySession: new Map() };
+      if (reason === 'startup') identityState = createIdentityProcessState();
       handlers.clear();
-      registerStartupPromptHooks(pi, { agentDir: cwd, promptChangeDiffDir, applications });
+      registerStartupPromptHooks(pi, {
+        agentDir: cwd,
+        promptChangeDiffDir,
+        identityState,
+        setExitCode,
+        reporter: { report },
+      });
       return handlers.get('session_start')?.({ type: 'session_start', reason }, ctx);
     },
     build: async (options: Partial<BuildSystemPromptOptions> = {}) => {
@@ -292,10 +302,17 @@ describe('session-scoped startup prompt inputs', () => {
       );
       const session = createPromptSession(root, path);
 
-      await expect(session.start('startup')).rejects.toThrow(/EACCES.*\/reload/);
+      await session.start('startup');
       expect(identityEntries(session.sessionManager)).toHaveLength(0);
       expect(await session.input()).toEqual({ action: 'handled' });
-      expect(session.notify).toHaveBeenCalledWith(expect.stringContaining('/reload'), 'error');
+      expect(session.report).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          kind: 'flag-unreadable',
+          recovery: 'reload-or-restart',
+          cause: expect.objectContaining({ code: 'EACCES' }),
+        }),
+      );
 
       await session.start('reload');
       expect(await session.input()).toBeUndefined();
@@ -327,24 +344,29 @@ describe('session-scoped startup prompt inputs', () => {
   it.each(['print', 'json'] as const)(
     'blocks prompts and reports failure in %s mode for an unsupported entry',
     async (mode) => {
-      const exitCode = process.exitCode;
-      try {
-        const session = createPromptSession(root, undefined, mode);
-        session.sessionManager.appendCustomEntry('sandpiper:identity', { version: 2, text: 'Future identity' });
+      const session = createPromptSession(root, undefined, mode);
+      const entryId = session.sessionManager.appendCustomEntry('sandpiper:identity', {
+        version: 2,
+        text: 'Future identity',
+      });
 
-        await expect(session.start('startup')).rejects.toThrow(/sandpiper:identity.*replacement --identity/);
-        expect(await session.input()).toEqual({ action: 'handled' });
-        expect(process.exitCode).toBe(1);
-      } finally {
-        process.exitCode = exitCode;
-      }
+      await session.start('startup');
+      expect(await session.input()).toEqual({ action: 'handled' });
+      expect(session.setExitCode).toHaveBeenCalledWith(1);
+      expect(session.report).toHaveBeenCalledWith(expect.anything(), {
+        domain: 'identity',
+        level: 'error',
+        kind: 'saved-entry-invalid',
+        recovery: 'restart-or-replace',
+        entryId,
+      });
     },
   );
 
   it('blocks Pi summarization requests but allows tree navigation without a summary after an identity failure', async () => {
     const session = createPromptSession(root);
     session.sessionManager.appendCustomEntry('sandpiper:identity', { version: 2, text: 'Future identity' });
-    await expect(session.start('startup')).rejects.toThrow(/unsupported/);
+    await session.start('startup');
 
     expect(await session.beforeCompact()).toEqual({ cancel: true });
     expect(await session.beforeTree(true)).toEqual({ cancel: true });

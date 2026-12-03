@@ -11,7 +11,7 @@ import {
   createTurnControlExtension,
   type SandpiperIdentityExtensionOptions,
 } from '../../extensions/system/extension-factories.js';
-import type { CredentialPromptSources } from '../../extensions/system/startup-hooks.js';
+import { type CredentialPromptSources, createIdentityProcessState } from '../../extensions/system/startup-hooks.js';
 import tattlerExtension from '../../extensions/tattler/index.js';
 import webFetchExtension from '../../extensions/web-fetch/src/index.js';
 import {
@@ -50,18 +50,16 @@ export function createNeutralCapabilityExtensionFactories(
   ];
 }
 
-function createSandpiperIdentityExtensionFactories(
-  options: SandpiperIdentityExtensionOptions,
-): readonly InlineExtension[] {
-  return [inlineExtension('sandpiper-core', createSandpiperIdentityExtension(options))];
-}
-
 export function createSandpiperExtensionFactories(
   identityOptions: SandpiperIdentityExtensionOptions,
 ): InlineExtension[] {
   const credentialPromptSources: CredentialPromptSources = {};
+  const identityState = createIdentityProcessState();
   return [
-    ...createSandpiperIdentityExtensionFactories({ ...identityOptions, credentialPromptSources }),
+    inlineExtension(
+      'sandpiper-core',
+      createSandpiperIdentityExtension({ ...identityOptions, credentialPromptSources }, identityState),
+    ),
     ...createNeutralCapabilityExtensionFactories({
       agentDir: identityOptions.agentDir,
       diagnostic: identityOptions.systemPromptDiagnostic !== undefined,

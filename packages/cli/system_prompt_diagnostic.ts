@@ -25,6 +25,7 @@ import {
   SessionManager,
   SettingsManager,
 } from '@earendil-works/pi-coding-agent';
+import { createReporter } from '../../extensions/system/reporter.js';
 import { type EditableSpan, type RenderedText, verifyEditableSpans } from '../core/src/prompt-template.js';
 import type { SandpiperAppendSystemPromptPart } from '../core/src/system-prompt.js';
 import { createSandpiperExtensionFactories } from './sandpiper_resources.js';
@@ -178,6 +179,7 @@ export async function renderSystemPrompt(
   let preamble: RenderedText | undefined;
   let identitySource: string | undefined;
   let sessionResources: ResourceLoader | undefined;
+  const extensionErrors = new Set<string>();
   const extensionFactories = [
     // Pi's CLI loads tool_search as a built-in extension in this shape, so the prompt lists deferred
     // tools as it does there. The other built-ins (MCP, codemode, llama.cpp) are not loaded.
@@ -186,6 +188,11 @@ export async function renderSystemPrompt(
       agentDir,
       // One render sends one prompt, so the warning about a prompt that changed mid-session cannot fire.
       promptChangeDiffDir: undefined,
+      sessionEnv: {},
+      reporter: createReporter((message) => {
+        extensionErrors.add(message);
+      }),
+      setExitCode: () => {},
       systemPromptDiagnostic: {
         commandName: DIAGNOSTIC_COMMAND,
         onPrompt: (_prompt, sources) => {
@@ -257,7 +264,6 @@ export async function renderSystemPrompt(
   });
 
   let json = false;
-  const extensionErrors = new Set<string>();
   try {
     for (const diagnostic of runtime.diagnostics) {
       if (diagnostic.type === 'error') {

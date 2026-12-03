@@ -12,7 +12,12 @@ import { registerStartupPromptHooks } from './startup-hooks.js';
 const SANDPIPER_PROMPT_START = '<system_prompt>';
 
 const sandpiperPromptExtension: ExtensionFactory = (pi) =>
-  registerStartupPromptHooks(pi, { agentDir: join(root, 'agent'), promptChangeDiffDir: undefined });
+  registerStartupPromptHooks(pi, {
+    agentDir: join(root, 'agent'),
+    promptChangeDiffDir: undefined,
+    setExitCode: () => {},
+    reporter: { report: () => {} },
+  });
 
 let root: string;
 let open: PromptRecordingSession[] = [];
@@ -77,14 +82,9 @@ describe('Sandpiper prompt ownership on Pi 1.0', () => {
   it('sends no request for an extension-triggered turn with an incompatible saved identity', async () => {
     const manager = SessionManager.inMemory(join(root, 'project'));
     manager.appendCustomEntry('sandpiper:identity', { version: 2, text: 'Future identity' });
-    const exitCode = process.exitCode;
-    try {
-      const recording = await startSession({ sessionManager: manager });
-      await recording.triggerSyntheticTurn();
-      expect(recording.requests).toHaveLength(0);
-    } finally {
-      process.exitCode = exitCode;
-    }
+    const recording = await startSession({ sessionManager: manager });
+    await recording.triggerSyntheticTurn();
+    expect(recording.requests).toHaveLength(0);
   });
 
   it('records the Sandpiper prompt where /export reads it', async () => {

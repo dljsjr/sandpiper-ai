@@ -165,6 +165,9 @@ describe('Sandpiper resource adapter', () => {
       createSandpiperExtensionFactories({
         agentDir: join(runtimeDir, 'agent'),
         promptChangeDiffDir: undefined,
+        sessionEnv: {},
+        setExitCode: () => {},
+        reporter: { report: () => {} },
         systemPromptDiagnostic: {
           commandName: '__sandpiper-system-prompt',
           onPrompt: vi.fn(),
@@ -180,7 +183,13 @@ describe('Sandpiper resource adapter', () => {
     const exemptFlags = { json: 'Only used by the in-memory system prompt diagnostic.' };
 
     const sandpiper = await applyFactories(
-      createSandpiperExtensionFactories({ agentDir: join(runtimeDir, 'agent'), promptChangeDiffDir: undefined }),
+      createSandpiperExtensionFactories({
+        agentDir: join(runtimeDir, 'agent'),
+        promptChangeDiffDir: undefined,
+        sessionEnv: {},
+        setExitCode: () => {},
+        reporter: { report: () => {} },
+      }),
     );
     expect(sandpiper.flags.toSorted()).toEqual(persistedFlags.toSorted());
 
@@ -188,6 +197,9 @@ describe('Sandpiper resource adapter', () => {
       createSandpiperExtensionFactories({
         agentDir: join(runtimeDir, 'agent'),
         promptChangeDiffDir: undefined,
+        sessionEnv: {},
+        setExitCode: () => {},
+        reporter: { report: () => {} },
         systemPromptDiagnostic: { commandName: '__sandpiper-system-prompt', onPrompt: vi.fn() },
       }),
     );

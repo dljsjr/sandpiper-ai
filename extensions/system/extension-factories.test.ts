@@ -9,6 +9,7 @@ import {
   createSkillLoadingExtension,
   createTurnControlExtension,
 } from './extension-factories.js';
+import { createIdentityProcessState } from './startup-hooks.js';
 
 const agentDir = join(tmpdir(), 'sandpiper-extension-factories-agent');
 
@@ -90,14 +91,20 @@ describe('system extension factory split', () => {
   it('registers an opt-in system prompt diagnostic command', () => {
     const { pi, commands } = createExtensionCapture();
 
-    createSandpiperIdentityExtension({
-      agentDir,
-      promptChangeDiffDir: undefined,
-      systemPromptDiagnostic: {
-        commandName: '__sandpiper-system-prompt',
-        onPrompt: vi.fn(),
+    createSandpiperIdentityExtension(
+      {
+        agentDir,
+        promptChangeDiffDir: undefined,
+        sessionEnv: {},
+        setExitCode: () => {},
+        reporter: { report: () => {} },
+        systemPromptDiagnostic: {
+          commandName: '__sandpiper-system-prompt',
+          onPrompt: vi.fn(),
+        },
       },
-    })(pi as ExtensionAPI);
+      createIdentityProcessState(),
+    )(pi as ExtensionAPI);
 
     expect(commands).toContain('__sandpiper-system-prompt');
   });
@@ -105,7 +112,16 @@ describe('system extension factory split', () => {
   it('registers Sandpiper identity behavior separately from neutral tools', () => {
     const { pi, commands, events, flags, tools } = createExtensionCapture();
 
-    createSandpiperIdentityExtension({ agentDir, promptChangeDiffDir: undefined })(pi as ExtensionAPI);
+    createSandpiperIdentityExtension(
+      {
+        agentDir,
+        promptChangeDiffDir: undefined,
+        sessionEnv: {},
+        setExitCode: () => {},
+        reporter: { report: () => {} },
+      },
+      createIdentityProcessState(),
+    )(pi as ExtensionAPI);
 
     expect(tools).toEqual([]);
     expect(commands).toEqual([]);
