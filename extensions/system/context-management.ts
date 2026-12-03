@@ -1,9 +1,18 @@
-import type { ExtensionAPI, SessionEntry } from '@earendil-works/pi-coding-agent';
+import type { Api, Model } from '@earendil-works/pi-ai';
+import type {
+  AgentActivityOutcome,
+  BeforeAgentStartEventResult,
+  ContextUsage,
+  CustomMessageEntryDraft,
+  ExtensionAPI,
+  SessionEntry,
+} from '@earendil-works/pi-coding-agent';
 import {
   escapeXml,
   formatSystemNotification,
   SystemNotificationSourceType,
 } from '../../packages/core/src/system-notification.js';
+import { isRecord } from '../../packages/core/src/utils.js';
 
 const CONTEXT_USAGE_CUSTOM_TYPE = 'sandpiper:context-usage';
 const MODEL_CUSTOM_TYPE = 'sandpiper:model';
@@ -19,12 +28,13 @@ interface ContextUsageReportV1 {
   readonly contextWindow: number;
 }
 
-interface ModelReportV1 {
+type ModelIdentity = Pick<Model<Api>, 'provider' | 'id' | 'name'>;
+
+interface ModelReportV1 extends ModelIdentity {
   readonly version: 1;
-  readonly provider: string;
-  readonly id: string;
-  readonly name: string;
 }
+
+type ModelMessage = NonNullable<BeforeAgentStartEventResult['message']> & { readonly details: ModelReportV1 };
 
 function formatTokenCount(tokens: number): string {
   if (tokens >= 1_000_000) return `${Number((tokens / 1_000_000).toFixed(2))}M`;
@@ -47,81 +57,86 @@ function lastReport<T>(
     if (entry?.type === 'compaction') return undefined;
     if (entry?.type === 'custom_message' && entry.customType === customType) {
       const report = parse(entry.details);
-      if (report) return report;
+      if (report !== undefined) return report;
     }
   }
   return undefined;
 }
 
-function parseUsageReport(details: unknown): ContextUsageReportV1 | undefined {
-  if (typeof details !== 'object' || details === null) return undefined;
-  const { version, percentUsed } = details as Partial<ContextUsageReportV1>;
-  return version === 1 && typeof percentUsed === 'number' ? (details as ContextUsageReportV1) : undefined;
+function parseUsageReport(details: unknown): number | undefined {
+  if (!isRecord(details)) return;
+  const { version, percentUsed } = details;
+  return version === 1 && typeof percentUsed === 'number' ? percentUsed : undefined;
 }
 
-function parseModelReport(details: unknown): ModelReportV1 | undefined {
-  if (typeof details !== 'object' || details === null) return undefined;
-  const { version, provider, id } = details as Partial<ModelReportV1>;
-  return version === 1 && typeof provider === 'string' && typeof id === 'string'
-    ? (details as ModelReportV1)
-    : undefined;
+function parseModelReport(details: unknown): Pick<ModelIdentity, 'provider' | 'id'> | undefined {
+  if (!isRecord(details)) return;
+  const { version, provider, id } = details;
+  return version === 1 && typeof provider === 'string' && typeof id === 'string' ? { provider, id } : undefined;
+}
+
+// Read reports from the session branch to survive reload and resume and follow /tree. Only a
+// compaction re-arms reports: readings that dip after an abort do not.
+export function contextUsageEntry(
+  outcome: AgentActivityOutcome,
+  usage: ContextUsage | undefined,
+  branch: readonly SessionEntry[],
+): (CustomMessageEntryDraft & { readonly details: ContextUsageReportV1 }) | undefined {
+  if (outcome !== 'completed' || !usage || usage.percent === null || usage.tokens === null) return;
+
+  const percentUsed = Math.floor(usage.percent);
+  const step = stepOf(percentUsed);
+  const previous = lastReport(branch, CONTEXT_USAGE_CUSTOM_TYPE, parseUsageReport);
+  const previousStep = previous === undefined ? 0 : stepOf(previous);
+  if (step < CONTEXT_USAGE_STEP || step <= previousStep) return;
+
+  const element = `<contextUsage percentUsed="${percentUsed}" tokensLeft="${formatTokenCount(Math.max(0, usage.contextWindow - usage.tokens))}" contextWindow="${formatTokenCount(usage.contextWindow)}"/>`;
+  const alert =
+    step >= CONTEXT_USAGE_ALERT_PERCENT && previousStep < CONTEXT_USAGE_ALERT_PERCENT
+      ? `\n${formatSystemNotification({ sourceType: SystemNotificationSourceType.Harness, sourceId: 'system', instructions: CONTEXT_USAGE_ALERT })}`
+      : '';
+  const details: ContextUsageReportV1 = {
+    version: 1,
+    percentUsed,
+    tokensUsed: usage.tokens,
+    contextWindow: usage.contextWindow,
+  };
+  return {
+    type: 'custom_message',
+    customType: CONTEXT_USAGE_CUSTOM_TYPE,
+    content: element + alert,
+    display: false,
+    details,
+  };
+}
+
+export function modelMessage(
+  model: ModelIdentity | undefined,
+  branch: readonly SessionEntry[],
+): ModelMessage | undefined {
+  if (!model) return;
+  const previous = lastReport(branch, MODEL_CUSTOM_TYPE, parseModelReport);
+  if (previous?.provider === model.provider && previous.id === model.id) return;
+
+  const { provider, id, name } = model;
+  return {
+    customType: MODEL_CUSTOM_TYPE,
+    content: `<model provider="${escapeXml(provider)}" id="${escapeXml(id)}" name="${escapeXml(name)}"/>`,
+    display: false,
+    details: { version: 1, provider, id, name },
+  };
 }
 
 export function registerContextManagementHooks(pi: Pick<ExtensionAPI, 'on'>) {
-  // Reports are read back from the session branch, so they survive reload and resume and follow
-  // /tree, and only a compaction re-arms them: readings that dip after an abort do not.
   pi.on('turn_end', (event, ctx) => {
-    if (event.outcome !== 'completed') return;
-    const usage = ctx.getContextUsage();
-    if (!usage || usage.percent === null || usage.tokens === null) return;
-
-    const percentUsed = Math.floor(usage.percent);
-    const step = stepOf(percentUsed);
-    const previous = lastReport(ctx.sessionManager.getBranch(), CONTEXT_USAGE_CUSTOM_TYPE, parseUsageReport);
-    const previousStep = previous ? stepOf(previous.percentUsed) : 0;
-    if (step < CONTEXT_USAGE_STEP || step <= previousStep) return;
-
-    const element = `<contextUsage percentUsed="${percentUsed}" tokensLeft="${formatTokenCount(Math.max(0, usage.contextWindow - usage.tokens))}" contextWindow="${formatTokenCount(usage.contextWindow)}"/>`;
-    const alert =
-      step >= CONTEXT_USAGE_ALERT_PERCENT && previousStep < CONTEXT_USAGE_ALERT_PERCENT
-        ? `\n${formatSystemNotification({ sourceType: SystemNotificationSourceType.Harness, sourceId: 'system', instructions: CONTEXT_USAGE_ALERT })}`
-        : '';
-    const details: ContextUsageReportV1 = {
-      version: 1,
-      percentUsed,
-      tokensUsed: usage.tokens,
-      contextWindow: usage.contextWindow,
-    };
+    const entry = contextUsageEntry(event.outcome, ctx.getContextUsage(), ctx.sessionManager.getBranch());
     // A turn_end entry rides along with the run's next model request and, after the run's last
     // response, waits in history without starting another request.
-    return {
-      entries: [
-        ...event.entries,
-        {
-          type: 'custom_message',
-          customType: CONTEXT_USAGE_CUSTOM_TYPE,
-          content: element + alert,
-          display: false,
-          details,
-        },
-      ],
-    };
+    if (entry) return { entries: [...event.entries, entry] };
   });
 
   pi.on('before_agent_start', (_event, ctx) => {
-    const model = ctx.model;
-    if (!model) return;
-    const previous = lastReport(ctx.sessionManager.getBranch(), MODEL_CUSTOM_TYPE, parseModelReport);
-    if (previous?.provider === model.provider && previous.id === model.id) return;
-
-    const details: ModelReportV1 = { version: 1, provider: model.provider, id: model.id, name: model.name };
-    return {
-      message: {
-        customType: MODEL_CUSTOM_TYPE,
-        content: `<model provider="${escapeXml(model.provider)}" id="${escapeXml(model.id)}" name="${escapeXml(model.name)}"/>`,
-        display: false,
-        details,
-      },
-    };
+    const message = modelMessage(ctx.model, ctx.sessionManager.getBranch());
+    if (message) return { message };
   });
 }

@@ -7,6 +7,10 @@ const emptyToolRenderComponent: Component = {
   invalidate: () => undefined,
 };
 
+export function renderDone(): Component {
+  return emptyToolRenderComponent;
+}
+
 export function registerTurnControlTool(pi: ExtensionAPI): void {
   pi.registerTool({
     name: 'done',
@@ -21,8 +25,8 @@ export function registerTurnControlTool(pi: ExtensionAPI): void {
     ],
     parameters: Type.Object({}),
     renderShell: 'self',
-    renderCall: () => emptyToolRenderComponent,
-    renderResult: () => emptyToolRenderComponent,
+    renderCall: renderDone,
+    renderResult: renderDone,
     async execute() {
       return {
         content: [{ type: 'text', text: '(no response needed)' }],

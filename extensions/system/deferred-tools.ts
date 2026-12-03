@@ -9,51 +9,61 @@ import {
 } from '@earendil-works/pi-coding-agent';
 
 const TOOL_SEARCH_TOOL_NAME = 'tool_search';
+type DeferredToolInfo = Pick<ToolInfo, 'name' | 'exposure' | 'reachesTools'>;
 
 /**
  * Names of the deferred tools the tools section lists, sorted so the prompt stays stable. MCP tools
  * are left out: Pi lists their servers under `<mcp_servers>` instead.
  */
-export function deferredToolNames(tools: readonly ToolInfo[]): string[] {
+function deferredToolNames(tools: readonly DeferredToolInfo[]): string[] {
   return tools
     .filter((tool) => tool.exposure === 'deferred' && !isMcpToolName(tool.name))
     .map((tool) => tool.name)
     .sort();
 }
 
+interface DeferredToolPlan {
+  readonly deferred: string[];
+  readonly action?:
+    | { readonly kind: 'activate'; readonly tools: string[] }
+    | { readonly kind: 'warn'; readonly unreachable: readonly string[] };
+}
+
+export function planDeferredTools(tools: readonly DeferredToolInfo[], active: readonly string[]): DeferredToolPlan {
+  const deferred = deferredToolNames(tools);
+  if (deferred.length === 0 || active.includes(TOOL_SEARCH_TOOL_NAME)) return { deferred };
+  // As in Pi's MCP extension, only the discovery tool declares its reach through reachesTools.
+  if (tools.some((tool) => tool.name === TOOL_SEARCH_TOOL_NAME && tool.reachesTools)) {
+    return { deferred, action: { kind: 'activate', tools: [...active, TOOL_SEARCH_TOOL_NAME] } };
+  }
+  const unreachable = deferred.filter((name) => !active.includes(name));
+  return unreachable.length === 0 ? { deferred } : { deferred, action: { kind: 'warn', unreachable } };
+}
+
 export function registerDeferredToolHooks(pi: ExtensionAPI): void {
   let warnedUnreachable = false;
 
-  // Mirrors `ensureDiscoveryActive` in Pi's MCP extension: only a tool_search that declares
-  // `reachesTools` can load deferred tools, and an unreachable loadout warns once per session.
-  const ensureToolSearchActive = (ctx: ExtensionContext): void => {
-    const tools = pi.getAllTools();
-    const deferred = deferredToolNames(tools);
-    if (deferred.length === 0) return;
-    const active = pi.getActiveTools();
-    if (active.includes(TOOL_SEARCH_TOOL_NAME)) return;
-    if (tools.some((tool) => tool.name === TOOL_SEARCH_TOOL_NAME && tool.reachesTools)) {
-      pi.setActiveTools([...active, TOOL_SEARCH_TOOL_NAME]);
-      return;
+  const refreshDeferredTools = (ctx: ExtensionContext): string[] => {
+    const { deferred, action } = planDeferredTools(pi.getAllTools(), pi.getActiveTools());
+    if (action?.kind === 'activate') {
+      pi.setActiveTools(action.tools);
+    } else if (action?.kind === 'warn' && !warnedUnreachable) {
+      warnedUnreachable = true;
+      ctx.ui.notify(
+        `Deferred tools (${action.unreachable.join(', ')}) are only reachable from the ${TOOL_SEARCH_TOOL_NAME} tool, but it is not available; they cannot be called.`,
+        'warning',
+      );
     }
-    const unreachable = deferred.filter((name) => !active.includes(name));
-    if (unreachable.length === 0 || warnedUnreachable) return;
-    warnedUnreachable = true;
-    ctx.ui.notify(
-      `Deferred tools (${unreachable.join(', ')}) are only reachable from the ${TOOL_SEARCH_TOOL_NAME} tool, but it is not available; they cannot be called.`,
-      'warning',
-    );
+    return deferred;
   };
 
   pi.on('session_start', (_event, ctx) => {
-    warnedUnreachable = false;
-    ensureToolSearchActive(ctx);
+    refreshDeferredTools(ctx);
   });
 
   // A separate handler from the startup prompt hook, so the list is set under a user's custom
   // prompt too. Pi re-renders it against the active tools before every call of the run.
   pi.on('before_agent_start', (event, ctx) => {
-    ensureToolSearchActive(ctx);
-    event.systemPromptOptions.deferredTools = deferredToolNames(pi.getAllTools());
+    event.systemPromptOptions.deferredTools = refreshDeferredTools(ctx);
   });
 }

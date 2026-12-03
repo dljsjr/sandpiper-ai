@@ -417,9 +417,39 @@ async function findInvocableSkillNames(
   return [...names].sort((left, right) => left.localeCompare(right));
 }
 
-function createSkillToolError(message: string, availableSkills?: readonly string[]): Error {
-  const suffix = availableSkills ? `\nAvailable skills: ${formatAvailableSkills(availableSkills)}` : '';
-  return new Error(`${message}${suffix}`);
+export type SkillLoadFailure =
+  | { readonly kind: 'missing-name'; readonly availableSkills: readonly string[] }
+  | { readonly kind: 'not-found'; readonly name: string; readonly availableSkills: readonly string[] }
+  | { readonly kind: 'disabled'; readonly name: string }
+  | { readonly kind: 'missing-path' }
+  | { readonly kind: 'missing-description'; readonly name: string; readonly path: string }
+  | { readonly kind: 'read-failed'; readonly nameOrPath: string; readonly path: string; readonly cause: unknown };
+
+type SkillLoadOutcome =
+  | { readonly kind: 'loaded'; readonly result: AgentToolResult<SkillToolDetails> }
+  | SkillLoadFailure;
+
+type SkillReadOutcome =
+  | { readonly kind: 'read'; readonly content: string }
+  | Extract<SkillLoadFailure, { kind: 'read-failed' }>;
+
+export function formatSkillLoadFailure(failure: SkillLoadFailure): string {
+  switch (failure.kind) {
+    case 'missing-name':
+      return `Parameter "name" must be a non-empty skill name.\nAvailable skills: ${formatAvailableSkills(failure.availableSkills)}`;
+    case 'not-found':
+      return `Skill "${failure.name}" not found.\nAvailable skills: ${formatAvailableSkills(failure.availableSkills)}`;
+    case 'disabled':
+      return `Skill "${failure.name}" cannot be loaded by the model because disable-model-invocation is true.`;
+    case 'missing-path':
+      return 'Parameter "path" must be a non-empty filesystem path.';
+    case 'missing-description':
+      return `Filesystem skill "${failure.name}" from ${failure.path} cannot be loaded because description is missing.`;
+    case 'read-failed': {
+      const message = failure.cause instanceof Error ? failure.cause.message : String(failure.cause);
+      return `Failed to read skill "${failure.nameOrPath}" from ${failure.path}: ${message}`;
+    }
+  }
 }
 
 function plural(count: number, singular: string, pluralForm = `${singular}s`): string {
@@ -543,16 +573,26 @@ function formatSkillExpandedResult(result: AgentToolResult<SkillToolDetails>, th
   ].join('\n');
 }
 
+export function formatSkillResultForDisplay(
+  result: AgentToolResult<SkillToolDetails>,
+  expanded: boolean,
+  isError: boolean,
+  theme: SkillRenderTheme,
+): string {
+  if (isError) return extractTextContent(result);
+  if (expanded) return formatSkillExpandedResult(result, theme);
+  return formatSkillRenderHeader(result.details.name, result.details.additionalContent, false, theme);
+}
+
 async function readSkillFile(
   operations: SkillLoadingToolOperations,
   skillNameOrPath: string,
   filePath: string,
-): Promise<string> {
+): Promise<SkillReadOutcome> {
   try {
-    return await operations.readFile(filePath);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw createSkillToolError(`Failed to read skill "${skillNameOrPath}" from ${filePath}: ${message}`);
+    return { kind: 'read', content: await operations.readFile(filePath) };
+  } catch (cause) {
+    return { kind: 'read-failed', nameOrPath: skillNameOrPath, path: filePath, cause };
   }
 }
 
@@ -562,52 +602,44 @@ async function formatSkillToolResult(
   baseDir: string,
   parsed: ReturnType<typeof parseSkillContent>,
   operations: SkillLoadingToolOperations,
-): Promise<AgentToolResult<SkillToolDetails>> {
-  if (parsed.disabled) {
-    throw createSkillToolError(
-      `Skill "${name}" cannot be loaded by the model because disable-model-invocation is true.`,
-    );
-  }
+): Promise<SkillLoadOutcome> {
+  if (parsed.disabled) return { kind: 'disabled', name };
 
   const additionalContent = await buildAdditionalContentIndex(operations, baseDir);
   const additionalContentText = additionalContent ? `${formatAdditionalContentIndex(additionalContent)}\n\n` : '';
   const text = `<skill name="${escapeXmlAttribute(name)}" location="${escapeXmlAttribute(filePath)}">\n${additionalContentText}<instructions>\nReferences are relative to ${baseDir}.\n\n${parsed.body}\n</instructions>\n</skill>`;
 
   return {
-    content: [{ type: 'text', text }],
-    details: {
-      name,
-      path: filePath,
-      baseDir,
-      additionalContent: describeAdditionalContent(additionalContent),
+    kind: 'loaded',
+    result: {
+      content: [{ type: 'text', text }],
+      details: { name, path: filePath, baseDir, additionalContent: describeAdditionalContent(additionalContent) },
     },
   };
 }
 
 async function executeCatalogSkillTool(
-  pi: Pick<ExtensionAPI, 'getCommands'>,
+  commands: readonly SlashCommandInfo[],
   params: SkillToolParams,
   operations: SkillLoadingToolOperations,
-): Promise<AgentToolResult<SkillToolDetails>> {
+): Promise<SkillLoadOutcome> {
   const requestedName = typeof params.name === 'string' ? normalizeRequestedSkillName(params.name) : '';
-  const skillCommands = pi
-    .getCommands()
-    .map(toSkillCommand)
-    .filter((command) => command !== undefined);
+  const skillCommands = commands.map(toSkillCommand).filter((command) => command !== undefined);
 
   if (requestedName.length === 0) {
     const availableSkills = await findInvocableSkillNames(skillCommands, operations);
-    throw createSkillToolError('Parameter "name" must be a non-empty skill name.', availableSkills);
+    return { kind: 'missing-name', availableSkills };
   }
 
   const skillCommand = skillCommands.find((command) => command.name === requestedName);
   if (!skillCommand) {
     const availableSkills = await findInvocableSkillNames(skillCommands, operations);
-    throw createSkillToolError(`Skill "${requestedName}" not found.`, availableSkills);
+    return { kind: 'not-found', name: requestedName, availableSkills };
   }
 
-  const rawContent = await readSkillFile(operations, requestedName, skillCommand.filePath);
-  const parsed = parseSkillContent(rawContent);
+  const read = await readSkillFile(operations, requestedName, skillCommand.filePath);
+  if (read.kind !== 'read') return read;
+  const parsed = parseSkillContent(read.content);
   return formatSkillToolResult(
     requestedName,
     skillCommand.filePath,
@@ -630,39 +662,40 @@ function resolveFilesystemSkillTarget(target: string): { readonly filePath: stri
 async function executeFilesystemSkillTool(
   params: SkillToolParams,
   operations: SkillLoadingToolOperations,
-): Promise<AgentToolResult<SkillToolDetails>> {
+): Promise<SkillLoadOutcome> {
   const requestedPath = typeof params.path === 'string' ? params.path.trim() : '';
   if (requestedPath.length === 0) {
-    throw createSkillToolError('Parameter "path" must be a non-empty filesystem path.');
+    return { kind: 'missing-path' };
   }
 
   const { filePath, baseDir } = resolveFilesystemSkillTarget(requestedPath);
-  const rawContent = await readSkillFile(operations, filePath, filePath);
-  const parsed = parseSkillContent(rawContent);
+  const read = await readSkillFile(operations, filePath, filePath);
+  if (read.kind !== 'read') return read;
+  const parsed = parseSkillContent(read.content);
   const name = parsed.name ?? basename(baseDir);
 
   if (!parsed.description) {
-    throw createSkillToolError(
-      `Filesystem skill "${name}" from ${filePath} cannot be loaded because description is missing.`,
-    );
+    return { kind: 'missing-description', name, path: filePath };
   }
 
   return formatSkillToolResult(name, filePath, baseDir, parsed, operations);
 }
 
 export async function executeSkillTool(
-  pi: Pick<ExtensionAPI, 'getCommands'>,
+  getCommands: () => readonly SlashCommandInfo[],
   params: SkillToolParams,
   operations: SkillLoadingToolOperations,
-): Promise<AgentToolResult<SkillToolDetails>> {
+): Promise<SkillLoadOutcome> {
   const source = params.source ?? 'catalog';
-  const result =
+  const outcome =
     source === 'filesystem'
       ? await executeFilesystemSkillTool(params, operations)
-      : await executeCatalogSkillTool(pi, params, operations);
+      : await executeCatalogSkillTool(getCommands(), params, operations);
 
-  await recordSkillActivationSafely(operations, { name: result.details.name, source });
-  return result;
+  if (outcome.kind === 'loaded') {
+    await recordSkillActivationSafely(operations, { name: outcome.result.details.name, source });
+  }
+  return outcome;
 }
 
 export function registerSkillLoadingTool(
@@ -710,19 +743,13 @@ export function registerSkillLoadingTool(
     },
     renderResult(result, options, theme, context) {
       const text = reuseTextComponent(context.lastComponent);
-
-      if (context.isError) {
-        text.setText(extractTextContent(result));
-      } else if (!options.expanded) {
-        text.setText(formatSkillRenderHeader(result.details.name, result.details.additionalContent, false, theme));
-      } else {
-        text.setText(formatSkillExpandedResult(result, theme));
-      }
-
+      text.setText(formatSkillResultForDisplay(result, options.expanded, context.isError, theme));
       return text;
     },
     async execute(_toolCallId, params): Promise<AgentToolResult<SkillToolDetails>> {
-      return executeSkillTool(pi, params, operations);
+      const outcome = await executeSkillTool(() => pi.getCommands(), params, operations);
+      if (outcome.kind !== 'loaded') throw new Error(formatSkillLoadFailure(outcome));
+      return outcome.result;
     },
   };
 

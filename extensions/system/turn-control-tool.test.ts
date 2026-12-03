@@ -1,42 +1,44 @@
-import type { ExtensionAPI, ExtensionToolContext, ToolDefinition } from '@earendil-works/pi-coding-agent';
-import { describe, expect, test } from 'vitest';
-import { registerTurnControlTool } from './turn-control-tool.js';
+import { expect, it, onTestFinished } from 'vitest';
+import { createModelScript, createSandbox, startProcess } from '../../devtools/testing/session-harness.js';
+import { registerTurnControlTool, renderDone } from './turn-control-tool.js';
 
-function captureTool(): ToolDefinition {
-  let captured: ToolDefinition | undefined;
-  const pi = {
-    registerTool: ((tool: ToolDefinition) => {
-      captured = tool;
-    }) as unknown as ExtensionAPI['registerTool'],
-  } as Pick<ExtensionAPI, 'registerTool'>;
+it('declares the narrowly-guided done tool and terminates without a second model request', async () => {
+  const box = await createSandbox();
+  onTestFinished(() => box.dispose());
+  const model = createModelScript({ toolCall: 'done' });
+  const proc = await startProcess(box, model, { extensions: [registerTurnControlTool] });
+  onTestFinished(() => proc.dispose());
 
-  registerTurnControlTool(pi as ExtensionAPI);
-  if (!captured) {
-    throw new Error('done tool was not registered');
-  }
-  return captured;
-}
+  await proc.prompt('Finish without a response');
 
-describe('turn control tool', () => {
-  test('registers a narrowly-guided done tool', () => {
-    const tool = captureTool();
+  expect(model.requests).toHaveLength(1);
+  expect(model.requests[0]?.toolNames).toContain('done');
+  expect(model.requests[0]?.systemPrompt).toContain('Do not use done for normal user requests');
+  expect(model.requests[0]?.systemPrompt).toContain('call it by itself');
+  expect(proc.session.getToolDefinition('done')?.description).toContain('without producing an assistant message');
+  expect(proc.toolResults()).toMatchObject([
+    {
+      toolName: 'done',
+      isError: false,
+      result: {
+        content: [{ type: 'text', text: '(no response needed)' }],
+        details: {},
+        terminate: true,
+      },
+    },
+  ]);
+});
 
-    expect(tool.name).toBe('done');
-    expect(tool.description).toContain('without producing an assistant message');
-    expect(tool.promptGuidelines?.join('\n')).toContain('Do not use done for normal user requests');
-    expect(tool.promptGuidelines?.join('\n')).toContain('call it by itself');
+it('renders neither the done call nor its result', async () => {
+  const box = await createSandbox();
+  onTestFinished(() => box.dispose());
+  const proc = await startProcess(box, createModelScript(), { extensions: [registerTurnControlTool] });
+  onTestFinished(() => proc.dispose());
+
+  expect(proc.session.getToolDefinition('done')).toMatchObject({
+    renderShell: 'self',
+    renderCall: renderDone,
+    renderResult: renderDone,
   });
-
-  test('terminates the current turn with provider-safe content and no rendering', async () => {
-    const tool = captureTool();
-    const result = await tool.execute('tool-call-id', {}, undefined, undefined, {} as ExtensionToolContext);
-
-    expect(result).toEqual({
-      content: [{ type: 'text', text: '(no response needed)' }],
-      details: {},
-      terminate: true,
-    });
-    expect(tool.renderCall?.({}, {} as never, {} as never).render(80)).toEqual([]);
-    expect(tool.renderResult?.(result, {} as never, {} as never, {} as never).render(80)).toEqual([]);
-  });
+  expect(renderDone().render(80)).toEqual([]);
 });
