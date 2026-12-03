@@ -1,6 +1,6 @@
 # Test-suite overhaul: work plan
 
-Status: agreed by the maintainer on 2026-12-02. Phase 1 complete on 2026-12-03. Phase 2 in progress. Task: AGENT-347. Requirements: [prd.md](prd.md). Design: [sdd.md](sdd.md).
+Status: agreed by the maintainer on 2026-12-02. Phase 1 and Phase 2 complete on 2026-12-03. Task: AGENT-347. Requirements: [prd.md](prd.md). Design: [sdd.md](sdd.md).
 
 ## Baseline
 
@@ -261,3 +261,38 @@ Differences from the plan:
 - The follow-up change removed the environment variable that made Sandpiper dump its system prompt to stderr and to a file in the home directory, then exit. `sandpiper-system-prompt` replaces it.
 - The gate denies the `Bun` global in production code, because the CLI must run on Node.
 - Mixed files stay in the unit lane. "Unit-lane exceptions" lists them.
+
+### Phase 2 (AGENT-349)
+
+A reviewer agent approved after three rounds, and the maintainer accepted the phase on 2026-12-03.
+
+The shared session harness, typed identity outcomes, and migrated tests are in `lpnznxmz`, `zrtynwvz`, and `rxqxvzou`. All 14 identity cases run in process. The identity file now has 18 tests. It also covers an extension-started turn with an invalid saved identity and checks failure reporting in print, JSON, RPC, and TUI modes. One end-to-end test checks the path from `--identity` to the first model request. Six contract tests cover prompt ownership on Bun and Node.
+
+`bun check` is clean. `bun run test` passes: 109 files and 1063 tests on Bun, then 6 files and 62 contract tests on Node. The Bun step took 31.45 s in that run. A manual run of the packed CLI passed both the valid identity and unreadable identity cases. With isolated directories, the source CLI reported a symlink loop and an invalid saved entry once each in both print and JSON modes. All four runs exited with code 1. When no Tattler runtime directory was available, the source CLI still printed the model reply, and the diagnostic CLI returned valid prompt JSON. Both warned once and exited with code 0.
+
+A marker check around `bun run test:unit` found no new paths or modified files at the top level of `$HOME` or inside either real agent directory. The check excluded `sessions/` and `fling/` within the agent directories.
+
+Measured on 2026-12-03 after the review fixes. File times come from the Vitest JSON report. Wall times are the durations Vitest reports. The identity file took 0.23 s focused, 0.65 s in the unit run, and 0.77 s in the run of all lanes.
+
+| Measure                                                            | After Phase 2               |
+| ------------------------------------------------------------------ | --------------------------- |
+| Test files / tests                                                 | 109 / 1063                  |
+| Summed file time / wall-clock time (full Bun run)                  | 98.0 s / 31.00 s            |
+| Unit lane: files, tests, wall-clock time                           | 90 files, 945 tests, 8.48 s |
+| Contract lane: files, tests                                        | 6 files, 62 tests           |
+| End-to-end lane: files, tests, summed time                         | 13 files, 56 tests, 75.5 s  |
+| Files that start the Sandpiper CLI or the Pi CLI                   | 14 files, 75 tests, 88.6 s  |
+| Files that start any child process                                 | 27                          |
+| Files that assert on stdout, stderr, console, or notification text | 21                          |
+| Files that use module replacement                                  | 8                           |
+| Files with their own `ExtensionAPI` stubs                          | 25                          |
+| Assertions on incidental wording (errors, notifications, stderr)   | At least 76 (heuristic)     |
+| Tests that fail on Bun                                             | 0                           |
+
+The 14 CLI-file count includes every test in those files, as in the baseline. The packed CLI alone took 30.9 s in the measured run. The process count includes the lint contract test from Phase 1. The baseline omitted the stub in `startup-hooks.test.ts`. The module count excludes the lint test's fixture string. The wording count excludes the identity renderer test.
+
+Differences from the plan:
+
+- `runPrint` lets Pi bind and dispose its own runtime. An optional output port in the local Pi patch lets tests read the reply without capturing global streams. Tests can opt in to receiving error-port text when they expect print mode to fail.
+- The harness migration also covers `deferred-tools-prompt.test.ts`, the other caller of the deleted prompt recorder.
+- The CLI entry points resolve Tattler's runtime directory. If the directory is unavailable, the CLIs warn and run without Tattler. The Tattler cue and standalone resource tests pass a sandbox directory. Both still open real sockets and stay on the unit-lane exception list for Phase 3.

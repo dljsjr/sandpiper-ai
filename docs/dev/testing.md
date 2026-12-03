@@ -37,7 +37,9 @@ The contract lane runs on both runtimes because the shipped CLI runs on both. Ad
 
 Use `createSandbox` for temporary directories, `createModelScript` for model replies, and `startProcess` for a real Pi session. Pass the sandbox paths to the extensions. When the test ends, dispose the process before removing the sandbox.
 
-Queue one scripted reply per model request, including replies to tool results. An unscripted request fails the test. Assert on the recorded requests, session entries, or typed outcomes. To test Pi's print mode, use `runPrint`. It starts and disposes its own runtime and returns the exit code and reply.
+Queue one scripted reply per model request, including replies to tool results. Script UI dialog answers when the test opens a dialog. An unscripted request or dialog fails the test.
+
+The harness fails on extension load errors and unexpected handler errors. If the test expects a handler error, set `allowExtensionErrors` and assert on `proc.errors`. To test Pi's print mode, use `runPrint`. It starts and disposes its own runtime. It returns the exit code and reply. A diagnostic on Pi's error port fails the test unless the test sets `allowPrintErrors`. With that option, the result also includes `errorOutput` when Pi reports a diagnostic. `errorOutput` is Pi's raw text: check that it is present, not its wording. An unscripted model request still fails.
 
 ## Test environment
 

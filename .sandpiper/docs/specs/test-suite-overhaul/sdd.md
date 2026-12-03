@@ -35,7 +35,7 @@ The evidence for this design is in three local notes, which are not committed: `
 These facts come from the evidence notes. Each one limits the design.
 
 1. Changing `process.env` is product behavior. The GitHub and 1Password extensions export secrets into `process.env` so that child processes inherit them (`extensions/github/vcs.ts:52,200`, `extensions/onepassword/environment-sync.ts:39-42`). Background processes start with `env: process.env` (`packages/core/src/process-manager.ts:160`). A port can make the environment explicit, but it cannot hide it.
-2. Pi reads and writes the global `process.env`. `getAgentDir()` reads it on every call, `applyAgentDirArg` writes it, and `pi.main` can call `process.exit`. A test of `main(deps)` must replace the Pi surface. A session harness test must stub the environment variables that Pi reads.
+2. Pi reads and writes the global `process.env`. `getAgentDir()` reads it on every call, `applyAgentDirArg` writes it, and `pi.main` can call `process.exit`. A test of `main(deps)` must replace the Pi surface. The session harness instead calls Pi's SDK with explicit paths and settings.
 3. Pi's SDK can run sessions in the test process with no child process. The parts are `createAgentSessionServices`, `createAgentSessionFromServices`, `createAgentSessionRuntime`, `SessionManager`, `SettingsManager.inMemory`, inline extension factories, `extensionFlagValues`, and the faux provider from pi-ai. A spike reproduced AGENT-346 cases in about 50 ms. The subprocess file takes 13.8 s.
 4. A host of the Pi runtime must register `setRebindSession`, or a replaced session gets no `session_start`. It must also bind `commandContextActions`, or `ctx.newSession`, `switchSession`, `navigateTree`, `fork`, and `reload` do nothing.
 5. `runPrintMode` runs in the test process. `runRpcMode` does not, because it takes over stdin and stdout and calls `process.exit`.
@@ -130,9 +130,10 @@ export function createSandpiperExtensionFactories(
 ): InlineExtension[];
 ```
 
-These module-level states move into per-process state:
+Phase 2 moved identity flag state into each Sandpiper invocation. The CLI entry points also resolve the Tattler runtime directory and pass it to the extension. If the directory is unavailable, they warn and run without Tattler.
 
-- `identityFlags` in `extensions/system/extension-factories.ts:26`
+These remaining module-level states move into per-process state:
+
 - `onePasswordStartup` in `extensions/onepassword/startup.ts:115`
 - the GitHub identity cache in `extensions/github/index.ts:46`
 - `keyDirectories` and its exit listener in `extensions/github/vcs.ts:27`
@@ -182,11 +183,11 @@ export function startProcess(
 
 - `Sandbox` creates temporary directories for the project, the agent directory, and the session files. The harness passes them to Pi and to Sandpiper's extension factories as parameters, such as `agentDir` for `createAgentSessionServices` and `createSandpiperExtensionFactories`. It stubs no environment variables (D13). The harness passes the session directory to both `SessionManager.create` and `SessionManager.open`. If a test opens a saved file, later `/new` and `/fork` calls still write to the sandbox.
 - `ModelScript` wraps `fauxProvider()` from pi-ai. It records each model request with its system prompt, tools, and messages, and it answers from a queue of scripted steps. An unscripted request fails the test. `registerFauxProvider()` is not used, because it writes to a process-wide registry that `reload()` resets.
-- `startProcess` is one simulated CLI invocation. It takes the extension factories, flag values, a session source (memory, new file, or open file), the mode, scripted dialog answers, and settings. It registers `setRebindSession` and binds `commandContextActions` to the runtime (constraint 4). It binds a recording UI and collects `ExtensionError` values.
+- `startProcess` is one simulated CLI invocation. It takes the extension factories, flag values, a session source (memory, new file, or open file), the mode, scripted dialog answers, and settings. It registers `setRebindSession` and binds `commandContextActions` to the runtime (constraint 4). It binds a recording UI and collects `ExtensionError` values. Failed loads reject at startup and on reload. Handler errors reject unless the caller opts in to asserting on them.
 - `HarnessProcess` exposes `prompt`, `command`, `trigger`, `newSession`, `switchSession`, `fork`, `navigateTree`, `reload`, the recorded UI events, lifecycle events, errors, session entries, and tool results.
-- `runPrint` starts a runtime and lets Pi's real `runPrintMode` bind and dispose it. A local Pi patch gives this function an output port. It returns the exit code and the printed reply. Print mode is the one place where the printed text is the product, so `print()` returns it as a named `reply` field, not as process output.
+- `runPrint` starts a runtime and lets Pi's real `runPrintMode` bind and dispose it. A local Pi patch gives this function an output port. The printed text is the product of print mode. `runPrint` returns it in a named `reply` field alongside the exit code. A diagnostic on Pi's error port fails the test unless it opts in with `allowPrintErrors`. Then `runPrint` returns the diagnostic as `errorOutput`.
 
-The full API sketch is in `harness.md` section 4. The harness replaces `extensions/system/prompt-recording-harness.ts`, the session builder in `extensions/tattler/tattler-pending-cue.session.test.ts`, and the session builder in `packages/cli/standalone_resource_discovery.test.ts`.
+See the [harness source](../../../../devtools/testing/session-harness.ts) for the API. The harness replaces the separate session builders used by the prompt, Tattler cue, and standalone resource tests.
 
 Unit tests do not write their own `ExtensionAPI` stubs. A test of extension wiring uses the session harness. Logic inside an extension moves into functions with typed inputs, and unit tests call those functions directly.
 
@@ -218,6 +219,8 @@ export interface Reporter {
 Messages for the user go through the `Reporter`. The production reporter renders the outcome with the renderer of its domain. If the context has a UI, it calls `ctx.ui.notify`. If not, it writes to stderr through the output port. The test reporter records the outcomes. Today, 1Password startup errors reach the user by three different paths, and Tattler writes nine `console` messages that can corrupt the terminal UI. The reporter replaces these paths.
 
 Tool failures go to the model, not to the user. A tool puts the outcome in `details`, puts the rendered text in `content`, and sets `isError`. Web-fetch and web-search return failures without `isError` today. That is a product bug, and this work fixes it.
+
+Phase 2 uses the reporter for identity failures. In print and JSON modes, Sandpiper reports each failure once per session in a CLI invocation. RPC and interactive sessions can notify again when a later attempt is blocked.
 
 A test asserts on outcomes. One renderer test for each domain asserts on the wording. System prompt text and rendered prompt sections stay asserted as text, because that text is the product.
 
@@ -340,6 +343,6 @@ Rejected: a Vitest global setup that removed the inherited `PI_*`, `SANDPIPER_*`
 - Pi changes its SDK. The session harness depends on `createAgentSessionRuntime`, `setRebindSession`, `commandContextActions`, and the faux provider. A Pi update can break the harness. The harness has its own tests, so a break shows in one place. The Pi update playbook adds a run of those tests.
 - `InteractiveMode` with an injected `Terminal` still touches `process.stdout` and `process.stdin`, and it has six `process.exit` calls. The Phase 7 spike finds out if it is usable.
 - `@xterm/headless` is not tested under Bun. The Phase 7 spike tests it.
-- `ModelRuntime.create({ refreshOnCreate: false })` for each sandbox is expected to keep the setup of a harness process to a few milliseconds. This is not measured yet.
+- Each harness process passes `refreshOnCreate: false` to `ModelRuntime.create` to skip the initial catalog refresh. The work plan records the measured test times.
 - Biome can change how plugins work. Biome is pinned, and the lint gate has a test that a known violation fails `bun check`.
 - The minimum Node version is probably 24, because the code uses `RegExp.escape`. This is not tested. Phase 6 tests it.

@@ -5,7 +5,7 @@ These notes are the curated active summary for the Tattler v0 validation spike.
 ## Current Tattler v0 Direction
 
 - Build v0 as the smallest useful validation slice, not the full Tattler MVP.
-- Keep the Pi entrypoint at `extensions/tattler/index.ts`.
+- Keep Tattler's Pi adapter at `extensions/tattler/index.ts`. The CLI entry points resolve the runtime directory and pass it to the adapter. If no directory is available, the CLI warns and runs without Tattler.
 - Keep v0 explicitly marked as a validation spike, not a stable API.
 - Do not extend into v1 architecture without preserving the existing
   core/runtime boundaries.

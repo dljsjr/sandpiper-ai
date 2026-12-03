@@ -42,8 +42,8 @@ stretching v0 guidance:
 
 Treat v0 as a same-host, live-session validation slice:
 
-- Keep `extensions/tattler/index.ts` as the Pi entrypoint unless
-  the user explicitly asks to start the v1 extraction. The inbox, IPC,
+- Keep the Pi adapter in `extensions/tattler/index.ts` unless the user asks to
+  start the v1 extraction. The CLI supplies its runtime directory. The inbox, IPC,
   protocol, identity, room log, and receive logic live in the `tattler-*.ts`
   modules beside it.
 - Prefer small behavior slices over package architecture, durable logs,
