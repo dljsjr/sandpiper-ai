@@ -153,7 +153,6 @@
         "packages/**/*.ts",
         "extensions/**/*.ts",
         "!**/*.test.ts",
-        "!**/test-output-buffer.ts",
         "!extensions/chorus.ts",
         "!extensions/chorus/chorus-runtime.ts"
       ],

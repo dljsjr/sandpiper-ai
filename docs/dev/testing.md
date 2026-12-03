@@ -33,6 +33,12 @@ The contract lane runs on both runtimes because the shipped CLI runs on both. Ad
 - Keep end-to-end tests for what only a real process shows: flag parsing, exit status, environment inheritance by child processes, and cleanup at process exit. An end-to-end test does not repeat a unit test.
 - Pass paths to the code under test, as [Test environment](#test-environment) describes.
 
+## Outcomes and messages
+
+Use [`createTestReporter`](../../devtools/testing/test-reporter.ts) in extension tests. Assert on the outcome's domain, kind, and data. Test the message text once in the domain's renderer test. The shared reporter test checks that interactive and RPC sessions receive notices and that sessions without a UI use the output port.
+
+For a tool failure, check `details` and `isError` in the recorded tool result. Check the model request when you need to prove the model saw the error. Do not add a wording assertion to a lifecycle or tool test.
+
 ## CLI startup
 
 Call `main(deps)` to test startup for either CLI. Pass a fake Host, an output recorder, and a fake `loadPi`. Pi reads the real process environment and can exit the process. The prompt diagnostic can still use its real renderer with sandbox paths.

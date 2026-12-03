@@ -206,13 +206,13 @@ export interface Reporter {
 }
 ```
 
-Messages for the user go through the `Reporter`. The production reporter renders the outcome with the renderer of its domain. If the context has a UI, it calls `ctx.ui.notify`. If not, it writes to stderr through the output port. The test reporter records the outcomes. Today, 1Password startup errors reach the user by three different paths, and Tattler writes eight `console` messages that can corrupt the terminal UI. The reporter replaces these paths.
+Messages for the user go through the `Reporter`. The production reporter uses the renderer for the outcome's domain. It calls `ctx.ui.notify` in interactive and RPC sessions. It writes to stderr through the output port in print and JSON sessions. The test reporter records outcomes without rendering them. Background Tattler work uses the context from `session_start`. It stops reporting to that context when the session ends.
 
-The console is the right channel only when no session follows: a startup failure that exits, `--help` and `--version`, `sandpiper-system-prompt`, the exit-time fallback after the TUI restores the terminal, and the reporter's stderr route in print and JSON modes. A message produced before a session that will start must be held and reported at `session_start`. Otherwise the full-screen TUI draws over it, and with `--resume` or `--continue` it stays in the scrollback above the restored transcript. The 1Password startup error already works this way. The maintainer set this rule on 2026-12-03.
+The console is the right channel only when no session follows: a startup failure that exits, `--help` and `--version`, `sandpiper-system-prompt`, the exit-time fallback after the TUI restores the terminal, and the reporter's stderr route in print and JSON modes. A message produced before a session that will start must be held and reported at `session_start`. Otherwise the full-screen TUI draws over it, and with `--resume` or `--continue` it stays in the scrollback above the restored transcript. The Tattler runtime directory warning and the 1Password startup error follow this rule. The 1Password error has an exit fallback if no session consumes it.
 
-Tool failures go to the model, not to the user. A tool puts the outcome in `details`, puts the rendered text in `content`, and sets `isError`. Web-fetch and web-search return failures without `isError` today. That is a product bug, and this work fixes it.
+Tool failures go to the model, not to the reporter. A tool puts the outcome in `details`, puts the rendered text in `content`, and sets `isError`. Web-fetch and web-search both follow this rule. A valid web-fetch filter with no matches is not a failure.
 
-Phase 2 uses the reporter for identity failures. In print and JSON modes, Sandpiper reports each failure once per session in a CLI invocation. RPC and interactive sessions can notify again when a later attempt is blocked.
+Sandpiper identity failures keep their own repeat policy. In print and JSON modes, Sandpiper reports each such failure once per session in a CLI invocation. RPC and interactive sessions can notify again when a later attempt is blocked.
 
 A test asserts on outcomes. One renderer test for each domain asserts on the wording. System prompt text and rendered prompt sections stay asserted as text, because that text is the product.
 

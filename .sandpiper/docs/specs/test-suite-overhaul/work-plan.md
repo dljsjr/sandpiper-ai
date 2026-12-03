@@ -140,7 +140,7 @@ Deliverables:
 Exit criteria:
 
 - The `console` rule of the lint gate has no allowlist entry, except the parked Chorus files.
-- A count with the inventory method finds no assertion on incidental wording outside renderer tests.
+- A count with the inventory method finds no assertion on incidental wording outside renderer tests in the active unit and contract suites. The parked Chorus tests stay unchanged. Phase 6 owns the remaining end-to-end assertions.
 
 ### Phase 6: End-to-end lane and portability
 
@@ -384,3 +384,27 @@ The maintainer accepted Phase 4 and the Pi 1.8.0 upgrade on 2026-12-03.
 A reviewer agent approved Phase 4 after two rounds. The first round found that the split of the GitHub identity tests had dropped the check that failure notices do not leak secret or raw content. The check is back, and four leak mutations each fail it. The review also added tests for five startup behaviours that no test pinned, kept Pi's subcommands ahead of Sandpiper's `--version`, and made the sandbox fail loudly when nested sandboxes close out of order.
 
 The Pi 1.8.0 upgrade (`tqznuzop`, plus the harness guard `llrukupu` against file transitions from in-memory sessions) sits on top of Phase 4. A separate reviewer approved it. The rebase had no conflicts. After `bun install`, `bun check` passed, and `bun run test` passed 120 files with 1067 tests and 4 expected failures on Bun, then 11 files and 88 tests of the contract lane on Node. The built bundles on Bun and on Node printed `Sandpiper 0.0.1` and `Pi 1.8.0`, answered a print turn with the mock provider, and printed four blocks with `--blocks`. A marker check around the unit lane found no new or changed files at the top level of `$HOME` or under either real agent directory, excluding `sessions/` and `fling/`.
+
+### Phase 5 (AGENT-352 and TAT-89)
+
+`koorvknq` expands the reporter to handle outcomes from more than one domain. `wpywxvvw`, `kuoumtuw`, `onrnqvlo`, and `yqkyxrqw` move the remaining session notices through it. `oqslsyxy`, `wkyrptru`, `vxsspvyx`, and `oknpnrxm` give background process, web, and skill tools typed failures. `kyloluxt` replaces the remaining incidental wording checks in the active unit and contract suites.
+
+Phase 4 already held the Tattler runtime directory warning until `session_start`. Phase 5 passes that warning through the reporter and preserves the one-time delivery. Both TypeScript CLI entry points still write through the output port. The launch scripts keep their missing-build error because no session can start. The `no-console` exceptions now cover only parked Chorus.
+
+Tattler sends an acknowledgement only after dispatch succeeds. On failure, it returns one error frame with the incoming message ID and reports the cause to the receiving session. It combines failed listen attempts into one notice and no longer prints peer socket or close errors. The peer tools show skipped identity files to the model, not in the terminal. Other message wording stays the same. Web-fetch treats an HTTP error or invalid filter as a tool error. A valid filter that finds nothing still gives an informational result.
+
+| Measure                                            | Phase 5 result                                        |
+| -------------------------------------------------- | ----------------------------------------------------- |
+| Bun, all lanes                                     | 130 files, 1,085 tests (4 expected failures), 27.29 s |
+| Node, contract lane                                | 11 files, 89 tests, 1.68 s                            |
+| Bun, unit marker run                               | 106 files, 963 tests (4 expected failures), 4.21 s    |
+| Active non-renderer incidental wording assertions  | 32 before Phase 5, 0 after                            |
+| Parked Chorus and end-to-end incidental assertions | 5 and 4, unchanged                                    |
+
+The original inventory found 77 incidental assertions before the overhaul. The Phase 5 count uses the same literal heuristic on the start and end revisions. It excludes text that is the product, such as prompt sections, and fixture text that passes through unchanged. It also excludes wording checks in renderer tests.
+
+The four remaining end-to-end assertions are in `config-isolation-canary.e2e.test.ts` (no API key), `mock-provider-scripting.e2e.test.ts` (script exhausted), `tattler-endpoint-cleanup.e2e.test.ts` (process exit), and `rootProductMetadata.e2e.test.ts` (bundle missing). Phase 6 owns those files.
+
+`bun check` passed without warnings. The unit marker check found no new, removed, or changed paths among 9,147 entries at the top level of `$HOME` or in the two real agent directories. It excluded `sessions/` and `fling/` within the agent directories.
+
+The built CLI ran with a mock model and separate home, agent, and runtime directories. In print mode, a missing GitHub identity file produced one startup error on stderr and one model reply on stdout. In RPC mode, the same failure produced one error notice. All 25 stdout frames parsed as JSON, and stderr was empty. Both invocations exited with status 0.

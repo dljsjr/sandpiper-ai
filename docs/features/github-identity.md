@@ -64,7 +64,7 @@ sandpiper --github-identity /path/to/identity.json
 
 The flag replaces the entire `github` section of settings. Sandpiper saves the file path in the session and reads the file again when you resume. Keep the file at that path. To use a default identity without a flag, put the same fields under `github` in your Sandpiper `settings.json`.
 
-If Sandpiper cannot activate an identity, the session continues. Git, `gh`, and jj use their normal configuration and credentials. Sandpiper reports the failure once in interactive mode or as a notification to the RPC client. Print mode (`-p`) and JSON mode (`--mode json`) do not show the notification. Sandpiper tries again when you switch sessions or run `/reload`.
+If Sandpiper cannot activate an identity, the session continues. Git, `gh`, and jj use their normal configuration and credentials. Sandpiper reports the failure once in interactive mode or as a notification to the RPC client. In print mode (`-p`) and JSON mode (`--mode json`), it reports the failure on stderr. Sandpiper tries again when you switch sessions or run `/reload`.
 
 If you start a new process with `--offline`, it cannot request the token it needs to activate an identity. If a token refresh fails, Sandpiper warns you, keeps the current token, and tries again after one minute. If the token expires before renewal, Sandpiper reports the expiry and restores your normal configuration and credentials.
 
