@@ -3,6 +3,9 @@ import type { SandpiperSecretMask } from '../../packages/core/src/secret-channel
 import { errorMessage, isRecord } from '../../packages/core/src/utils.js';
 import { createOnePasswordLoader, type LoadedOnePasswordEnvironment, type OnePasswordConfig } from './backend.js';
 import { EMPTY_SNAPSHOT, type EnvironmentSnapshot, syncEnvironment } from './environment-sync.js';
+import type { OnePasswordOutcome } from './onepassword-outcome.js';
+
+type StartupFailure = Extract<OnePasswordOutcome, { kind: 'startup-failed' }>;
 
 type StartupState =
   | { readonly kind: 'idle' }
@@ -10,7 +13,7 @@ type StartupState =
   | {
       readonly kind: 'failed';
       readonly result: Promise<LoadedOnePasswordEnvironment>;
-      readonly message: string;
+      readonly outcome: StartupFailure;
       readonly reported: boolean;
     };
 
@@ -33,7 +36,7 @@ export const REFRESH_INTERVAL_MS = 5 * 60_000;
 export type RefreshOutcome =
   | { readonly kind: 'skipped' }
   | { readonly kind: 'synced'; readonly changed: readonly SandpiperSecretMask[] }
-  | { readonly kind: 'failed'; readonly message: string };
+  | Extract<OnePasswordOutcome, { kind: 'refresh-failed' }>;
 
 interface OnePasswordStartupOptions extends Pick<Host, 'env' | 'now'> {
   readonly loadEnvironment: (config: OnePasswordConfig) => Promise<LoadedOnePasswordEnvironment>;
@@ -50,14 +53,14 @@ export class OnePasswordStartup {
     return this.#state.kind === 'idle' ? undefined : this.#state.result;
   }
 
-  get error(): string | undefined {
-    return this.#state.kind === 'failed' ? this.#state.message : undefined;
+  get startupFailure(): StartupFailure | undefined {
+    return this.#state.kind === 'failed' ? this.#state.outcome : undefined;
   }
 
-  takeError(): string | undefined {
+  takeStartupFailure(): StartupFailure | undefined {
     if (this.#state.kind !== 'failed' || this.#state.reported) return undefined;
     this.#state = { ...this.#state, reported: true };
-    return this.#state.message;
+    return this.#state.outcome;
   }
 
   async initialize(readConfigSection: () => unknown): Promise<void> {
@@ -73,7 +76,12 @@ export class OnePasswordStartup {
     try {
       await result;
     } catch (error) {
-      this.#state = { kind: 'failed', result, message: errorMessage(error), reported: false };
+      this.#state = {
+        kind: 'failed',
+        result,
+        outcome: { domain: 'onepassword', kind: 'startup-failed', level: 'error', cause: errorMessage(error) },
+        reported: false,
+      };
     }
   }
 
@@ -99,7 +107,7 @@ export class OnePasswordStartup {
       this.#snapshot = snapshot;
       return { kind: 'synced', changed };
     } catch (error) {
-      return { kind: 'failed', message: errorMessage(error) };
+      return { domain: 'onepassword', kind: 'refresh-failed', level: 'warning', cause: errorMessage(error) };
     }
   }
 }

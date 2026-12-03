@@ -55,7 +55,7 @@ describe('1Password startup refresh', () => {
     harness.readVariables.mockRejectedValueOnce(new Error('connection reset'));
 
     harness.advance(REFRESH_INTERVAL_MS);
-    expect(await harness.startup.refresh()).toMatchObject({ kind: 'failed' });
+    expect(await harness.startup.refresh()).toMatchObject({ kind: 'refresh-failed' });
     expect(harness.env).toEqual(before);
     expect(await harness.startup.refresh()).toEqual({ kind: 'skipped' });
 

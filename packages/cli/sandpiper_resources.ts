@@ -12,6 +12,7 @@ import {
   createTurnControlExtension,
   type SandpiperIdentityExtensionOptions,
 } from '../../extensions/system/extension-factories.js';
+import type { Reporter } from '../../extensions/system/reporter.js';
 import type { SkillLoadingToolOperations } from '../../extensions/system/skill-loading-tool.js';
 import { type CredentialPromptSources, createIdentityProcessState } from '../../extensions/system/startup-hooks.js';
 import { createTattlerExtension } from '../../extensions/tattler/index.js';
@@ -32,6 +33,7 @@ function inlineExtension(name: string, factory: ExtensionFactory): InlineExtensi
 
 export interface NeutralCapabilityExtensionOptions {
   readonly host: Host;
+  readonly reporter: Reporter;
   readonly agentDir: string;
   readonly onePassword: OnePasswordStartup;
   readonly diagnostic?: boolean;
@@ -76,10 +78,7 @@ export function createNeutralCapabilityExtensionFactories(
 
 export interface SandpiperExtensionDeps
   extends Omit<NeutralCapabilityExtensionOptions, 'diagnostic' | 'credentialPromptSources'>,
-    Pick<
-      SandpiperIdentityExtensionOptions,
-      'promptChangeDiffDir' | 'startupPrompt' | 'reporter' | 'systemPromptDiagnostic'
-    > {}
+    Pick<SandpiperIdentityExtensionOptions, 'promptChangeDiffDir' | 'startupPrompt' | 'systemPromptDiagnostic'> {}
 
 export function createSandpiperExtensionFactories(deps: SandpiperExtensionDeps): InlineExtension[] {
   const credentialPromptSources: CredentialPromptSources = {};

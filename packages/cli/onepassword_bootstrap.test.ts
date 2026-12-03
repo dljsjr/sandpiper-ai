@@ -9,6 +9,7 @@ import { testSandbox, testSession } from '../../devtools/testing/test-session.js
 import { createOnePasswordLoader, type LoadedOnePasswordEnvironment } from '../../extensions/onepassword/backend.js';
 import { createOnePasswordExtension } from '../../extensions/onepassword/index.js';
 import { OnePasswordStartup } from '../../extensions/onepassword/startup.js';
+import { createReporter } from '../../extensions/system/reporter.js';
 import { requestSecret, type SecretEventBus } from '../core/src/secret-channel.js';
 import { bootstrapOnePassword } from './onepassword_bootstrap.js';
 import { main, type StandaloneDeps } from './standalone_main.js';
@@ -64,7 +65,9 @@ async function fixture() {
         loadPi,
         onePassword: startup,
         bootstrapOnePassword,
-        createExtensionFactories: async ({ onePassword }) => [createOnePasswordExtension({}, onePassword)],
+        createExtensionFactories: async ({ onePassword, reporter }) => [
+          createOnePasswordExtension({ reporter }, onePassword),
+        ],
         tattlerTransport: createTestTattlerTransport().transport,
         resolveTattlerRuntimeDir: async () => undefined,
       } satisfies StandaloneDeps;
@@ -75,14 +78,14 @@ async function fixture() {
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
-async function bindExtension({ box }: Fixture, startup: OnePasswordStartup, diagnostic = false) {
+async function bindExtension({ box, output }: Fixture, startup: OnePasswordStartup, diagnostic = false) {
   const model = createModelScript({ toolCall: 'value' }, { text: 'done' });
   let bus: SecretEventBus | undefined;
   const proc = await testSession(box, model, {
     mode: 'tui',
     tools: ['value'],
     extensions: [
-      createOnePasswordExtension({ diagnostic }, startup),
+      createOnePasswordExtension({ diagnostic, reporter: createReporter(output.writeStderr) }, startup),
       (pi) => {
         bus = pi.events;
         pi.registerTool({
@@ -308,7 +311,7 @@ it('leaves the inherited value unchanged if no complete export can be made', asy
 
   expect(await main(deps)).toBe(0);
 
-  expect(deps.onePassword.error).toBeDefined();
+  expect(deps.onePassword.startupFailure?.kind).toBe('startup-failed');
   expect(deps.host.env[envName]).toBe('old-value');
   expect(deps.host.env.SANDPIPER_ONEPASSWORD_EXPORTS).toBeUndefined();
 });

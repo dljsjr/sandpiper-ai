@@ -1,9 +1,11 @@
 import type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
+import type { Reporter } from '../system/reporter.js';
 import type { CredentialPromptSources } from '../system/startup-hooks.js';
 import { registerSecretProvider } from './provider.js';
 import type { OnePasswordStartup } from './startup.js';
 
 interface OnePasswordExtensionOptions {
+  readonly reporter: Reporter;
   readonly diagnostic?: boolean;
   readonly credentialPromptSources?: CredentialPromptSources;
 }
@@ -22,21 +24,15 @@ export function createOnePasswordExtension(
       options.credentialPromptSources.onePasswordEnvironmentLoaded = () => environment !== undefined;
     }
     pi.on('session_start', (_event, ctx) => {
-      const startupError = startup.takeError();
-      if (startupError !== undefined) {
-        if (ctx.hasUI) ctx.ui.notify(startupError, 'error');
-        else console.error(startupError);
-      }
+      const outcome = startup.takeStartupFailure();
+      if (outcome !== undefined) options.reporter.report(ctx, outcome);
     });
     pi.on('before_agent_start', async (_event, ctx) => {
       const outcome = await startup.refresh();
       if (outcome.kind === 'synced') {
         for (const { name, value } of outcome.changed) addMask(name, value);
-      } else if (outcome.kind === 'failed') {
-        ctx.ui.notify(
-          `Could not refresh the 1Password Environment; keeping the current values. ${outcome.message}`,
-          'warning',
-        );
+      } else if (outcome.kind === 'refresh-failed') {
+        options.reporter.report(ctx, outcome);
       }
     });
   };

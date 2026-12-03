@@ -57,6 +57,7 @@ function warnAtSessionStart(message: string, output: OutputPort): InlineExtensio
 
 async function prepare(deps: StandaloneDeps): Promise<Startup> {
   const { host, output, onePassword } = deps;
+  const reporter = createReporter(output.writeStderr);
   clearInheritedSecretExports(host.env);
   host.setTitle('sandpiper');
   host.env.AI_AGENT = 'sandpiper';
@@ -78,10 +79,10 @@ async function prepare(deps: StandaloneDeps): Promise<Startup> {
   const offline = agentDirArgs.args.includes('--offline') || /^(1|true|yes)$/i.test(host.env.PI_OFFLINE ?? '');
   if (!parsed.help && !parsed.version && !invalidArgs && !offline) {
     await deps.bootstrapOnePassword(host.cwd, agentDir, parsed.projectTrustOverride, onePassword);
-    if (onePassword.error !== undefined) {
+    if (onePassword.startupFailure !== undefined) {
       host.onExit(() => {
-        const error = onePassword.takeError();
-        if (error !== undefined) output.writeStderr(error);
+        const outcome = onePassword.takeStartupFailure();
+        if (outcome !== undefined) reporter.report(undefined, outcome);
       });
     }
   }
@@ -97,7 +98,7 @@ async function prepare(deps: StandaloneDeps): Promise<Startup> {
     tattlerRuntimeDir,
     tattlerTransport: deps.tattlerTransport,
     promptChangeDiffDir: host.env.HOME,
-    reporter: createReporter(output.writeStderr),
+    reporter,
   });
   if (tattlerWarning !== undefined) extensionFactories.push(warnAtSessionStart(tattlerWarning, output));
   return { kind: 'ready', run: () => pi.main(args, { extensionFactories }) };

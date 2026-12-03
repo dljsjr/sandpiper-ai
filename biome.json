@@ -156,7 +156,6 @@
         "!**/test-output-buffer.ts",
         "!extensions/chorus.ts",
         "!extensions/chorus/chorus-runtime.ts",
-        "!extensions/onepassword/index.ts",
         "!extensions/system/prompt-contributions.ts",
         "!extensions/tattler/index.ts",
         "!extensions/tattler/tattler-identity.ts",

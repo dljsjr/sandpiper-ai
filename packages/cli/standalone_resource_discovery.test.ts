@@ -30,6 +30,7 @@ it('loads custom skills, prompts and themes without bundled resources', async ()
   const proc = await startProcess(box, createModelScript(), {
     extensions: createNeutralCapabilityExtensionFactories({
       host,
+      reporter: { report: () => {} },
       onePassword: createOnePasswordStartup(host),
       agentDir: box.agentDir,
       tattlerRuntimeDir: undefined,
