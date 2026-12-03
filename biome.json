@@ -184,6 +184,15 @@
     {
       "includes": [
         "**/*.test.ts",
+        "**/test-helpers.ts",
+        "!extensions/chorus.test.ts",
+        "!packages/cli/onepassword_bootstrap.test.ts"
+      ],
+      "plugins": ["./devtools/lint/no-extension-api-stubs.grit"]
+    },
+    {
+      "includes": [
+        "**/*.test.ts",
         "!**/*.contract.test.ts",
         "!**/*.e2e.test.ts",
         "!packages/cli/onepassword_bootstrap.test.ts",

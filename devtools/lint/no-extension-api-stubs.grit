@@ -1,0 +1,12 @@
+language js
+
+or {
+  `$stub as ExtensionAPI`,
+  TsTypeAssertionExpression(ty=TsReferenceType(name=`ExtensionAPI`)),
+  `$stub as ExtensionAPI | undefined`,
+  `$stub as Partial<ExtensionAPI>`,
+  `$stub as Pick<ExtensionAPI, $keys>`,
+  `$stub as ExtensionAPI[$key]`
+} where {
+  register_diagnostic(span=$match, message="Tests run extensions through the session harness instead of stubbing ExtensionAPI.")
+}

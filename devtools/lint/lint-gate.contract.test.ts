@@ -49,6 +49,19 @@ const testProbe = [
   '});',
 ];
 
+const extensionStubProbe = [
+  "import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';",
+  'export const direct = { on() {} } as ExtensionAPI;',
+  'export const double = { on() {} } as unknown as ExtensionAPI;',
+  'export const angle = <ExtensionAPI>{ on() {} };',
+  'export const union = { on() {} } as ExtensionAPI | undefined;',
+  'export const partial = { on() {} } as Partial<ExtensionAPI>;',
+  "export const pick = { on() {} } as Pick<ExtensionAPI, 'on' | 'registerTool'>;",
+  "export const method = (() => {}) as ExtensionAPI['on'];",
+  "export type On = ExtensionAPI['on'];",
+];
+const extensionStubFindings = ['2:plugin', '3:plugin', '4:plugin', '5:plugin', '6:plugin', '7:plugin', '8:plugin'];
+
 describe('lint gate', () => {
   it('rejects processes, module replacement, and output assertions in unit tests', () => {
     expect(findings('extensions/probe/probe.test.ts', testProbe)).toEqual([
@@ -61,6 +74,22 @@ describe('lint gate', () => {
       '8:lint/style/noRestrictedGlobals',
       '9:plugin',
     ]);
+  });
+
+  it('rejects ExtensionAPI casts in unit tests', () => {
+    expect(findings('extensions/probe/extension-api.test.ts', extensionStubProbe)).toEqual(extensionStubFindings);
+  });
+
+  it('also rejects ExtensionAPI casts in test helpers', () => {
+    expect(findings('extensions/probe/test-helpers.ts', extensionStubProbe)).toEqual(extensionStubFindings);
+  });
+
+  it('scopes the ExtensionAPI rule away from production files', () => {
+    expect(findings('extensions/probe/extension-api.ts', extensionStubProbe)).toEqual([]);
+  });
+
+  it('honors the legacy ExtensionAPI stub allowlist', () => {
+    expect(findings('extensions/chorus.test.ts', extensionStubProbe)).toEqual([]);
   });
 
   it('allows processes and output in contract tests, and still rejects module replacement', () => {
