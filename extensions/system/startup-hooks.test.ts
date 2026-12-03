@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { getCurrentSystemMessage } from '@earendil-works/pi-ai';
 import type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
 import { expect, it, vi } from 'vitest';
 import {
@@ -8,6 +9,7 @@ import {
   type Sandbox,
 } from '../../devtools/testing/session-harness.js';
 import { createTestHost } from '../../devtools/testing/test-host.js';
+import { createTestReporter } from '../../devtools/testing/test-reporter.js';
 import { testSandbox, testSession } from '../../devtools/testing/test-session.js';
 import type { RenderedText } from '../../packages/core/src/prompt-template.js';
 import type { StartupPromptDependencies } from '../../packages/core/src/startup-prompt.js';
@@ -151,6 +153,38 @@ it('collects public startup contributions once, deduplicates ids and orders phas
   expect(model.requests).toHaveLength(2);
   for (const request of model.requests)
     expect(request.systemPrompt.startsWith(`<header/>\n\n${text}\n\n<memory>recent facts</memory>`)).toBe(true);
+});
+
+it('reports a failed contribution once, without dropping other contributions or aborting the turn', async () => {
+  const model = createModelScript({ text: 'first' }, { text: 'second' });
+  const { reporter, outcomes } = createTestReporter();
+  const { proc } = await open(await testSandbox(), model, { mode: 'print' }, { reporter }, [
+    (pi) => {
+      pi.on('session_start', () => {
+        pi.events.emit(SANDPIPER_PROMPT_CONTRIBUTION_CHANNEL, {
+          id: 'broken',
+          getContent: async () => {
+            throw new Error('fixture contribution failure');
+          },
+        });
+        pi.events.emit(SANDPIPER_PROMPT_CONTRIBUTION_CHANNEL, { id: 'valid', getContent: () => '<memory/>' });
+      });
+    },
+  ]);
+  await proc.prompt('first');
+  await proc.prompt('second');
+  expect(outcomes).toEqual([
+    {
+      domain: 'prompt',
+      kind: 'contribution-failed',
+      level: 'error',
+      contributionId: 'broken',
+      cause: 'fixture contribution failure',
+    },
+  ]);
+  expect(model.requests.map(({ messages }) => getCurrentSystemMessage(messages)?.sections?.preamble)).toEqual(
+    Array(2).fill(`${text}\n\n<memory/>`),
+  );
 });
 
 it('runs the diagnostic command without a model request and maps spans past prepended contributions', async () => {

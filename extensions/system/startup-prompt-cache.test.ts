@@ -318,11 +318,12 @@ it.each([true, false])(
     mkdirSync(path);
     const model = createModelScript({ text: 'one' }, { text: 'two' }, { text: 'three' });
     let appendix = 'First Pi append';
+    const outcomes: Outcome[] = [];
     const proc = await open(
       box,
       model,
-      { mode: 'tui' },
-      { diffDir: hasDiffDir ? path : undefined, append: () => appendix },
+      { mode: 'print' },
+      { diffDir: hasDiffDir ? path : undefined, append: () => appendix, outcomes },
     );
     await proc.prompt('first');
     appendix = 'Changed Pi append';
@@ -332,11 +333,14 @@ it.each([true, false])(
     expect(
       model.requests.map(({ systemPrompt }) => systemPrompt.match(/(?:First|Changed|Third) Pi append/)?.[0]),
     ).toEqual(['First Pi append', 'Changed Pi append', 'Third Pi append']);
-    expect(proc.ui.filter((event) => event.kind === 'notify').map(({ level }) => level)).toEqual([
-      'warning',
-      'warning',
-    ]);
     const file = `${fakeTime}-CHANGED-SYSPROMPT.diff`;
+    const outcome = {
+      domain: 'prompt',
+      kind: 'changed',
+      level: 'warning',
+      diffPath: hasDiffDir ? join(path, file) : undefined,
+    };
+    expect(outcomes).toStrictEqual([outcome, outcome]);
     expect(readdirSync(path)).toEqual(hasDiffDir ? [file] : []);
     if (hasDiffDir) {
       const diff = readFileSync(join(path, file), 'utf8');

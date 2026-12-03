@@ -155,8 +155,7 @@
         "!**/*.test.ts",
         "!**/test-output-buffer.ts",
         "!extensions/chorus.ts",
-        "!extensions/chorus/chorus-runtime.ts",
-        "!extensions/system/prompt-contributions.ts"
+        "!extensions/chorus/chorus-runtime.ts"
       ],
       "plugins": ["./devtools/lint/no-console.grit"]
     },

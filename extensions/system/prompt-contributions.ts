@@ -1,4 +1,8 @@
 import { joinRendered, type RenderedText } from '../../packages/core/src/prompt-template.js';
+import { errorMessage } from '../../packages/core/src/utils.js';
+import type { PromptOutcome } from './prompt-outcome.js';
+
+type ContributionFailure = Extract<PromptOutcome, { kind: 'contribution-failed' }>;
 
 export const SANDPIPER_PROMPT_CONTRIBUTION_CHANNEL = 'sandpiper:prompt-contribution';
 
@@ -43,7 +47,7 @@ export function applyPromptContributions(
 
 export class SandpiperPromptContributionCollector {
   readonly #contributions = new Map<string, SandpiperPromptContribution>();
-  #resolved: ResolvedPromptContributions | undefined;
+  #resolved: Promise<ResolvedPromptContributions> | undefined;
 
   add(value: unknown): void {
     if (this.#resolved !== undefined || !isSandpiperPromptContribution(value)) {
@@ -62,11 +66,15 @@ export class SandpiperPromptContributionCollector {
     this.#resolved = undefined;
   }
 
-  async resolve(): Promise<ResolvedPromptContributions> {
-    if (this.#resolved !== undefined) {
-      return this.#resolved;
-    }
+  async resolve(): Promise<{ contributions: ResolvedPromptContributions; failures: readonly ContributionFailure[] }> {
+    if (this.#resolved !== undefined) return { contributions: await this.#resolved, failures: [] };
 
+    const failures: ContributionFailure[] = [];
+    this.#resolved = this.#collect(failures);
+    return { contributions: await this.#resolved, failures };
+  }
+
+  async #collect(failures: ContributionFailure[]): Promise<ResolvedPromptContributions> {
     const prepend: string[] = [];
     const append: string[] = [];
 
@@ -75,8 +83,13 @@ export class SandpiperPromptContributionCollector {
       try {
         content = await contribution.getContent();
       } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        console.error(`Sandpiper prompt contribution "${contribution.id}" failed: ${message}`);
+        failures.push({
+          domain: 'prompt',
+          kind: 'contribution-failed',
+          level: 'error',
+          contributionId: contribution.id,
+          cause: errorMessage(err),
+        });
         continue;
       }
 
@@ -91,7 +104,6 @@ export class SandpiperPromptContributionCollector {
       }
     }
 
-    this.#resolved = { prepend, append };
-    return this.#resolved;
+    return { prepend, append };
   }
 }

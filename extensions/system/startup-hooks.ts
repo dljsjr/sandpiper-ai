@@ -346,9 +346,10 @@ export function registerStartupPromptHooks(pi: ExtensionAPI, options: StartupPro
     };
   };
 
-  const applyResolvedContributions = async (systemPrompt: RenderedText) => {
-    const resolvedContributions = await promptContributions.resolve();
-    return applyPromptContributions(systemPrompt, resolvedContributions);
+  const applyResolvedContributions = async (ctx: ExtensionContext, systemPrompt: RenderedText) => {
+    const { contributions, failures } = await promptContributions.resolve();
+    for (const failure of failures) reporter.report(ctx, failure);
+    return applyPromptContributions(systemPrompt, contributions);
   };
 
   if (diagnosticCommand) {
@@ -368,7 +369,9 @@ export function registerStartupPromptHooks(pi: ExtensionAPI, options: StartupPro
         if (!identity) return;
         const result = await buildEffectiveSystemPrompt(ctx, ctx.getSystemPromptOptions(), identity);
         const finalSystemPrompt =
-          result.prompt === undefined ? ctx.getSystemPrompt() : (await applyResolvedContributions(result.prompt)).text;
+          result.prompt === undefined
+            ? ctx.getSystemPrompt()
+            : (await applyResolvedContributions(ctx, result.prompt)).text;
         await diagnosticCommand.onPrompt(finalSystemPrompt, result.sources);
       },
     });
@@ -386,7 +389,7 @@ export function registerStartupPromptHooks(pi: ExtensionAPI, options: StartupPro
         return;
       }
 
-      const preamble = await applyResolvedContributions(result.prompt);
+      const preamble = await applyResolvedContributions(ctx, result.prompt);
       diagnosticCommand?.onPreamble?.(preamble, result.prompt.blocks);
       const finalSystemPrompt = preamble.text;
 
@@ -396,17 +399,18 @@ export function registerStartupPromptHooks(pi: ExtensionAPI, options: StartupPro
       }
       lastKnownSystemPrompt ??= finalSystemPrompt;
       if (lastKnownSystemPrompt !== finalSystemPrompt) {
-        if (promptChangeDiffDir === undefined) {
-          ctx.ui.notify('unexpected system prompt change!', 'warning');
-        } else {
-          const outFilePath = join(promptChangeDiffDir, `${host.now()}-CHANGED-SYSPROMPT.diff`);
-          ctx.ui.notify(`unexpected system prompt change! Check ${outFilePath}`, 'warning');
+        const diffPath =
+          promptChangeDiffDir === undefined
+            ? undefined
+            : join(promptChangeDiffDir, `${host.now()}-CHANGED-SYSPROMPT.diff`);
+        if (diffPath !== undefined) {
           appendFileSync(
-            outFilePath,
+            diffPath,
             createTwoFilesPatch('previousPrompt', 'newPrompt', lastKnownSystemPrompt, finalSystemPrompt),
             { encoding: 'utf8' },
           );
         }
+        reporter.report(ctx, { domain: 'prompt', kind: 'changed', level: 'warning', diffPath });
       }
 
       takePromptOwnership(event.systemPromptOptions, finalSystemPrompt, result.skillToolExposure);
