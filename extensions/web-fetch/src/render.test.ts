@@ -190,20 +190,21 @@ describe('RendererFetchAdapter', () => {
     await expect(adapter.fetch('https://example.com/')).rejects.toBeInstanceOf(Error);
   });
 
-  it('names the renderer when it fails', async () => {
+  it('retains the renderer ID and cause when it fails', async () => {
+    const failure = new Error('CouldntResolveHost');
     const adapter = new RendererFetchAdapter(
       {
         id: 'obscura',
         render: async () => {
-          throw new Error('CouldntResolveHost');
+          throw failure;
         },
       },
       unused,
     );
 
-    await expect(adapter.fetch('https://example.com/')).rejects.toThrow(
-      'Rendering with obscura failed: CouldntResolveHost',
-    );
+    await expect(adapter.fetch('https://example.com/')).rejects.toMatchObject({
+      cause: { renderer: 'obscura', error: failure },
+    });
   });
 
   it.each([

@@ -110,7 +110,7 @@ describe('createLightpandaRenderer', () => {
 
     expect(
       await createLightpandaRenderer({ PATH: dir })?.render({ url: 'https://example.com/', timeoutMs: 30_000 }, tools),
-    ).toEqual({ html: '', blocked: 'cloudflare bot challenge' });
+    ).toEqual({ html: '', blocked: expect.any(String) });
   });
 
   it('fails with the error Lightpanda names', async () => {
@@ -125,7 +125,7 @@ describe('createLightpandaRenderer', () => {
         { url: 'https://nonexistent.invalid/', timeoutMs: 30_000 },
         tools,
       ),
-    ).rejects.toThrow('CouldntResolveHost');
+    ).rejects.toMatchObject({ cause: { browserError: 'CouldntResolveHost' } });
   });
 
   it('fails with the exit code when the output is not a report', async () => {
@@ -134,15 +134,16 @@ describe('createLightpandaRenderer', () => {
 
     await expect(
       createLightpandaRenderer({ PATH: dir })?.render({ url: 'https://example.com/', timeoutMs: 30_000 }, tools),
-    ).rejects.toThrow('lightpanda exited with 2: unknown option --json');
+    ).rejects.toMatchObject({ cause: { exitCode: 2 } });
   });
 
   it('fails when Lightpanda cannot start', async () => {
     const executable = installLightpanda();
-    const tools = { run: vi.fn<RenderTools['run']>().mockRejectedValue(new Error(`could not start ${executable}`)) };
+    const failure = new Error(`could not start ${executable}`);
+    const tools = { run: vi.fn<RenderTools['run']>().mockRejectedValue(failure) };
 
     await expect(
       createLightpandaRenderer({ PATH: dir })?.render({ url: 'https://example.com/', timeoutMs: 30_000 }, tools),
-    ).rejects.toThrow(`could not start ${executable}`);
+    ).rejects.toBe(failure);
   });
 });

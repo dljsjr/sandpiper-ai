@@ -32,7 +32,7 @@ A heading matches when its text equals the requested text. When no heading is an
 
 ## How a page is read
 
-`web_fetch` requests the page with the Fetch API, follows redirects, and gives up after 30 seconds. A status of 400 or more is returned as `HTTP error: <status>`.
+`web_fetch` requests the page with the Fetch API, follows redirects, and gives up after 30 seconds. A status of 400 or more returns a tool error with the HTTP status. An invalid filter also returns a tool error. A valid filter with no matches returns a notice instead.
 
 The response's media type picks the path. A `text/markdown`, `text/x-markdown`, or `text/plain` response is Markdown text and is returned as it is. Every other response is read as HTML:
 

@@ -143,7 +143,9 @@ export class RendererFetchAdapter implements FetchAdapter {
         },
       );
     } catch (error) {
-      throw new Error(`Rendering with ${id} failed: ${error instanceof Error ? error.message : String(error)}`);
+      throw new Error(`Rendering with ${id} failed: ${error instanceof Error ? error.message : String(error)}`, {
+        cause: { renderer: id, error },
+      });
     }
 
     if (result?.blocked) throw new Error(`Rendering with ${id} was blocked: ${result.blocked}`);

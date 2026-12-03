@@ -17,6 +17,7 @@ export interface WebFetchFilterResult<TContent> {
 
 export interface HtmlFilterObject {
   readonly stage: 'html';
+  readonly selector: string;
   readonly type: WebFetchFilterType;
   filterHtml(
     html: HtmlDocument,
@@ -86,7 +87,7 @@ class CssSelectorFilter implements HtmlFilterObject {
 
   constructor(
     type: WebFetchFilterType,
-    private readonly selector: string,
+    readonly selector: string,
   ) {
     this.type = type;
   }

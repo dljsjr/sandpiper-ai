@@ -3,6 +3,8 @@
  * Framework-independent — no pi imports.
  */
 
+import type { WebFetchPageDiagnostic } from './web-fetch-outcome.js';
+
 /** Raw result from the fetch adapter (before content extraction). */
 export interface FetchResult {
   /** Final URL after redirects. */
@@ -93,7 +95,7 @@ export interface PageLinks {
   readonly agentSkills?: PageLink;
 }
 
-export interface WebFetchResult {
+interface WebFetchPage {
   /** Final URL after redirects. */
   readonly url: string;
   /** Page title (from readability or <title> fallback). */
@@ -104,8 +106,6 @@ export interface WebFetchResult {
   readonly byline: string;
   /** Site name (if detected). */
   readonly siteName: string;
-  /** Markdown body content. */
-  readonly content: string;
   /** URL of the site's own Markdown version of the page, when the content came from it. */
   readonly markdownSource?: string;
   /** Supplemental llms.txt existence probe metadata. */
@@ -117,6 +117,12 @@ export interface WebFetchResult {
   /** Extracted links (when requested). */
   readonly links?: readonly ExtractedLink[];
 }
+
+export type WebFetchContent = WebFetchPage & { readonly content: string; readonly diagnostic?: never };
+
+export type WebFetchResult =
+  | WebFetchContent
+  | (WebFetchPage & { readonly diagnostic: WebFetchPageDiagnostic; readonly content?: never });
 
 export interface FetchOptions {
   /** Ask for HTML only. By default the adapter asks for a Markdown version first. */

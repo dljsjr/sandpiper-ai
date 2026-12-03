@@ -32,9 +32,10 @@ interface FetchedPageDetails {
   readonly title?: string;
   readonly llmsTxt?: LlmsTxtProbeResult;
   readonly filter?: WebFetchFilterDetails;
+  readonly diagnostic?: Extract<WebFetchOutcome, { level: 'info' }>;
 }
 
-export type WebFetchToolDetails = FetchedPageDetails | WebFetchOutcome;
+export type WebFetchToolDetails = FetchedPageDetails | Extract<WebFetchOutcome, { level: 'error' }>;
 
 export interface WebFetchToolResult {
   readonly content: TextContent[];
@@ -99,7 +100,8 @@ export function formatWebFetchResult(result: WebFetchResult): string {
     .filter(Boolean)
     .join('\n\n');
 
-  const body = header ? `${header}\n\n---\n\n${result.content}` : result.content;
+  const text = result.diagnostic ? renderWebFetchOutcome(result.diagnostic) : result.content;
+  const body = header ? `${header}\n\n---\n\n${text}` : text;
   const source = result.markdownSource ? `\nMarkdown source: ${result.markdownSource}` : '';
   let output = `URL: ${result.url}${source}\n\n${body}`;
 
@@ -127,7 +129,9 @@ function selectAdapter(
   adapter: FetchAdapter,
   input: WebFetchToolInput,
   renderAdapters: WebFetchToolDependencies['renderAdapters'],
-): { readonly adapter: FetchAdapter; readonly render: boolean } | { readonly failure: WebFetchOutcome } {
+):
+  | { readonly adapter: FetchAdapter; readonly render: boolean }
+  | { readonly failure: Extract<WebFetchOutcome, { level: 'error' }> } {
   const named = namedRenderer(input);
   if (input.render !== true && named === undefined) return { adapter, render: false };
   const common = { domain: 'web-fetch', level: 'error', url: input.url } as const;
@@ -143,7 +147,7 @@ function selectAdapter(
   return { adapter: selected, render: true };
 }
 
-function toolFailure(outcome: WebFetchOutcome): WebFetchToolResult {
+function toolFailure(outcome: Extract<WebFetchOutcome, { level: 'error' }>): WebFetchToolResult {
   return { content: [{ type: 'text', text: renderWebFetchOutcome(outcome) }], details: outcome, isError: true };
 }
 
@@ -162,13 +166,17 @@ export async function executeWebFetchTool(
       ...(selected.render ? { render: true } : {}),
     });
 
+    const content = [{ type: 'text' as const, text: formatWebFetchResult(result) }];
+    const { diagnostic } = result;
+    if (diagnostic?.level === 'error') return { content, details: diagnostic, isError: true };
     return {
-      content: [{ type: 'text', text: formatWebFetchResult(result) }],
+      content,
       details: {
         url: result.url,
         title: result.title,
         ...(result.llmsTxt === undefined ? {} : { llmsTxt: result.llmsTxt }),
         ...(result.filter === undefined ? {} : { filter: result.filter }),
+        ...(diagnostic === undefined ? {} : { diagnostic }),
       },
     };
   } catch (error) {

@@ -37,7 +37,9 @@ export function createObscuraRenderer(env: NodeJS.ProcessEnv): WebFetchRenderer 
       ]);
 
       if (exitCode !== 0) {
-        throw new Error(stderr.trim().slice(-STDERR_TAIL_CHARACTERS) || `obscura exited with ${exitCode}`);
+        throw new Error(stderr.trim().slice(-STDERR_TAIL_CHARACTERS) || `obscura exited with ${exitCode}`, {
+          cause: { exitCode },
+        });
       }
       if (stdout.includes(CLOUDFLARE_CHALLENGE_MARKER)) return { html: '', blocked: 'cloudflare bot challenge' };
 

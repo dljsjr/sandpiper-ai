@@ -26,6 +26,7 @@ import {
   type FetchAdapter,
   type FetchResult,
   type LlmsTxtProbeResult,
+  type WebFetchContent,
   type WebFetchFilterSpec,
   WebFetchFilterType,
   type WebFetchResult,
@@ -44,51 +45,39 @@ export interface PipelineOptions {
   readonly probeLlmsTxt?: (url: string) => Promise<LlmsTxtProbeResult>;
 }
 
-function noMatchMessage(filter: WebFetchFilterSpec): string {
-  switch (filter.type) {
-    case WebFetchFilterType.CssSelector:
-      return `No content matched CSS selector: ${filter.selector}`;
-    case WebFetchFilterType.MarkdownSection:
-      return `No content matched Markdown section: ${filter.heading}`;
-  }
-}
-
-function filterErrorMessage(filter: WebFetchFilterSpec, error: string): string {
-  switch (filter.type) {
-    case WebFetchFilterType.CssSelector:
-      return `CSS selector filter failed: ${error}`;
-    case WebFetchFilterType.MarkdownSection:
-      return `Markdown section filter failed: ${error}`;
-  }
+function noMatch(url: string, filter: WebFetchFilterSpec) {
+  return { domain: 'web-fetch', kind: 'filter-no-match', level: 'info', url, filter } as const;
 }
 
 async function applyMarkdownFilter(
   markdown: string,
-  result: WebFetchResult,
+  result: WebFetchContent,
   filter: MarkdownFilterObject,
   filterSpec: WebFetchFilterSpec,
   options?: PipelineOptions,
 ): Promise<WebFetchResult> {
   const filtered = await filter.filterMarkdown(markdown, { url: result.url });
-  const content = filtered.details.matched ? filtered.content : noMatchMessage(filterSpec);
-  const filteredResult = {
-    ...result,
-    content,
-    filter: filtered.details,
-  };
-
-  if (options?.followLinks) {
-    return { ...filteredResult, links: filtered.details.matched ? extractLinksFromMarkdown(content) : [] };
+  if (!filtered.details.matched) {
+    return {
+      ...result,
+      content: undefined,
+      diagnostic: noMatch(result.url, filterSpec),
+      filter: filtered.details,
+      ...(options?.followLinks ? { links: [] } : {}),
+    };
   }
-
-  return filteredResult;
+  return {
+    ...result,
+    content: filtered.content,
+    filter: filtered.details,
+    ...(options?.followLinks ? { links: extractLinksFromMarkdown(filtered.content) } : {}),
+  };
 }
 
 async function applyHtmlFilter(
   html: string,
   url: string,
   filter: HtmlFilterObject,
-  filterSpec: WebFetchFilterSpec,
   llmsTxt: LlmsTxtProbeResult,
   options?: PipelineOptions,
 ): Promise<WebFetchResult> {
@@ -102,9 +91,16 @@ async function applyHtmlFilter(
       excerpt: metadata.excerpt,
       byline: metadata.byline,
       siteName: metadata.siteName,
-      content: filtered.details.error
-        ? filterErrorMessage(filterSpec, filtered.details.error)
-        : noMatchMessage(filterSpec),
+      diagnostic: filtered.details.error
+        ? {
+            domain: 'web-fetch',
+            kind: 'invalid-selector',
+            level: 'error',
+            url,
+            selector: filter.selector,
+            cause: filtered.details.error,
+          }
+        : noMatch(url, { type: WebFetchFilterType.CssSelector, selector: filter.selector }),
       llmsTxt,
       filter: filtered.details,
     };
@@ -133,7 +129,7 @@ function declaredRelations(fetchResult: FetchResult, isText: boolean): readonly 
 }
 
 // A body that is already text. Parsing it as HTML would collapse its line structure.
-function isTextResponse(fetchResult: FetchResult): boolean {
+function isTextResponse(fetchResult: FetchResult): fetchResult is FetchResult & { readonly contentType: string } {
   return isMarkdownMediaType(fetchResult.contentType);
 }
 
@@ -153,7 +149,7 @@ async function fetchMarkdownAlternate(
 
 /** Finish a result whose content is already Markdown text. */
 async function markdownTextResult(
-  result: WebFetchResult,
+  result: WebFetchContent,
   filter: WebFetchFilter | undefined,
   options: PipelineOptions | undefined,
 ): Promise<WebFetchResult> {
@@ -200,7 +196,14 @@ async function fetchAndExtract(
   // The Markdown version request turns its failures into a fallback to the page, an abort included.
   options?.signal?.throwIfAborted();
 
-  const result = await pageResult(fetchResult, isText, alternate, llmsTxt, filter, options);
+  const result = await pageResult(
+    fetchResult,
+    isText ? fetchResult.contentType : undefined,
+    alternate,
+    llmsTxt,
+    filter,
+    options,
+  );
   const pageLinks = findPageLinks(relations, fetchResult.url);
   return pageLinks ? { ...result, pageLinks } : result;
 }
@@ -208,7 +211,7 @@ async function fetchAndExtract(
 /** The page's content and metadata, read from whichever version of the page was fetched. */
 async function pageResult(
   fetchResult: FetchResult,
-  isText: boolean,
+  textMediaType: string | undefined,
   alternate: FetchResult | undefined,
   llmsTxt: LlmsTxtProbeResult,
   filter: WebFetchFilter | undefined,
@@ -221,12 +224,18 @@ async function pageResult(
       excerpt: '',
       byline: '',
       siteName: '',
-      content: `HTTP error: ${fetchResult.statusCode}`,
+      diagnostic: {
+        domain: 'web-fetch',
+        kind: 'http-error',
+        level: 'error',
+        url: fetchResult.url,
+        statusCode: fetchResult.statusCode,
+      },
       llmsTxt,
     };
   }
 
-  if (isText) {
+  if (textMediaType !== undefined) {
     const result = {
       url: fetchResult.url,
       title: '',
@@ -237,11 +246,17 @@ async function pageResult(
       llmsTxt,
     };
     if (filter?.stage === 'html' && options?.filter) {
-      const error = `the response is ${fetchResult.contentType}, not HTML`;
       return {
         ...result,
-        content: filterErrorMessage(options.filter, error),
-        filter: { type: filter.type, matched: false, matchCount: 0, error },
+        content: undefined,
+        diagnostic: {
+          domain: 'web-fetch',
+          kind: 'expected-html',
+          level: 'error',
+          url: result.url,
+          contentType: textMediaType,
+        },
+        filter: { type: filter.type, matched: false, matchCount: 0 },
       };
     }
 
@@ -257,8 +272,8 @@ async function pageResult(
     );
   }
 
-  if (filter?.stage === 'html' && options?.filter) {
-    return applyHtmlFilter(fetchResult.body, fetchResult.url, filter, options.filter, llmsTxt, options);
+  if (filter?.stage === 'html') {
+    return applyHtmlFilter(fetchResult.body, fetchResult.url, filter, llmsTxt, options);
   }
 
   const extracted = extractContent(fetchResult.body, fetchResult.url);

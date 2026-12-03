@@ -408,7 +408,7 @@ describe('fetchAndExtract', () => {
         signal: controller.signal,
         probeLlmsTxt: async (url) => missingLlmsTxt(url),
       }),
-    ).rejects.toThrow(/abort/i);
+    ).rejects.toMatchObject({ name: 'AbortError' });
   });
 
   it('should extract links when followLinks is true', async () => {
@@ -445,7 +445,11 @@ describe('fetchAndExtract', () => {
       filter: { type: WebFetchFilterType.CssSelector, selector: '.missing' },
     });
 
-    expect(result.content).toBe('No content matched CSS selector: .missing');
+    expect(result.diagnostic).toMatchObject({
+      kind: 'filter-no-match',
+      level: 'info',
+      filter: { selector: '.missing' },
+    });
     expect(result.filter).toEqual({ type: WebFetchFilterType.CssSelector, matched: false, matchCount: 0 });
   });
 
@@ -454,9 +458,13 @@ describe('fetchAndExtract', () => {
       filter: { type: WebFetchFilterType.CssSelector, selector: '[' },
     });
 
-    expect(result.content).toContain('CSS selector filter failed:');
+    expect(result.diagnostic).toMatchObject({
+      kind: 'invalid-selector',
+      level: 'error',
+      selector: '[',
+      cause: expect.any(String),
+    });
     expect(result.filter).toMatchObject({ type: WebFetchFilterType.CssSelector, matched: false, matchCount: 0 });
-    expect(result.filter?.error).toBeDefined();
   });
 
   it('should apply a Markdown section filter after markdown conversion', async () => {
@@ -497,7 +505,11 @@ describe('fetchAndExtract', () => {
       filter: { type: WebFetchFilterType.MarkdownSection, heading: 'Missing Section' },
     });
 
-    expect(result.content).toBe('No content matched Markdown section: Missing Section');
+    expect(result.diagnostic).toMatchObject({
+      kind: 'filter-no-match',
+      level: 'info',
+      filter: { heading: 'Missing Section' },
+    });
     expect(result.filter).toEqual({ type: WebFetchFilterType.MarkdownSection, matched: false, matchCount: 0 });
   });
 
@@ -559,12 +571,11 @@ describe('fetchAndExtract', () => {
       filter: { type: WebFetchFilterType.CssSelector, selector: 'h2' },
     });
 
-    expect(result.content).toBe('CSS selector filter failed: the response is text/plain, not HTML');
+    expect(result.diagnostic).toMatchObject({ kind: 'expected-html', level: 'error', contentType: 'text/plain' });
     expect(result.filter).toEqual({
       type: WebFetchFilterType.CssSelector,
       matched: false,
       matchCount: 0,
-      error: 'the response is text/plain, not HTML',
     });
   });
 
@@ -575,13 +586,18 @@ describe('fetchAndExtract', () => {
 
   it('should return error message for HTTP errors', async () => {
     const result = await fetchAndExtract(adapter, `${baseUrl}/error`);
-    expect(result.content).toContain('HTTP error: 500');
+    expect(result.diagnostic).toEqual({
+      domain: 'web-fetch',
+      kind: 'http-error',
+      level: 'error',
+      url: `${baseUrl}/error`,
+      statusCode: 500,
+    });
   });
 
   it('should fall back to raw conversion when readability fails', async () => {
     const result = await fetchAndExtract(adapter, `${baseUrl}/minimal`);
     // Should still return something — the turndown fallback
-    expect(result.content).toBeDefined();
-    expect(result.content.length).toBeGreaterThan(0);
+    expect(result.content?.length).toBeGreaterThan(0);
   });
 });

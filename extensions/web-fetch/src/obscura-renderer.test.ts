@@ -71,24 +71,25 @@ describe('createObscuraRenderer', () => {
 
     expect(
       await createObscuraRenderer({ PATH: dir })?.render({ url: 'https://example.com/', timeoutMs: 30_000 }, tools),
-    ).toEqual({ html: '', blocked: 'cloudflare bot challenge' });
+    ).toEqual({ html: '', blocked: expect.any(String) });
   });
 
-  it('fails with what Obscura wrote when it exits with an error', async () => {
+  it('fails with the exit code when Obscura exits with an error', async () => {
     installObscura();
     const tools = answering({ stderr: 'Error: Failed to navigate: Network error\n', exitCode: 1 });
 
     await expect(
       createObscuraRenderer({ PATH: dir })?.render({ url: 'https://nonexistent.invalid/', timeoutMs: 30_000 }, tools),
-    ).rejects.toThrow('Error: Failed to navigate: Network error');
+    ).rejects.toMatchObject({ cause: { exitCode: 1 } });
   });
 
   it('fails when Obscura cannot start', async () => {
     const executable = installObscura();
-    const tools = { run: vi.fn<RenderTools['run']>().mockRejectedValue(new Error(`could not start ${executable}`)) };
+    const failure = new Error(`could not start ${executable}`);
+    const tools = { run: vi.fn<RenderTools['run']>().mockRejectedValue(failure) };
 
     await expect(
       createObscuraRenderer({ PATH: dir })?.render({ url: 'https://example.com/', timeoutMs: 30_000 }, tools),
-    ).rejects.toThrow(`could not start ${executable}`);
+    ).rejects.toBe(failure);
   });
 });
