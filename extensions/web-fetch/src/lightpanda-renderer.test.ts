@@ -125,7 +125,7 @@ describe('createLightpandaRenderer', () => {
         { url: 'https://nonexistent.invalid/', timeoutMs: 30_000 },
         tools,
       ),
-    ).rejects.toMatchObject({ cause: { browserError: 'CouldntResolveHost' } });
+    ).rejects.toMatchObject({ browserError: 'CouldntResolveHost' });
   });
 
   it('fails with the exit code when the output is not a report', async () => {
@@ -134,7 +134,7 @@ describe('createLightpandaRenderer', () => {
 
     await expect(
       createLightpandaRenderer({ PATH: dir })?.render({ url: 'https://example.com/', timeoutMs: 30_000 }, tools),
-    ).rejects.toMatchObject({ cause: { exitCode: 2 } });
+    ).rejects.toMatchObject({ exitCode: 2 });
   });
 
   it('fails when Lightpanda cannot start', async () => {

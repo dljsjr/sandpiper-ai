@@ -3,7 +3,7 @@
  * Framework-independent — no pi imports.
  */
 
-import { findExecutable, type RenderResult, type WebFetchRenderer } from './render.js';
+import { BrowserProcessError, findExecutable, type RenderResult, type WebFetchRenderer } from './render.js';
 
 // Content loaded by script is usually present once the network goes quiet.
 const MAX_SETTLE_MS = 8_000;
@@ -18,6 +18,12 @@ interface LightpandaReport {
   readonly content: string;
   readonly error?: string;
   readonly botChallenge?: string;
+}
+
+class LightpandaReportError extends Error {
+  constructor(readonly browserError: string) {
+    super(browserError);
+  }
 }
 
 function text(value: unknown): string | undefined {
@@ -80,12 +86,13 @@ export function createLightpandaRenderer(env: NodeJS.ProcessEnv): WebFetchRender
 
       const report = parseReport(stdout);
       if (!report) {
-        throw new Error(`lightpanda exited with ${exitCode}: ${stderr.trim().slice(-STDERR_TAIL_CHARACTERS)}`, {
-          cause: { exitCode },
-        });
+        throw new BrowserProcessError(
+          exitCode,
+          `lightpanda exited with ${exitCode}: ${stderr.trim().slice(-STDERR_TAIL_CHARACTERS)}`,
+        );
       }
       if (report.botChallenge) return { html: '', blocked: `${report.botChallenge} bot challenge` };
-      if (report.error) throw new Error(report.error, { cause: { browserError: report.error } });
+      if (report.error) throw new LightpandaReportError(report.error);
 
       const contentType = headerValue(report, 'content-type');
       const linkHeader = headerValue(report, 'link');

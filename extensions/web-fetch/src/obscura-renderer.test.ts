@@ -80,7 +80,7 @@ describe('createObscuraRenderer', () => {
 
     await expect(
       createObscuraRenderer({ PATH: dir })?.render({ url: 'https://nonexistent.invalid/', timeoutMs: 30_000 }, tools),
-    ).rejects.toMatchObject({ cause: { exitCode: 1 } });
+    ).rejects.toMatchObject({ exitCode: 1 });
   });
 
   it('fails when Obscura cannot start', async () => {

@@ -9,6 +9,7 @@
 import { accessSync, constants, statSync } from 'node:fs';
 import { delimiter, join, resolve } from 'node:path';
 import type { Host } from '../../../packages/core/src/host.js';
+import { errorMessage } from '../../../packages/core/src/utils.js';
 import { mediaType } from './media-types.js';
 import type { FetchAdapter, FetchOptions, FetchResult } from './types.js';
 
@@ -30,6 +31,24 @@ export interface RenderRequest {
 export interface RenderTools {
   /** Run directly, with the request's deadline, cancellation signal, and output limit. */
   run(command: string, args: readonly string[]): ReturnType<Host['run']>;
+}
+
+export class BrowserProcessError extends Error {
+  constructor(
+    readonly exitCode: number | null,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+class RendererFetchError extends Error {
+  constructor(
+    readonly renderer: string,
+    cause: unknown,
+  ) {
+    super(`Rendering with ${renderer} failed: ${errorMessage(cause)}`, { cause });
+  }
 }
 
 export interface RenderResult {
@@ -143,9 +162,7 @@ export class RendererFetchAdapter implements FetchAdapter {
         },
       );
     } catch (error) {
-      throw new Error(`Rendering with ${id} failed: ${error instanceof Error ? error.message : String(error)}`, {
-        cause: { renderer: id, error },
-      });
+      throw new RendererFetchError(id, error);
     }
 
     if (result?.blocked) throw new Error(`Rendering with ${id} was blocked: ${result.blocked}`);

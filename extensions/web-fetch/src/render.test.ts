@@ -203,7 +203,8 @@ describe('RendererFetchAdapter', () => {
     );
 
     await expect(adapter.fetch('https://example.com/')).rejects.toMatchObject({
-      cause: { renderer: 'obscura', error: failure },
+      renderer: 'obscura',
+      cause: failure,
     });
   });
 

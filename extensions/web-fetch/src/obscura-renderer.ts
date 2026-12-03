@@ -6,7 +6,7 @@
  * URL, status or headers.
  */
 
-import { findExecutable, type RenderResult, type WebFetchRenderer } from './render.js';
+import { BrowserProcessError, findExecutable, type RenderResult, type WebFetchRenderer } from './render.js';
 
 // Leave time to start the browser and read its output inside the request's limit.
 const HEADROOM_MS = 5_000;
@@ -37,9 +37,10 @@ export function createObscuraRenderer(env: NodeJS.ProcessEnv): WebFetchRenderer 
       ]);
 
       if (exitCode !== 0) {
-        throw new Error(stderr.trim().slice(-STDERR_TAIL_CHARACTERS) || `obscura exited with ${exitCode}`, {
-          cause: { exitCode },
-        });
+        throw new BrowserProcessError(
+          exitCode,
+          stderr.trim().slice(-STDERR_TAIL_CHARACTERS) || `obscura exited with ${exitCode}`,
+        );
       }
       if (stdout.includes(CLOUDFLARE_CHALLENGE_MARKER)) return { html: '', blocked: 'cloudflare bot challenge' };
 
