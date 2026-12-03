@@ -89,6 +89,34 @@
       }
     },
     {
+      "includes": ["packages/core/src/node-host.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedGlobals": {
+              "level": "error",
+              "options": {
+                "deniedGlobals": {
+                  "Bun": "Production code runs on Node and Bun, so it does not use Bun APIs."
+                }
+              }
+            },
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "@earendil-works/pi-coding-agent": {
+                    "importNames": ["getAgentDir"],
+                    "message": "The composition root resolves the agent directory once and passes it on."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "includes": [
         "**/*.test.ts",
         "!**/*.contract.test.ts",

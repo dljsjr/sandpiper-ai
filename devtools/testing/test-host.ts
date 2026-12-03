@@ -1,0 +1,188 @@
+import type { Host, RunOptions, RunResult, SpawnedProcess, SpawnOptions } from '../../packages/core/src/host.js';
+
+type HostValues = Pick<Host, 'env' | 'argv' | 'cwd' | 'platform' | 'pid' | 'uid' | 'homeDir' | 'tmpDir'>;
+
+interface TestHostOptions extends Partial<HostValues> {
+  readonly now?: number;
+  readonly alivePids?: readonly number[];
+}
+
+interface CommandCall<Options> {
+  readonly command: string;
+  readonly args: readonly string[];
+  readonly options: Options;
+}
+
+type CommandResponse =
+  | Partial<RunResult>
+  | ((call: CommandCall<RunOptions>) => Partial<RunResult> | Promise<Partial<RunResult>>);
+type FetchResponse = (request: Request) => Response | Promise<Response>;
+
+function commandTable<T>() {
+  const table = new Map<string, T[]>();
+  const key = (command: string, args: readonly string[]) => JSON.stringify([command, args]);
+  return {
+    add(command: string, args: readonly string[], response: T) {
+      const name = key(command, args);
+      const queue = table.get(name) ?? [];
+      queue.push(response);
+      table.set(name, queue);
+    },
+    take(command: string, args: readonly string[]): T {
+      const name = key(command, args);
+      const response = table.get(name)?.shift();
+      if (response === undefined) throw new Error(`Unscripted command: ${name}`);
+      return response;
+    },
+  };
+}
+
+export function createTestHost(options: TestHostOptions = {}) {
+  const { env, now = 0, alivePids = [], ...values } = options;
+  const commands: CommandCall<RunOptions>[] = [];
+  const spawns: CommandCall<SpawnOptions>[] = [];
+  const requests: Request[] = [];
+  const handlers = new Set<() => void>();
+  const runTable = commandTable<CommandResponse>();
+  const spawnTable = commandTable<SpawnedProcess>();
+  const routes = new Map<string, FetchResponse>();
+  let time = now;
+  let exitCode: number | undefined;
+  let title: string | undefined;
+
+  const host: Host = {
+    argv: [],
+    cwd: '/sandbox/project',
+    platform: 'linux',
+    pid: 1,
+    uid: 1_000,
+    homeDir: '/sandbox/home',
+    tmpDir: '/sandbox/tmp',
+    ...values,
+    env: { ...env },
+    now: () => time,
+    async fetch(input, init) {
+      const request = new Request(input, init);
+      requests.push(request);
+      request.signal.throwIfAborted();
+      const route = routes.get(request.url);
+      if (!route) throw new Error(`Unscripted fetch: ${request.method} ${request.url}`);
+      return route(request);
+    },
+    async run(command, args, options = {}) {
+      const call = {
+        command,
+        args: [...args],
+        options: { ...options, ...(options.env && { env: { ...options.env } }) },
+      };
+      commands.push(call);
+      options.signal?.throwIfAborted();
+      const response = runTable.take(command, args);
+      const result = typeof response === 'function' ? await response(call) : response;
+      options.signal?.throwIfAborted();
+      return { exitCode: 0, signal: null, stdout: '', stderr: '', ...result };
+    },
+    spawn(command, args, options) {
+      spawns.push({
+        command,
+        args: [...args],
+        options: { ...options, ...(options.env && { env: { ...options.env } }) },
+      });
+      return spawnTable.take(command, args);
+    },
+    isProcessAlive: (pid) => pid === host.pid || alivePids.includes(pid),
+    onExit(handler) {
+      handlers.add(handler);
+      return () => {
+        handlers.delete(handler);
+      };
+    },
+    setExitCode(code) {
+      exitCode = code;
+    },
+    setTitle(value) {
+      title = value;
+    },
+  };
+
+  return {
+    host,
+    commands,
+    spawns,
+    requests,
+    get exitCode() {
+      return exitCode;
+    },
+    get title() {
+      return title;
+    },
+    command: runTable.add,
+    child: spawnTable.add,
+    route(url: string, response: FetchResponse) {
+      routes.set(new URL(url).href, response);
+    },
+    setTime(value: number) {
+      time = value;
+    },
+    exit() {
+      for (const handler of handlers) {
+        handlers.delete(handler);
+        handler();
+      }
+    },
+  };
+}
+
+export function createTestChild(pid: number | undefined) {
+  const listeners = {
+    spawn: [] as Array<() => void>,
+    close: [] as Array<(code: number | null, signal: NodeJS.Signals | null) => void>,
+    error: [] as Array<(error: Error) => void>,
+    stdout: [] as Array<(data: Buffer) => void>,
+    stderr: [] as Array<(data: Buffer) => void>,
+  };
+  const signals: NodeJS.Signals[] = [];
+  let referenced = true;
+  const child: SpawnedProcess = {
+    pid,
+    onOutput: (stream, handler) => {
+      listeners[stream].push(handler);
+    },
+    onSpawn: (handler) => {
+      listeners.spawn.push(handler);
+    },
+    onClose: (handler) => {
+      listeners.close.push(handler);
+    },
+    onError: (handler) => {
+      listeners.error.push(handler);
+    },
+    kill: (signal) => {
+      signals.push(signal);
+      return true;
+    },
+    unref: () => {
+      referenced = false;
+    },
+  };
+  return {
+    process: child,
+    signals,
+    get referenced() {
+      return referenced;
+    },
+    start() {
+      for (const handler of listeners.spawn.splice(0)) handler();
+    },
+    output(stream: 'stdout' | 'stderr', data: Buffer | string) {
+      const chunk = typeof data === 'string' ? Buffer.from(data) : data;
+      for (const handler of listeners[stream]) handler(chunk);
+    },
+    error(error: Error) {
+      for (const handler of listeners.error) handler(error);
+    },
+    close(code: number | null, signal: NodeJS.Signals | null = null) {
+      for (const handler of listeners.close.splice(0)) handler(code, signal);
+    },
+  };
+}

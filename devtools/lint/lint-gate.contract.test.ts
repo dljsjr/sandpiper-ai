@@ -93,6 +93,17 @@ describe('lint gate', () => {
     ]);
   });
 
+  it('lets the Host adapter access the process and OS, but not Bun or Pi paths', () => {
+    expect(
+      findings('packages/core/src/node-host.ts', [
+        "import { spawn } from 'node:child_process';",
+        "import { tmpdir } from 'node:os';",
+        "import { getAgentDir } from '@earendil-works/pi-coding-agent';",
+        'export const host = { spawn, tmpdir, pid: process.pid, home: getAgentDir(), version: Bun.version };',
+      ]),
+    ).toEqual(['3:lint/style/noRestrictedImports', '4:lint/style/noRestrictedGlobals']);
+  });
+
   it('accepts a local variable named process and the os constants in production code', () => {
     expect(
       findings('extensions/probe/shadowed.ts', [
