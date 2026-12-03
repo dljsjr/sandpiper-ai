@@ -330,7 +330,7 @@ async function buildRuntime(
     refreshOnCreate: false,
   });
 
-  return createAgentSessionRuntime(
+  const runtime = await createAgentSessionRuntime(
     async ({ cwd, agentDir, sessionManager, sessionStartEvent }) => {
       const services = await createAgentSessionServices({
         cwd,
@@ -375,6 +375,17 @@ async function buildRuntime(
     },
     { cwd, agentDir, sessionManager },
   );
+  if (source === 'memory') {
+    // Pi would have no sandbox storage directory after a transition from memory to a file.
+    const rejectFileSession = async (): Promise<never> => {
+      throw new TypeError(
+        'To switch or import session files, start with session: "new-file" or session: { open: path }.',
+      );
+    };
+    runtime.switchSession = rejectFileSession;
+    runtime.importFromJsonl = rejectFileSession;
+  }
+  return runtime;
 }
 
 export async function startProcess(box: Sandbox, model: ModelScript, options: ProcessOptions): Promise<HarnessProcess> {

@@ -43,6 +43,8 @@ Use `createSandbox` for temporary directories, `createModelScript` for model rep
 
 Pi scans `~/.agents/skills` even if you pass an agent directory. The sandbox sets `HOME` to its own directory and restores that variable when it closes. If a test opens nested sandboxes, close them in reverse order. This stub is only for Pi's skill discovery. Sandpiper code takes paths as parameters.
 
+Sessions start in memory by default. An in-memory session cannot switch to or import a session file. To test those operations, start with `session: 'new-file'` or open a saved file with `session: { open: path }`. Use paths inside the sandbox. New sessions and forks of an in-memory session stay in memory.
+
 Queue one scripted reply per model request, including replies to tool results. Script UI dialog answers when the test opens a dialog. An unscripted request or dialog fails the test.
 
 The harness fails on extension load errors and unexpected handler errors. If the test expects a handler error, set `allowExtensionErrors` and assert on `proc.errors`. To test Pi's print mode, use `runPrint`. It starts and disposes its own runtime. It returns the exit code and reply. A diagnostic on Pi's error port fails the test unless the test sets `allowPrintErrors`. With that option, the result also includes `errorOutput` when Pi reports a diagnostic. `errorOutput` is Pi's raw text: check that it is present, not its wording. An unscripted model request still fails.

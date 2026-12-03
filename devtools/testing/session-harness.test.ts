@@ -1,9 +1,9 @@
 import { existsSync, readFileSync, renameSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import type { InlineExtension } from '@earendil-works/pi-coding-agent';
+import { CURRENT_SESSION_VERSION, type InlineExtension } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
 import { expect, it, onTestFinished } from 'vitest';
-import { createModelScript, createSandbox, runPrint, startProcess } from './session-harness.js';
+import { createModelScript, createSandbox, runPrint, type Sandbox, startProcess } from './session-harness.js';
 
 async function sandbox() {
   const box = await createSandbox();
@@ -214,6 +214,56 @@ it('writes a new session under the sandbox session directory after opening a fil
   if (!newFile) throw new Error('The new session was not saved');
   expect(dirname(newFile)).toBe(box.sessionDir);
   expect(existsSync(newFile)).toBe(true);
+});
+
+function writeSessionFixture(box: Sandbox): string {
+  const header = {
+    type: 'session',
+    version: CURRENT_SESSION_VERSION,
+    id: 'fixture',
+    cwd: box.cwd,
+    timestamp: new Date(0).toISOString(),
+  };
+  return box.write('sessions/fixture.jsonl', `${JSON.stringify(header)}\n`);
+}
+
+it('rejects switching an in-memory process to a saved session without replacing it', async () => {
+  const box = await sandbox();
+  const file = writeSessionFixture(box);
+  const proc = await startProcess(box, createModelScript(), { session: 'memory' });
+  onTestFinished(() => proc.dispose());
+  const initialSession = proc.session;
+
+  await expect(proc.switchSession(file)).rejects.toBeInstanceOf(TypeError);
+  expect(proc.session).toBe(initialSession);
+  expect(proc.sessionFile()).toBeUndefined();
+});
+
+it('rejects importing a session from an in-memory process before opening the source', async () => {
+  const box = await sandbox();
+  const proc = await startProcess(box, createModelScript(), {});
+  onTestFinished(() => proc.dispose());
+
+  await expect(proc.runtime.importFromJsonl(join(box.sessionDir, 'missing.jsonl'))).rejects.toBeInstanceOf(TypeError);
+  expect(proc.sessionFile()).toBeUndefined();
+});
+
+it('rejects switching an in-memory print session from an extension command', async () => {
+  const box = await sandbox();
+  const file = writeSessionFixture(box);
+  const model = createModelScript();
+  const command: InlineExtension = (pi) => {
+    pi.registerCommand('switch-test-session', {
+      async handler(_args, ctx) {
+        await ctx.switchSession(file);
+      },
+    });
+  };
+
+  await expect(
+    runPrint(box, model, { extensions: [command] }, { initialMessage: '/switch-test-session' }),
+  ).rejects.toBeInstanceOf(Error);
+  expect(model.requests).toEqual([]);
 });
 
 it('records UI interactions, extension errors, and shutdown requests', async () => {
