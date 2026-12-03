@@ -36,10 +36,8 @@ it('scripts command results by executable and argument list and records call opt
     stderr: '',
   });
   await expect(fake.host.run('tool', ['arg'])).resolves.toMatchObject({ exitCode: 0, stdout: 'next' });
-  await expect(fake.host.run('tool', ['arg'])).rejects.toBeInstanceOf(Error);
   expect(fake.commands).toEqual([
     { command: 'tool', args: ['arg'], options: { cwd: '/sandbox', timeoutMs: 12 } },
-    { command: 'tool', args: ['arg'], options: {} },
     { command: 'tool', args: ['arg'], options: {} },
   ]);
 });
@@ -52,7 +50,6 @@ it('dispatches fetch through the script and records the request, without a real 
   expect(fake.requests.map(({ url, method }) => ({ url, method }))).toEqual([
     { url: 'https://example.test/path', method: 'POST' },
   ]);
-  await expect(fake.host.fetch('https://unscripted.test')).rejects.toBeInstanceOf(Error);
 });
 
 it('records spawn and exposes output, errors, close, and signals through a controlled child', () => {
@@ -75,5 +72,38 @@ it('records spawn and exposes output, errors, close, and signals through a contr
   expect(result).toEqual(['spawn', 'fixture', [null, 'SIGINT']]);
   expect(fake.host.isProcessAlive(7)).toBe(true);
   expect(fake.host.isProcessAlive(12)).toBe(false);
-  expect(() => fake.host.spawn('unscripted', [], {})).toThrow(Error);
+});
+
+const unscriptedCalls = [
+  { kind: 'run', command: 'unknown', args: ['fixture'] },
+  { kind: 'spawn', command: 'unknown', args: ['fixture'] },
+  { kind: 'fetch', method: 'GET', url: 'https://unscripted.test/' },
+] as const;
+
+async function makeUnscriptedCall(
+  host: ReturnType<typeof createTestHost>['host'],
+  kind: (typeof unscriptedCalls)[number]['kind'],
+) {
+  if (kind === 'run') return host.run('unknown', ['fixture']);
+  if (kind === 'spawn') return host.spawn('unknown', ['fixture'], {});
+  return host.fetch('https://unscripted.test');
+}
+
+for (const { kind } of unscriptedCalls) {
+  it.fails(`fails the test if an unscripted ${kind} error is caught`, async () => {
+    const { host } = createTestHost();
+    await makeUnscriptedCall(host, kind).catch(() => undefined);
+  });
+}
+
+it('records unscripted calls in order and allows only calls the test declares', async () => {
+  const fake = createTestHost({ expectedUnscripted: unscriptedCalls });
+  for (const { kind } of unscriptedCalls) {
+    await expect(makeUnscriptedCall(fake.host, kind)).rejects.toBeInstanceOf(Error);
+  }
+  expect(fake.unscripted).toEqual(unscriptedCalls);
+});
+
+it.fails('fails when a declared unscripted call never happens', () => {
+  createTestHost({ expectedUnscripted: unscriptedCalls });
 });

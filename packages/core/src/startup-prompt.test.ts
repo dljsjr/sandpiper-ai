@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTestHost } from '../../../devtools/testing/test-host.js';
 import {
   buildSandpiperStartupPrompt,
@@ -8,12 +8,15 @@ import {
 import { loadSystemPromptTemplates } from './system-prompt.js';
 
 const promptOptions = { cwd: '/repo' };
-const fake = createTestHost({
-  env: {
-    PI_CODING_AGENT_PACKAGE: '/pi/package',
-    PI_CODING_AGENT_VERSION: '1.2.3',
-    SANDPIPER_CODING_AGENT_PACKAGE: '/sandpiper/package',
-  },
+let fake: ReturnType<typeof createTestHost>;
+beforeEach(() => {
+  fake = createTestHost({
+    env: {
+      PI_CODING_AGENT_PACKAGE: '/pi/package',
+      PI_CODING_AGENT_VERSION: '1.2.3',
+      SANDPIPER_CODING_AGENT_PACKAGE: '/sandpiper/package',
+    },
+  });
 });
 
 function operations() {

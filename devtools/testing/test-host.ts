@@ -1,10 +1,16 @@
+import { expect, onTestFinished } from 'vitest';
 import type { Host, RunOptions, RunResult, SpawnedProcess, SpawnOptions } from '../../packages/core/src/host.js';
 
 type HostValues = Pick<Host, 'env' | 'argv' | 'cwd' | 'platform' | 'pid' | 'uid' | 'homeDir' | 'tmpDir'>;
 
+type UnscriptedCall =
+  | { readonly kind: 'run' | 'spawn'; readonly command: string; readonly args: readonly string[] }
+  | { readonly kind: 'fetch'; readonly method: string; readonly url: string };
+
 interface TestHostOptions extends Partial<HostValues> {
   readonly now?: number;
   readonly alivePids?: readonly number[];
+  readonly expectedUnscripted?: readonly UnscriptedCall[];
 }
 
 interface CommandCall<Options> {
@@ -42,17 +48,22 @@ function commandTable<T>() {
       queue.push(response);
       table.set(name, queue);
     },
-    take(command: string, args: readonly string[]): T {
-      const name = key(command, args);
-      const response = table.get(name)?.shift();
-      if (response === undefined) throw new Error(`Unscripted command: ${name}`);
-      return response;
+    take(command: string, args: readonly string[]): T | undefined {
+      return table.get(key(command, args))?.shift();
     },
   };
 }
 
 export function createTestHost(options: TestHostOptions = {}) {
-  const { env, now = 0, alivePids = [], ...values } = options;
+  const { env, now = 0, alivePids = [], expectedUnscripted = [], ...values } = options;
+  const unscripted: UnscriptedCall[] = [];
+  // A consumer may catch the immediate failure, so assert independently after cleanup.
+  onTestFinished(() => expect(unscripted).toEqual(expectedUnscripted));
+
+  function rejectUnscripted(call: UnscriptedCall): never {
+    unscripted.push(call);
+    throw new Error(`Unscripted Host call: ${JSON.stringify(call)}`);
+  }
   const commands: CommandCall<RunOptions>[] = [];
   const spawns: CommandCall<SpawnOptions>[] = [];
   const handlers = new Set<() => void>();
@@ -61,7 +72,7 @@ export function createTestHost(options: TestHostOptions = {}) {
   const routes = new Map<string, FetchResponse>();
   const { fetch, requests } = createFetchFixture((request) => {
     const route = routes.get(request.url);
-    if (!route) throw new Error(`Unscripted fetch: ${request.method} ${request.url}`);
+    if (!route) rejectUnscripted({ kind: 'fetch', method: request.method, url: request.url });
     return route(request);
   });
   let time = now;
@@ -89,6 +100,7 @@ export function createTestHost(options: TestHostOptions = {}) {
       commands.push(call);
       options.signal?.throwIfAborted();
       const response = runTable.take(command, args);
+      if (response === undefined) rejectUnscripted({ kind: 'run', command, args: [...args] });
       const result = typeof response === 'function' ? await response(call) : response;
       options.signal?.throwIfAborted();
       return { exitCode: 0, signal: null, stdout: '', stderr: '', ...result };
@@ -99,7 +111,7 @@ export function createTestHost(options: TestHostOptions = {}) {
         args: [...args],
         options: { ...options, ...(options.env && { env: { ...options.env } }) },
       });
-      return spawnTable.take(command, args);
+      return spawnTable.take(command, args) ?? rejectUnscripted({ kind: 'spawn', command, args: [...args] });
     },
     isProcessAlive: (pid) => pid === host.pid || alivePids.includes(pid),
     onExit(handler) {
@@ -121,6 +133,7 @@ export function createTestHost(options: TestHostOptions = {}) {
     commands,
     spawns,
     requests,
+    unscripted,
     get exitCode() {
       return exitCode;
     },
