@@ -11,7 +11,7 @@ import { Text } from '@earendil-works/pi-tui';
 
 // Pi's built-in header shows Pi's logo next to the version; Sandpiper keeps the same key hints
 // under its own name. The hint lists follow Pi's built-in header in interactive-mode.
-function compactHints(theme: Theme): string {
+function compactHints(theme: Pick<Theme, 'fg'>): string {
   const hint = (keybinding: AppKeybinding, description: string) => keyHint(keybinding, description);
   return [
     hint('app.interrupt', 'interrupt'),
@@ -52,7 +52,7 @@ export class SandpiperHeader extends Text {
   private expanded = false;
 
   constructor(
-    private readonly theme: Theme,
+    private readonly theme: Pick<Theme, 'bold' | 'fg'>,
     private readonly version: string = VERSION,
   ) {
     super('', 1, 0);

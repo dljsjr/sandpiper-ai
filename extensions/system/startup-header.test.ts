@@ -1,11 +1,12 @@
-import { type ExtensionAPI, initTheme, type Theme } from '@earendil-works/pi-coding-agent';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { initTheme } from '@earendil-works/pi-coding-agent';
+import { beforeAll, describe, expect, it, onTestFinished } from 'vitest';
+import { createModelScript, createSandbox, startProcess } from '../../devtools/testing/session-harness.js';
 import { registerStartupHeader, SandpiperHeader } from './startup-header.js';
 
 const plainTheme = {
   fg: (_color: string, text: string) => text,
   bold: (text: string) => text,
-} as unknown as Theme;
+};
 
 function render(header: SandpiperHeader): string {
   return header.render(200).join('\n');
@@ -34,22 +35,14 @@ describe('Sandpiper startup header', () => {
     expect(render(header)).toContain('to cycle models');
   });
 
-  it('replaces the header only in the interactive TUI', async () => {
-    const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
-    const pi = {
-      on: (event: string, handler: (event: unknown, ctx: unknown) => unknown) => {
-        handlers.set(event, handler);
-        return () => {};
-      },
-    } as unknown as ExtensionAPI;
-    registerStartupHeader(pi);
-    const tuiSetHeader = vi.fn();
-    const printSetHeader = vi.fn();
+  it.each(['tui', 'rpc', 'print'] as const)('installs the header only in the TUI (%s)', async (mode) => {
+    const box = await createSandbox();
+    onTestFinished(() => box.dispose());
+    const proc = await startProcess(box, createModelScript(), { mode, extensions: [registerStartupHeader] });
+    onTestFinished(() => proc.dispose());
 
-    await handlers.get('session_start')?.({}, { mode: 'tui', ui: { setHeader: tuiSetHeader } });
-    await handlers.get('session_start')?.({}, { mode: 'print', ui: { setHeader: printSetHeader } });
-
-    expect(tuiSetHeader).toHaveBeenCalledOnce();
-    expect(printSetHeader).not.toHaveBeenCalled();
+    expect(proc.ui.filter((event) => event.kind === 'header')).toEqual(
+      mode === 'tui' ? [{ kind: 'header', installed: true }] : [],
+    );
   });
 });

@@ -131,6 +131,7 @@ export type UiEvent =
   | { readonly kind: 'status'; readonly key: string; readonly text: string | undefined }
   | { readonly kind: 'widget'; readonly key: string; readonly lines: readonly string[] | 'component' | undefined }
   | { readonly kind: 'title'; readonly title: string }
+  | { readonly kind: 'header'; readonly installed: boolean }
   | { readonly kind: 'editorText'; readonly text: string }
   | {
       readonly kind: 'dialog';
@@ -188,7 +189,9 @@ function recordingUi(events: UiEvent[], answers: UiAnswers, fail: (error: Error)
     setWorkingVisible: () => {},
     setWorkingIndicator: () => {},
     setHiddenThinkingLabel: () => {},
-    setHeader: () => {},
+    setHeader: (factory) => {
+      events.push({ kind: 'header', installed: factory !== undefined });
+    },
     setFooter: () => {},
     addAutocompleteProvider: () => {},
     setEditorComponent: () => {},

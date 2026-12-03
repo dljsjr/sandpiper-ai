@@ -213,6 +213,27 @@ it('records UI interactions, extension errors, and shutdown requests', async () 
   expect(proc.errors).toMatchObject([{ extensionPath: 'command:fail', event: 'command' }]);
 });
 
+it('records when extensions install and restore a custom header', async () => {
+  const box = await sandbox();
+  const proc = await startProcess(box, createModelScript(), {
+    mode: 'tui',
+    extensions: [
+      (pi) => {
+        pi.on('session_start', (_event, ctx) => {
+          ctx.ui.setHeader(() => ({ render: () => [], invalidate: () => {} }));
+          ctx.ui.setHeader(undefined);
+        });
+      },
+    ],
+  });
+  onTestFinished(() => proc.dispose());
+
+  expect(proc.ui).toEqual([
+    { kind: 'header', installed: true },
+    { kind: 'header', installed: false },
+  ]);
+});
+
 it('rejects when an extension factory fails at startup', async () => {
   const box = await sandbox();
   await expect(
