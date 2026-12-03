@@ -131,9 +131,13 @@ Depends on: Phases 2 and 3.
 Deliverables:
 
 1. Every user-facing message goes through the reporter from Phase 2. In production, the reporter calls `ctx.ui.notify` when there is a UI and writes to stderr when there is none.
-2. Outcomes and renderers for GitHub identity, 1Password startup and refresh, Tattler diagnostics, prompt contributions, deferred tools, and background processes. The nine `console` calls in Tattler go through the reporter.
+2. Outcomes and renderers for GitHub identity, 1Password startup and refresh, Tattler diagnostics, prompt contributions, deferred tools, and background processes. The eight `console` calls in Tattler go through the reporter or go away (four in `extensions/tattler/index.ts`, one in `tattler-identity.ts`, three in `tattler-ipc.ts`, of which two are background noise to delete). A console audit on 2026-12-03 classified every site.
 3. Tool failures carry the outcome in `details`, the rendered text in `content`, and `isError`. Web-fetch and web-search set `isError` on failure.
 4. One renderer test for each domain. The assertions on incidental wording change to assertions on outcomes.
+5. Messages follow the console rule in the SDD ("Outcomes, renderers, and the reporter"): the console only when no session follows. A message produced before a session that will start is held and reported at `session_start`. This applies to the Tattler runtime-directory warning, which the entry point writes today.
+6. The entry points write their remaining stderr and stdout through the output port, not `console`, so the console rule's allowlist can become empty.
+7. The `ctx.ui.notify` calls without a fallback for print and JSON modes go through the reporter: `extensions/onepassword/index.ts` (refresh warning) and `extensions/system/startup-hooks.ts` (prompt-change warning and its diff notice).
+8. TAT-89: Tattler sends the acknowledgement only after it dispatches a message, and reports a dispatch failure through the reporter.
 
 Exit criteria:
 
@@ -320,3 +324,13 @@ Differences from the plan:
 - Production background-process output still uses Pi's `OutputAccumulator`. Its unit tests pass a fake buffer or test the renderer directly, so they do not spill output to the real temporary directory.
 - The Git and jj environment overrides moved out of the test scripts. Tests that run either command set their own isolated environment.
 - The two Phase 4 preload strings, the parked Chorus exceptions, and the Phase 5 console exceptions remain. The Phase 4 bootstrap tests changed only at call sites that now need explicit inputs.
+
+### Phase 3 Track B and integration (AGENT-350)
+
+Track B is in five changes: `zxszquly` (clock), `prrxvmny` (startup header), `uzqoksqn` (system tools and AutoTOON), `ttokumsu` (Tattler inbox and receive), and `twmxxvpt` (the `ExtensionAPI` stub rule). A reviewer agent approved it after two rounds. The review found that no test covered the text the model reads when the skill tool fails. That text is now a typed outcome with one renderer and a test for each failure kind, plus a session test of a failing call.
+
+The coordinator rebased Track B onto Track A. The only conflict was the factory list in `packages/cli/sandpiper_resources.ts`. The clock now takes `host.now` and the local time zone there. The stub rule's allowlist keeps only `extensions/chorus.test.ts` (parked) and `packages/cli/onepassword_bootstrap.test.ts` (Phase 4), because Track A had already removed the other casts.
+
+After integration, `bun check` passed with no warnings. `bun run test` passed 116 files and 1034 tests on Bun in 35.6 s, then the contract lane on Node with 10 files and 86 tests. The unit lane passed 93 files and 892 tests in 10.5 s of wall-clock time and 24.3 s of summed file time. Another agent ran tests on the same machine during that run. A marker check found no new or changed files at the top level of `$HOME` or under either real agent directory, excluding `sessions/` and `fling/`.
+
+Only the parked Chorus test and the Phase 4 file `onepassword_bootstrap.test.ts` still cast to `ExtensionAPI`. Only the two Phase 4 preload strings still replace modules.

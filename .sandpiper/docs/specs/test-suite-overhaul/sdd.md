@@ -221,7 +221,9 @@ export interface Reporter {
 }
 ```
 
-Messages for the user go through the `Reporter`. The production reporter renders the outcome with the renderer of its domain. If the context has a UI, it calls `ctx.ui.notify`. If not, it writes to stderr through the output port. The test reporter records the outcomes. Today, 1Password startup errors reach the user by three different paths, and Tattler writes nine `console` messages that can corrupt the terminal UI. The reporter replaces these paths.
+Messages for the user go through the `Reporter`. The production reporter renders the outcome with the renderer of its domain. If the context has a UI, it calls `ctx.ui.notify`. If not, it writes to stderr through the output port. The test reporter records the outcomes. Today, 1Password startup errors reach the user by three different paths, and Tattler writes eight `console` messages that can corrupt the terminal UI. The reporter replaces these paths.
+
+The console is the right channel only when no session follows: a startup failure that exits, `--help` and `--version`, `sandpiper-system-prompt`, the exit-time fallback after the TUI restores the terminal, and the reporter's stderr route in print and JSON modes. A message produced before a session that will start must be held and reported at `session_start`. Otherwise the full-screen TUI draws over it, and with `--resume` or `--continue` it stays in the scrollback above the restored transcript. The 1Password startup error already works this way. The maintainer set this rule on 2026-12-03.
 
 Tool failures go to the model, not to the user. A tool puts the outcome in `details`, puts the rendered text in `content`, and sets `isError`. Web-fetch and web-search return failures without `isError` today. That is a product bug, and this work fixes it.
 
