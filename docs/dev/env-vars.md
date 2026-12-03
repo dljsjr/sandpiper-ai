@@ -140,35 +140,21 @@ if (process.env.PI_OFFLINE === "1") {
 
 ## Testing
 
-When writing tests, avoid relying on real environment variables:
+Pass the environment to the code under test instead of changing `process.env` in a test:
 
 ```typescript
-// ❌ Wrong — depends on real env
-const offline = process.env.PI_OFFLINE === "1";
+export function isOffline(
+  env: Readonly<Record<string, string | undefined>>,
+): boolean {
+  return env.PI_OFFLINE === "1";
+}
 
-// ✅ Correct — parameterize or mock
-const offline = process.env.SANDPIPER_TEST_OFFLINE === "1";
-```
-
-For tests that need specific env vars:
-
-```typescript
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
-
-describe("offline mode", () => {
-  beforeEach(() => {
-    process.env.SANDPIPER_OFFLINE = "1";
-  });
-
-  afterEach(() => {
-    delete process.env.SANDPIPER_OFFLINE;
-  });
-
-  it("disables network requests", () => {
-    // Test with offline mode enabled
-  });
+it("reports offline mode", () => {
+  expect(isOffline({ PI_OFFLINE: "1" })).toBe(true);
 });
 ```
+
+The test environment removes every inherited `PI_*` and `SANDPIPER_*` variable before tests start. See [Testing](./testing.md#test-environment).
 
 ## Related Documentation
 

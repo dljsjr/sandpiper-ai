@@ -191,7 +191,7 @@ The pipeline is framework-independent; only `src/index.ts` imports Pi.
 
 Renderers reach `web_fetch` the way prompt contributions reach the prompt builder ([explanation](../../docs/dev/prompt-contributions.md)). From `session_start`, `web_fetch` listens on the `sandpiper:web-fetch-renderer` event bus channel. Extensions emit their renderers during `resources_discover`. On the first `before_agent_start`, `web_fetch` stops listening and, when a renderer is registered, registers its tool again with the matching parameters. A registration carries the `render` function that `web_fetch` calls. The event bus carries only the registration, because it is synchronous, returns nothing, and drops messages that have no listener.
 
-The tool is registered twice on purpose. Registering at load puts its prompt entry in place for the first run. Registering again on the first run changes only the parameter schema, before any request is sent. `devtools/integration/web-fetch-render.integration.test.ts` checks in a real session that the first request declares the final tool and that no later request carries a prompt or tool change.
+The tool is registered twice on purpose. Registering at load puts its prompt entry in place for the first run. Registering again on the first run changes only the parameter schema, before any request is sent. `devtools/e2e/web-fetch-render.e2e.test.ts` checks in a real session that the first request declares the final tool and that no later request carries a prompt or tool change.
 
 Some design choices:
 

@@ -16,11 +16,17 @@ read_when: writing TypeScript, changing tests, running checks, verification, lin
 
 ## Testing Rules
 
+Read `docs/dev/testing.md` before you write or move a test. It defines the lanes (unit, contract, end-to-end), their suffixes, and the lint gate. The design and the migration plan are in `.sandpiper/docs/specs/test-suite-overhaul/`.
+
 - Use Vitest for tests.
 - Test-first for bugs: reproduce with a failing test before fixing.
-- Emphasize real behavior over mocks.
+- Test behavior through injected dependencies. A function takes what it touches (commands, environment, network, paths) as parameters, and the test passes a fake that keeps real behavior over in-memory state. Never replace modules.
+- Assert on typed values. Assert on wording only in the test of the function that renders it, or when the text is the product, such as the system prompt.
+- Do not write a test that starts the CLI to check behavior a unit test can check. If a behavior seems to need a child process, the production code is missing a seam: add the seam.
+- Do not stub `ExtensionAPI` by hand. Run the extension in a real Pi session in the test process.
+- Never add a file to the legacy allowlist in `biome.json` or `devtools/lint/*.grit`. If a lint gate rule blocks you, fix the boundary, or ask the user.
 - Tests must not touch real user or installed production state (`~/.sandpiper`, `~/.pi`, installed shell integrations, real agent config).
-- Parameterize the concrete resource under test, not a generic ancestor like `homedir()`.
+- Parameterize the concrete resource under test, not a generic ancestor like `homedir()`. On Bun, stubbing `HOME` does not move `os.homedir()`.
 - Prefer existing env/config resolution seams over test-only knobs.
 
 ## Verification Commands
@@ -31,11 +37,13 @@ read_when: writing TypeScript, changing tests, running checks, verification, lin
 | Safe auto-fix                      | `bun run check:biome-check --write` |
 | Check Markdown                     | `bun run check:markdown`            |
 | Format Markdown                    | `bunx prettier <path> --write`      |
+| Unit lane                          | `bun run test:unit`                 |
 | Focused Vitest                     | `bun run test:vitest -- <testpath>` |
+| Contract lane on Node              | `bun run test:contract:node`        |
 | Full suite                         | `bun run test`                      |
 
 Prettier checks Markdown with the exclusions in `.prettierignore` and `.gitignore`. Do not format historical archives, Journal, task data, or generated output.
 
-One root `vitest.config.ts` owns all projects. Preserve the default test timeouts: 10 seconds for core, 15 seconds for web-fetch and web-search, and Vitest's default elsewhere.
+One root `vitest.config.ts` owns all projects, one for each lane. The default timeouts are 5 seconds for unit, 15 seconds for contract, and 30 seconds for end-to-end. Do not raise a unit test's timeout to make it pass: a slow unit test is doing work that belongs behind a fake.
 
 `bun check` output must be clean: zero errors and zero warnings. Use targeted tests while developing, then run the appropriate gate for the touched area.

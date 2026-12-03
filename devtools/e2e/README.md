@@ -163,8 +163,4 @@ asserts that every request holds the same single system message.
 
 ## Placement note
 
-This directory is discovered by the root `bun run test:vitest`'s default `**/*.test.ts` glob like
-everything else in the repo — nothing here is excluded from the default gate. That's a deliberate
-choice, not an oversight: the tests use the in-process mock provider, so they make no network
-calls and wait for no model. They run in the `legacy-root` project of the root
-`vitest.config.ts`. Revisit if wave-1+ coverage measurably slows the default suite.
+These files carry the `.e2e.test.ts` suffix, so they run in the `e2e` project of the root `vitest.config.ts`, with a 30-second default timeout. `bun run test` runs them; `bun run test:unit` does not. The helper tests `harness.test.ts` and `rpc-driver.test.ts` start no process, so they stay in the unit lane.

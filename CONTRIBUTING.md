@@ -21,11 +21,14 @@ Use these commands while developing:
 
 ```bash
 bun check                         # Type-check + lint + unused code/dependency + Markdown checks
+bun run test:unit                 # Unit lane, for the inner loop
 bun run test:vitest -- <testpath> # Focused Vitest run
-bun run test                      # Full Vitest gate
+bun run test                      # Full gate: every lane on Bun, contract lane on Node
 ```
 
-Do not use bare `bun test` as the repository health gate; it invokes Bun's test runner, not the Vitest suite configured for this repo.
+Do not use bare `bun test` as the repository health gate; it invokes Bun's test runner, not the Vitest suite configured for this repo. The full gate also needs Node on `PATH`.
+
+Tests are split into lanes by filename suffix, and `bun check` enforces what each lane can touch. Read [Testing](docs/dev/testing.md) before you add a test.
 
 ## Version control
 
@@ -38,7 +41,7 @@ This repository uses Jujutsu (`jj`). Use `jj` commands for local version-control
 | `docs/`       | Public Sandpiper documentation                                                 |
 | `packages/`   | CLI and shared core source modules                                             |
 | `extensions/` | Sandpiper Pi extensions and compatibility entrypoints                          |
-| `devtools/`   | Build regressions and isolated CLI/RPC integration tests                       |
+| `devtools/`   | Test environment, lint gate rules, end-to-end tests, and build regressions     |
 | `.sandpiper/` | Project-local agent state, tasks, playbooks, active specs, notes, and archives |
 
 ## Useful docs

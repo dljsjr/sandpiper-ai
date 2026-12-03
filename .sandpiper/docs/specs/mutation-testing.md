@@ -53,7 +53,7 @@ Treat survived mutants as test gaps first, design smells second, and equivalent 
 
 ## Future Implementation Notes
 
-- Stryker starts Vitest itself, so give it the isolation that the root `test:vitest` script sets: `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_SYSTEM=/dev/null`, and `JJ_CONFIG` pointing at `devtools/test-fixtures/jj-test-config.toml`. Tests must not touch real user state.
+- Stryker starts Vitest itself. Point it at the root `vitest.config.ts`, and give it the Git and jj variables that the test scripts in `package.json` set: `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_SYSTEM=/dev/null`, and `JJ_CONFIG` pointing to `devtools/test-fixtures/jj-test-config.toml`. Without them, the tests that run real `git` and `jj` read the user's configuration. Tests must not touch real user state.
 - Keep mutation testing out of `bun check` and `bun run test`. Run it on demand, as a periodic quality check rather than a per-commit gate.
 - The repository has no CI. Decide whether to enforce a threshold after the first baseline.
 - Document equivalent mutants explicitly when suppressions are unavoidable.

@@ -35,7 +35,7 @@ Before changing an area, read its playbook unless you have already read it this 
 ## Verification
 
 - `bun check` runs TypeScript, Biome, Knip, and the Prettier Markdown check. It must finish with zero errors and zero warnings. Biome fails only on errors, so zero warnings is a discipline, not enforced; do not change the gate to fail on warnings.
-- `bun run test` builds root `dist/`, then runs the full Vitest suite. Use `bun run test:vitest -- <testpath>` for focused runs. Do not use bare `bun test`: it runs Bun's test runner, not Vitest.
+- `bun run test` builds root `dist/`, runs every test lane on Bun, then the contract lane on Node. Use `bun run test:unit` for the inner loop and `bun run test:vitest -- <testpath>` for focused runs. Do not use bare `bun test`: it runs Bun's test runner, not Vitest.
 - Format edited Markdown with `bunx prettier <path> --write`.
 - Apply only safe auto-fixes (`bun run check:biome-check --write`). Ask before adding a lint suppression.
 
@@ -47,7 +47,7 @@ Before changing an area, read its playbook unless you have already read it this 
 | `docs/`                 | Public docs: usage, concepts, contributor guides, reference. Index: `docs/README.md` |
 | `packages/`             | CLI and shared core source modules                                                   |
 | `extensions/`           | Bundled Pi extension source                                                          |
-| `devtools/`             | Build regressions and isolated CLI/RPC integration tests                             |
+| `devtools/`             | Test environment, lint gate rules, end-to-end tests, and build regressions           |
 | `.sandpiper/playbooks/` | Agent-operational project guidance                                                   |
 | `.sandpiper/skills/`    | Project skills                                                                       |
 | `.sandpiper/docs/`      | Active internal specs, PRDs, design notes, and implementation plans                  |

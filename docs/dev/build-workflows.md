@@ -13,11 +13,14 @@ Use this guide to select the build and verification commands for a change. Use B
 
 ## Run tests while developing
 
-Run the smallest relevant Vitest suite first:
+Run the smallest relevant Vitest suite first, or the whole unit lane:
 
 ```sh
 bun run test:vitest -- <testpath>
+bun run test:unit
 ```
+
+[Testing](testing.md) describes the test lanes and what each one can touch.
 
 Run both repository gates before completion:
 
@@ -65,7 +68,7 @@ npm install --global --ignore-scripts ./dist/sandpiper-ai-cli-0.0.1.tgz
 Make sure that the package works outside the checkout:
 
 ```sh
-bun run test:vitest -- devtools/packedCli.test.ts
+bun run test:vitest -- devtools/packedCli.e2e.test.ts
 ```
 
 This test installs offline with an empty npm cache and disabled scripts. It runs both commands from a read-only installation.

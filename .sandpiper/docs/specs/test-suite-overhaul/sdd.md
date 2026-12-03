@@ -41,7 +41,7 @@ These facts come from the evidence notes. Each one limits the design.
 5. `runPrintMode` runs in the test process. `runRpcMode` does not, because it takes over stdin and stdout and calls `process.exit`.
 6. Product code uses no Bun APIs. The bundle in `dist/` runs under Node 26 with output identical to Bun. Only the `#!/usr/bin/env bun` shebangs and the `engines` field point users to Bun. D12 changes the default to Node.
 7. Two modules use local variables named `process`. A text search for `process.` gives false results, so the lint gate must resolve globals. Biome's `noRestrictedGlobals` does this. A spike on Biome 2.5.13 showed that it ignores a shadowed `process` parameter.
-8. Biome overrides can turn rules off for single files. Biome GritQL plugins ignore overrides, but a plugin can filter on `$filename`. A spike showed both.
+8. Biome overrides can change rule options for single files, and an override can add a GritQL plugin for the files that its `includes` select. A GritQL `$filename` is an absolute path, so a plugin that filters on it depends on where the repository is checked out. Spikes showed all three.
 9. No CI exists. `bun run test` is the only full gate.
 
 ## Test lanes
@@ -58,6 +58,8 @@ The filename suffix sets the lane. Vitest projects and lint overrides select fil
 A unit test asserts on outcomes and typed state. A contract test proves that an adapter keeps its port's contract on a real system. An end-to-end test proves something that only a real process shows, such as flag parsing, exit status, environment inheritance, or cleanup at process exit. A terminal test proves something that only a real terminal shows, such as the startup screen, a key binding, a resize, or the terminal state after exit.
 
 An end-to-end test does not repeat a unit test. If an end-to-end test seems to need the assertions of a unit test, the boundary between them is wrong. Fix the boundary.
+
+The default timeouts are 5 s for unit, 15 s for contract, and 30 s for end-to-end. A unit test that needs more time does work that belongs behind a fake.
 
 `bun run test` builds `dist/` and runs every lane. It also runs the contract lane a second time under Node. `bun run test:unit` runs only the unit lane, for the inner loop of development.
 
@@ -160,7 +162,7 @@ export interface StandaloneDeps {
 }
 ```
 
-`OutputPort` writes stdout and stderr. Only entry points use it. In production, `host` is `createNodeHost()`, so `host.env` is the real `process.env`. Tests of `main` give a fake `loadPi`, because Pi reads the global environment (constraint 2). The `sandpiper-system-prompt` entry renders the prompt in the test process already, so its `main` tests can use the real renderer with a sandboxed agent directory.
+`OutputPort` writes stdout and stderr. Only entry points use it. In production, `host` is `createNodeHost()`, so `host.env` is the real `process.env`. Tests of `main` give a fake `loadPi`, because Pi reads the global environment (constraint 2). The `sandpiper-system-prompt` entry renders the prompt in the test process already, so its `main` tests can use the real renderer with a temporary agent directory.
 
 A startup failure becomes an outcome and an exit code. Today an invalid secret marker throws out of the top level of `sandpiper_standalone.ts` with a stack trace.
 
@@ -178,7 +180,7 @@ export function startProcess(
 ): Promise<HarnessProcess>;
 ```
 
-- `Sandbox` creates temporary directories and stubs `HOME`, both agent directory variables, and `XDG_RUNTIME_DIR`. It restores them and `process.exitCode` on dispose.
+- `Sandbox` creates temporary directories for the project, the agent directory, and the session files. The harness passes them to Pi and to Sandpiper's extension factories as parameters, such as `agentDir` for `createAgentSessionServices` and `createSandpiperExtensionFactories`. It stubs no environment variables (D13).
 - `ModelScript` wraps `fauxProvider()` from pi-ai. It records each model request with its system prompt, tools, and messages, and it answers from a queue of scripted steps. An unscripted request fails the test. `registerFauxProvider()` is not used, because it writes to a process-wide registry that `reload()` resets.
 - `startProcess` is one simulated CLI invocation. It takes the extension factories, flag values, a session source (memory, new file, or open file), the mode, scripted dialog answers, and settings. It registers `setRebindSession` and binds `commandContextActions` to the runtime (constraint 4). It binds a recording UI and collects `ExtensionError` values.
 - `HarnessProcess` exposes `prompt`, `command`, `trigger`, `newSession`, `switchSession`, `fork`, `navigateTree`, `reload`, the recorded UI events, lifecycle events, errors, session entries, tool results, and `print()`. `print()` runs Pi's real `runPrintMode` over the runtime and returns the exit code and the printed reply. Print mode is the one place where the printed text is the product, so `print()` returns it as a named `reply` field, not as process output.
@@ -220,24 +222,32 @@ A test asserts on outcomes. One renderer test for each domain asserts on the wor
 
 ### Test environment
 
-A Vitest setup file runs before every test file in every lane. It removes all `PI_*` and `SANDPIPER_*` variables, and it points `HOME`, `PI_CODING_AGENT_DIR`, `SANDPIPER_CODING_AGENT_DIR`, and `XDG_RUNTIME_DIR` at a temporary directory for the worker. Today the in-process tests stub only `PI_CODING_AGENT_DIR` and `HOME`. When Vitest starts inside a Sandpiper session, Pi resolves the agent directory from `SANDPIPER_CODING_AGENT_DIR`, so only the `HOME` stub keeps those tests out of `~/.sandpiper`. The setup file also makes a run inside an agent session the same as a run in a plain terminal.
+The suite has no global environment sandbox (D13). A test run inherits the environment of the shell that starts it. Each test controls what its code depends on:
+
+- Code that reads or writes a file takes the path as a parameter. Production passes the real location, such as `$HOME` or the agent directory. A test passes a temporary directory.
+- Code that needs anything else from the process takes it as a dependency, through the `Host` or a narrower parameter. A test passes a fake.
+- A test can stub an environment variable that its code reads, with `vi.stubEnv`, and restore it when the test ends. Session harness tests stub the variables that Pi reads (constraint 2).
+
+Bun fixes `os.homedir()` when a process starts, so a test that stubs `HOME` does not move it. Code must take paths as parameters and not derive them from `homedir()`.
+
+The test scripts in `package.json` set `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_SYSTEM` to `/dev/null`, and `JJ_CONFIG` to `devtools/test-fixtures/jj-test-config.toml`. The GitHub tests run real `git` and `jj` through the code under test, and these variables keep the user's configuration out of those runs. The variables stay on the scripts until Phase 3 gives the GitHub tests a fake command runner.
 
 ### Lint gate
 
 The lint gate uses Biome core rules for imports and globals, and Biome GritQL plugins for call patterns.
 
-| Rule                                             | Applies to                                                                                        | Mechanism                               |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------------- | --------------------------------------- |
-| No `node:child_process`                          | Production code except the `Host` adapter, and unit tests                                         | `noRestrictedImports`                   |
-| No global `process`                              | Production code except the `Host` adapter and the entry shims, and unit tests except test support | `noRestrictedGlobals`                   |
-| No global `console`                              | Production code except the output port adapter                                                    | `noRestrictedGlobals`                   |
-| No `homedir`, `tmpdir`, or `getAgentDir` imports | Production code except the `Host` adapter and the composition root                                | `noRestrictedImports` with import names |
-| No `vi.mock`, `vi.doMock`, or `mock.module`      | All tests                                                                                         | GritQL plugin                           |
-| No `Bun.spawn` or `Bun.spawnSync`                | Unit tests                                                                                        | GritQL plugin                           |
-| No `expect(x.stdout)` or `expect(x.stderr)`      | Unit tests                                                                                        | GritQL plugin                           |
-| No `vi.spyOn(console, ...)`                      | All tests                                                                                         | GritQL plugin                           |
+| Rule                                                                | Applies to                                                                    | Mechanism                                                       |
+| ------------------------------------------------------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| No `node:child_process` or `node:process` import                    | Production code except the `Host` adapter, and unit tests                     | `noRestrictedImports`                                           |
+| No global `process` or `Bun`                                        | Production code except the `Host` adapter and the entry shims, and unit tests | `noRestrictedGlobals`                                           |
+| No `globalThis.process`                                             | Production code and unit tests                                                | GritQL plugin                                                   |
+| No `console` calls                                                  | Production code except the output port adapter                                | GritQL plugin, so that it has its own allowlist                 |
+| No `node:os` import except `constants`, and no `getAgentDir` import | Production code except the `Host` adapter and the composition root            | `noRestrictedImports` with `allowImportNames` and `importNames` |
+| No `vi.mock`, `vi.doMock`, or `mock.module`                         | All tests                                                                     | GritQL plugin                                                   |
+| No `expect(x.stdout)` or `expect(x.stderr)`                         | Unit tests                                                                    | GritQL plugin                                                   |
+| No `vi.spyOn(console, ...)`                                         | All tests                                                                     | GritQL plugin                                                   |
 
-The legacy allowlist has two parts. Biome `overrides` turn core rules off for single files. Each GritQL plugin excludes the same files by `$filename`. Phase 1 creates the allowlist from the violations that exist on that day. Each migration removes its files. No change adds a file.
+Each GritQL plugin is added by its own override, so the override's `includes` set its scope. The legacy allowlist is in `biome.json` only. For a plugin, a legacy file is a `!` entry in the `includes` of that plugin's override. For the core rules, the overrides after the plugin overrides relax the rules for groups of files, and each group keeps every restriction that it does not break yet. Phase 1 creates the allowlist from the violations that exist on that day. Each migration removes its files. No change adds a file.
 
 ### Terminal lane
 
@@ -249,7 +259,7 @@ Most UI assertions do not need this lane. A component test calls `render(width)`
 
 ### D1. The suite runs on Bun, and portability is a property of the shipped CLI
 
-The maintainer decided on 2026-12-02 that development is Bun-only and that the shipped CLI must run under Node and Bun. Tests are not part of the shipped artifact. So test code can use Bun APIs, such as `Bun.Terminal`.
+The maintainer decided on 2026-12-02 that development is Bun-only and that the shipped CLI must run under Node and Bun. Tests are not part of the shipped artifact. So test code can use Bun APIs, such as `Bun.Terminal`. The unit lane is the exception: a unit test needs no runtime API, so the lint gate denies the `Bun` global there.
 
 The places where Node and Bun differ are the adapters. The contract lane runs the adapter tests under both runtimes. The end-to-end lane runs the packed CLI under both runtimes.
 
@@ -285,7 +295,7 @@ Rejected: one error code list for the whole product. Every domain change edits o
 
 ### D8. Real files under a temporary directory are allowed in unit tests
 
-Today 46 files use temporary directories, and they are fast and deterministic. A filesystem port would add a parameter to most modules for little gain. The setup file and the sandbox keep these tests away from real user state.
+Today 46 files use temporary directories, and they are fast and deterministic. A filesystem port would add a parameter to most modules for little gain. The code under test takes its paths as parameters, so these tests keep their files under a temporary directory and away from real user state.
 
 ### D9. The filename suffix sets the lane
 
@@ -305,11 +315,23 @@ The maintainer decided on 2026-12-02 that the installed `sandpiper` command star
 
 Node is the more common runtime, so a Node default makes the CLI work on more machines without a second runtime. Bun stays available to users who choose it.
 
+### D13. No global environment sandbox
+
+The maintainer decided on 2026-12-02 that the suite does not clean or replace the environment before a run. A global step that does so hijacks the environment instead of giving the code its dependencies. Code that writes to `os.homedir()` passes its tests inside such a sandbox, so the sandbox hides the missing parameter.
+
+The rules are:
+
+- If code writes a file, it takes the location as a parameter. Production can default to `$HOME`.
+- Any other dependency is injected, and the test passes a fake.
+- A single test can stub a variable with `vi.stubEnv`. No test depends on a global requirement to clean the environment.
+
+Rejected: a Vitest global setup that removed the inherited `PI_*`, `SANDPIPER_*`, `GIT_CONFIG*`, and `XDG_*_HOME` variables, pointed `HOME` and both agent directory variables at a temporary directory, and failed a test file whose worker started outside it. Phase 1 built it, and the maintainer rejected it. Rejected: production code that writes to `os.homedir()`, so that tests must fake `HOME`. On Bun, a fake `HOME` does not move `os.homedir()` anyway.
+
 ## Trade-offs
 
 - Production code gets more parameters. Every module that reaches the operating system takes `Pick<Host, ...>`, and every extension factory takes deps. In return, every behavior is testable in the test process, and dependencies are visible in signatures.
 - The fakes are code that the project maintains. A fake can drift from the adapter. The contract lane runs the adapter on a real system, and the fake must keep the same contract.
-- The legacy allowlist is in two places: Biome overrides and GritQL filename filters. They can drift. Each migration task removes a file from both.
+- The legacy allowlist in `biome.json` is long, because each group relaxes only the rules that its files break. A file that a migration fixes only in part moves to a smaller group. Nothing detects a stale entry, so each migration task removes its entries.
 - The end-to-end lane becomes thin. A bug in the wiring between the entry point and Pi can pass every unit test. Each phase that changes production startup ends with a live run of the packed CLI.
 
 ## Risks and unknowns

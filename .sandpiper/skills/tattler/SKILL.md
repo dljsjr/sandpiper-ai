@@ -94,7 +94,7 @@ Useful cases to re-test after changes:
   and the session itself never lists, so a send to itself is refused;
 - a session that exits without `session_shutdown` should not leave its socket,
   and a session start should sweep old dead sockets and identity files
-  (`tattler-endpoint-cleanup.integration.test.ts`, `tattler-identity.test.ts`);
+  (`tattler-endpoint-cleanup.e2e.test.ts`, `tattler-identity.test.ts`);
 - startup should not leave half-alive sessions where a socket is listening but
   identity publication or tool registration failed.
 

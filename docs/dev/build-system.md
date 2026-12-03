@@ -44,7 +44,7 @@ The four Pi packages, jsdom, and the 1Password SDK remain runtime dependencies. 
 
 `bun check` runs TypeScript, Biome, and Knip. Knip analyzes both CLI entrypoints in one root workspace. Its production-only dependency ignores cover the external runtime packages. Test extensions loaded by file path are explicit non-production entrypoints.
 
-One root `vitest.config.ts` defines the catch-all project and the core, web-fetch, and web-search projects. Core tests keep a 10-second default timeout. The two web areas keep 15 seconds. Other tests keep Vitest's 5-second default, except where a test declares its own timeout.
+One root `vitest.config.ts` defines one project for each test lane: unit, contract, and end-to-end. See [Testing](testing.md).
 
 ## Local Pi patch
 
@@ -70,7 +70,7 @@ The patch is tied to an exact Pi version. Redo it after each Pi upgrade:
 3. Compare each reapplied block with the Pi code around it. A block that copies Pi's text does not follow a change in Pi.
 4. Run `find node_modules/@earendil-works/pi-coding-agent -name '*.orig' -o -name '*.rej'`. It must print nothing.
 5. Run `bun patch --commit 'node_modules/@earendil-works/pi-coding-agent'`. Delete any `.bun-tag-*` entries from the new patch. Remove the old patch file and its `patchedDependencies` entry in `package.json` if Bun leaves them. Run `grep '^diff' patches/*.patch`. It must list only the 13 files named above: eleven JavaScript modules and two declarations.
-6. Run `bun run test:vitest -- extensions/system/prompt-ownership.test.ts extensions/system/deferred-tools-prompt.test.ts extensions/system/background-process-tools.test.ts packages/cli/pi_asset_paths.test.ts devtools/integration/identity-resume.integration.test.ts`, then run the full checks.
+6. Run `bun run test:vitest -- extensions/system/prompt-ownership.test.ts extensions/system/deferred-tools-prompt.test.ts extensions/system/background-process-tools.test.ts packages/cli/pi_asset_paths.contract.test.ts devtools/e2e/identity-resume.e2e.test.ts`, then run the full checks.
 
 ## CLI tarball
 
@@ -82,7 +82,7 @@ The installed package includes both launchers, root output, the system prompt te
 
 The installed CLI requires Bun, but no source checkout or installation scripts. Optional standalone Journal requires Node 24 or later.
 
-`devtools/packedCli.test.ts` installs the tarball offline with an empty npm cache and disabled scripts. It runs both CLI commands from a read-only installation outside the checkout.
+`devtools/packedCli.e2e.test.ts` installs the tarball offline with an empty npm cache and disabled scripts. It runs both CLI commands from a read-only installation outside the checkout.
 
 ## Verification
 

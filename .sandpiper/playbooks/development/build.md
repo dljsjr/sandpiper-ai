@@ -40,7 +40,7 @@ The build replaces only root `dist/`. Packing writes `dist/sandpiper-ai-cli-0.0.
 - `packages/cli/` contains both source entrypoints and the stable `bin/` launchers.
 - `packages/core/src/` contains shared modules imported directly by relative path. It has no separate package manifest.
 - `extensions/autotoon/core.ts` owns the framework-independent JSON→TOON transform.
-- `devtools/` retains build/pack regressions, isolated RPC and print-mode drivers, mock providers, and the jj test fixture.
+- `devtools/` holds the lint gate plugins (`lint/`), the end-to-end tests with their RPC and print-mode drivers and mock provider (`e2e/`), build and pack regressions, and the jj test fixture.
 
 ## Verification
 

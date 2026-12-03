@@ -1,6 +1,12 @@
 # Devtools
 
-Build regressions and isolated runtime tests for this workspace.
+Test support, lint gate rules, end-to-end tests, and build regressions for this workspace. [Testing](../docs/dev/testing.md) describes the test lanes.
+
+| Path                                 | Contents                                                                          |
+| ------------------------------------ | --------------------------------------------------------------------------------- |
+| [`lint/`](./lint/)                   | GritQL plugins of the lint gate, and the test that proves the gate rules fire     |
+| [`e2e/`](./e2e/)                     | End-to-end tests that start real `pi` or `sandpiper` processes, and their harness |
+| [`test-fixtures/`](./test-fixtures/) | The jj configuration fixture for isolated tests                                   |
 
 ## Build and package tests
 
@@ -8,10 +14,10 @@ The root product builds both entrypoints into root `dist/` with `bun run build`.
 
 The former production helpers `clean.ts`, `packCli.ts`, and `stageCliResources.ts` are retired. There is no recursive dependency cleaner, temporary pack directory, or resource staging step. Their removal does not remove the runtime test infrastructure.
 
-`packedCli.test.ts` covers offline installation with scripts disabled and both commands in a read-only installation outside the checkout. Build regressions cover replacement of stale output.
+`packedCli.e2e.test.ts` covers offline installation with scripts disabled and both commands in a read-only installation outside the checkout. Build regressions cover replacement of stale output.
 
-## Integration tests
+## End-to-end tests
 
-[`integration/`](./integration/) contains the headless CLI and remote procedure call (RPC) integration tests. They start real `pi` or `sandpiper` processes with mock providers and isolated configuration directories. The jj isolation fixture remains under `test-fixtures/`.
+[`e2e/`](./e2e/) contains the headless CLI and remote procedure call (RPC) tests. They start real `pi` or `sandpiper` processes with mock providers and isolated configuration directories. Keep this lane small: an end-to-end test proves something that only a real process shows.
 
-See [`integration/README.md`](./integration/README.md).
+See [`e2e/README.md`](./e2e/README.md).

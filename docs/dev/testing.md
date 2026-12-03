@@ -1,0 +1,64 @@
+# Testing
+
+Sandpiper's tests run on Vitest under Bun. They are split into lanes, and the filename suffix picks the lane. Each lane has its own rules about what a test can touch, and `bun check` enforces them.
+
+## Commands
+
+| Need                                         | Command                             |
+| -------------------------------------------- | ----------------------------------- |
+| Unit lane only, for the inner loop           | `bun run test:unit`                 |
+| One file or directory, in any lane           | `bun run test:vitest -- <testpath>` |
+| Contract lane on Node                        | `bun run test:contract:node`        |
+| Full gate: build, every lane on Bun and Node | `bun run test`                      |
+
+`bun run test` builds `dist/`, runs every lane on Bun, then runs the contract lane again on Node. Node must be on `PATH`.
+
+Do not use bare `bun test`. It runs Bun's own test runner, not Vitest.
+
+## Lanes
+
+| Lane       | Suffix               | What it tests                                                                                                           | Default timeout | Runtime      |
+| ---------- | -------------------- | ----------------------------------------------------------------------------------------------------------------------- | --------------- | ------------ |
+| Unit       | `*.test.ts`          | Behavior, through injected fakes and real Pi sessions in the test process. Files only under a temporary directory.      | 5 s             | Bun          |
+| Contract   | `*.contract.test.ts` | An adapter against the real system it wraps: child processes, Unix sockets, `git`, `jj`, the patched Pi package, Biome. | 15 s            | Bun and Node |
+| End-to-end | `*.e2e.test.ts`      | The real CLI as a child process, started through `devtools/e2e/harness.ts`. Packing and installation.                   | 30 s            | Bun          |
+
+The contract lane runs on both runtimes because the shipped CLI runs on both. Adapters are where Node and Bun differ. For example, Bun reports the exit signal of a process that cannot start as `undefined`, and Node reports `null`.
+
+## Writing tests
+
+- Test behavior, not output. Assert on returned values, recorded calls, session entries, and model requests. Assert on text only when the text is the product, such as the system prompt or a rendered message, and keep wording checks next to the function that renders the text.
+- Pass dependencies in. A function that runs a command, reads the environment, or touches the network takes that capability as a parameter, and the test passes a fake. Tests do not replace modules with `vi.mock`, `vi.doMock`, or Bun's `mock.module`.
+- Run extension wiring in a real Pi session in the test process instead of stubbing `ExtensionAPI` by hand. `extensions/system/prompt-recording-harness.ts` builds such a session today.
+- Keep end-to-end tests for what only a real process shows: flag parsing, exit status, environment inheritance by child processes, and cleanup at process exit. An end-to-end test does not repeat a unit test.
+- Pass paths to the code under test, as [Test environment](#test-environment) describes.
+
+## Test environment
+
+Tests run in the environment of the shell that starts them. No global setup cleans it, so a run inside a Sandpiper session sees that session's variables. Each test controls what its code depends on:
+
+- Code that reads or writes a file takes the path as a parameter. Production passes the real location, such as `$HOME` or the agent directory. The test passes a temporary directory.
+- Code that needs anything else from the process takes it as a dependency, and the test passes a fake.
+- A test that must change an environment variable stubs it with `vi.stubEnv` and restores it with `vi.unstubAllEnvs()`.
+
+Bun fixes `os.homedir()` when the process starts, so a test that stubs `HOME` does not move it. Code must take paths as parameters, not derive them from `os.homedir()`.
+
+The test scripts in `package.json` set `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_SYSTEM` to `/dev/null`, and `JJ_CONFIG` to `devtools/test-fixtures/jj-test-config.toml`. Tests that run real `git` and `jj`, such as `extensions/github/index.test.ts`, need these variables. They stay on the scripts until Phase 3 of the [test-suite overhaul](../../.sandpiper/docs/specs/test-suite-overhaul/work-plan.md) gives the GitHub tests a fake command runner. Start tests through the scripts, not with `vitest` directly.
+
+## Lint gate
+
+`biome.json` and the GritQL plugins in `devtools/lint/` enforce the lane rules:
+
+| Rule                                                                 | Applies to                     |
+| -------------------------------------------------------------------- | ------------------------------ |
+| No `node:child_process` or `node:process` import                     | Production code and unit tests |
+| No global `process`, `globalThis.process`, or `Bun`                  | Production code and unit tests |
+| No `console` calls                                                   | Production code                |
+| No `node:os` import except `constants`, and no `getAgentDir` from Pi | Production code                |
+| No `vi.mock`, `vi.doMock`, or `mock.module`                          | All tests                      |
+| No `vi.spyOn(console, ...)`                                          | All tests                      |
+| No `expect(x.stdout)` or `expect(x.stderr)`                          | Unit tests                     |
+
+Files that broke these rules when the gate was added are on a legacy allowlist: the `!` entries in the `includes` of each plugin's override in `biome.json`, and the groups of overrides after the plugin overrides, which relax only the core rules that their files break. Remove a file from the allowlist when you migrate it, and do not add files to it. Nothing detects a stale entry, so remove entries as part of the migration. `devtools/lint/lint-gate.contract.test.ts` proves that each rule fires.
+
+The design behind the lanes and the gate is in `.sandpiper/docs/specs/test-suite-overhaul/sdd.md`.
