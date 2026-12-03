@@ -40,7 +40,7 @@ describe('parsePromptEditorOptions', () => {
 
   it('rejects an editor flag without a value', () => {
     expect(() => parsePromptEditorOptions(['--edit', '--prompt-source'], '/work')).toThrow(
-      '--prompt-source requires a value',
+      expect.objectContaining({ cause: { flag: '--prompt-source' } }),
     );
   });
 });

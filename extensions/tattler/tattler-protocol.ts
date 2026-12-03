@@ -109,10 +109,10 @@ function newMessageId(): TattlerMessageId {
 export function roomId(value: string): ChorusRoomId {
   const trimmed = value.trim();
   if (trimmed.length === 0) {
-    throw new Error('Chorus room ID must be a non-empty string');
+    throw new TypeError('Chorus room ID must be a non-empty string');
   }
   if (trimmed !== value) {
-    throw new Error('Chorus room ID must not contain surrounding whitespace');
+    throw new TypeError('Chorus room ID must not contain surrounding whitespace');
   }
 
   return value as ChorusRoomId;
@@ -199,7 +199,7 @@ function requiredMessageField(frame: Record<string, unknown>): string {
   const message = requiredStringField(frame, 'message');
   const messageLength = Buffer.byteLength(message, 'utf8');
   if (messageLength > MAX_MESSAGE_BYTES) {
-    throw new Error(`Incoming message length ${messageLength} > ${MAX_MESSAGE_BYTES}`);
+    throw new RangeError(`Incoming message length ${messageLength} > ${MAX_MESSAGE_BYTES}`);
   }
 
   return message;
@@ -212,7 +212,7 @@ function requiredRoomIdField(frame: Record<string, unknown>): ChorusRoomId {
 function requiredReplyRouteField(frame: Record<string, unknown>, fieldName: string): ChorusReplyRouteV0 {
   const value = frame[fieldName];
   if (!isRecord(value)) {
-    throw new Error(`Incoming room message missing required reply route field [${fieldName}]`);
+    throw new TypeError(`Incoming room message missing required reply route field [${fieldName}]`);
   }
 
   return {

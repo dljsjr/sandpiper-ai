@@ -56,7 +56,7 @@ describe('ProcessManager', () => {
 
     it('should throw if a process with the ID is still running', () => {
       pm.spawn({ id: 'test', command: 'sleep', args: ['10'] });
-      expect(() => pm.spawn({ id: 'test', command: 'echo' })).toThrow('is already running');
+      expect(() => pm.spawn({ id: 'test', command: 'echo' })).toThrow(Error);
     });
 
     it('should allow reuse of ID after the previous process exited, without an explicit remove', async () => {

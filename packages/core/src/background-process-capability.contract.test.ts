@@ -65,8 +65,8 @@ describe('background process capability operations', () => {
     }
   });
 
-  it('returns a typed start failure when the process manager rejects the request', () => {
-    processManager.spawn({ id: 'server', command: 'sleep', args: ['60'] });
+  it('returns a typed start failure and keeps the existing process when a start reuses its ID', () => {
+    const original = processManager.spawn({ id: 'server', command: 'sleep', args: ['60'] });
 
     const result = startBackgroundProcess(processManager, {
       id: 'server',
@@ -74,10 +74,8 @@ describe('background process capability operations', () => {
       args: ['duplicate'],
     });
 
-    expect(result).toEqual({
-      ok: false,
-      error: 'Process "server" is already running. Wait for it to exit or use a different ID.',
-    });
+    expect(result.ok).toBe(false);
+    expect(processManager.get('server')).toBe(original);
   });
 
   it('checks process status and requested output through package-owned logic', async () => {

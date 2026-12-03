@@ -135,7 +135,7 @@ describe('system notifications', () => {
         sourceId: 'demo',
         data: {},
       }),
-    ).toThrow('System notification requires instructions, data, or both');
+    ).toThrow(TypeError);
   });
 
   it('creates hidden custom messages', () => {

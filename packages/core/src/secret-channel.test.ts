@@ -35,14 +35,15 @@ describe('requestSecret', () => {
 
   it('rejects with the error of a provider that fails', async () => {
     const events = createEventBus();
+    const failure = new Error('item not found');
     events.on(SANDPIPER_SECRET_REQUEST_CHANNEL, (data) => {
       if (!isSandpiperSecretRequest(data)) return;
       data.claim();
-      data.reject(new Error('item not found'));
+      data.reject(failure);
     });
     const outcome = requestSecret(events, 'op://vault/missing/field');
     expect(outcome.claimed).toBe(true);
-    if (outcome.claimed) await expect(outcome.value).rejects.toThrow('item not found');
+    if (outcome.claimed) await expect(outcome.value).rejects.toBe(failure);
   });
 
   it('keeps the first answer when a provider answers twice', async () => {

@@ -37,7 +37,9 @@ describe('prompt templates', () => {
   it('fails loudly on a placeholder without a value', () => {
     const template = parsePromptTemplate('/t.md', 'Hello {{nmae}}');
 
-    expect(() => renderPromptTemplate(template, { name: 'x' })).toThrow('/t.md: unknown placeholder {{nmae}}');
+    expect(() => renderPromptTemplate(template, { name: 'x' })).toThrow(
+      expect.objectContaining({ cause: { path: '/t.md', placeholder: 'nmae' } }),
+    );
   });
 
   it('maps every literal chunk back to its file offsets', () => {

@@ -122,7 +122,7 @@ describe('prompt projection', () => {
     chmodSync(lockedDir, 0o555);
 
     try {
-      expect(() => applySourceChanges(changes)).toThrow(/EACCES|permission denied/i);
+      expect(() => applySourceChanges(changes)).toThrow(expect.objectContaining({ code: 'EACCES' }));
     } finally {
       chmodSync(lockedDir, 0o755);
     }

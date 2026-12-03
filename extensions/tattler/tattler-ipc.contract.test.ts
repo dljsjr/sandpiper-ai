@@ -160,7 +160,10 @@ describe('Tattler IPC payload frames', () => {
       },
     };
     const { socketPath } = await listen(runtime);
-    const message: TattlerAgentMessageV0 = buildMessage('tattler.agent-message.v0', { from: 'Piper', message: 'hello' });
+    const message: TattlerAgentMessageV0 = buildMessage('tattler.agent-message.v0', {
+      from: 'Piper',
+      message: 'hello',
+    });
     const reply = await sendRawLine(socketPath, serializeToJsonl(message).trimEnd());
 
     expect(JSON.parse(reply)).toMatchObject({

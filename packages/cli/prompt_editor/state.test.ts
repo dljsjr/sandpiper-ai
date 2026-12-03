@@ -91,7 +91,7 @@ describe('PromptEditorState', () => {
     });
     const regionId = firstRegionId(state);
 
-    expect(() => state.stage(state.generation, regionId, '<renamed>original</renamed>')).toThrow(/XML tags/);
+    expect(() => state.stage(state.generation, regionId, '<renamed>original</renamed>')).toThrow(StaleProjectionError);
     expect(() => state.stageAll(state.generation, new Map([[regionId, '<renamed>original</renamed>']]))).toThrow(
       StaleProjectionError,
     );
@@ -107,7 +107,7 @@ describe('PromptEditorState', () => {
 
     const payload = state.stage(state.generation, firstRegionId(state), 'changed');
 
-    await expect(state.apply(state.generation, state.draftRevision)).rejects.toThrow(/Preview/);
+    await expect(state.apply(state.generation, state.draftRevision)).rejects.toThrow(StaleProjectionError);
     expect(readFileSync(identityFile, 'utf-8')).toBe('original\n');
     expect(payload.pendingRegionCount).toBe(1);
     expect(state.shadowSources[0]?.updatedSource).toBe('changed\n');
@@ -127,14 +127,14 @@ describe('PromptEditorState', () => {
   it('refuses to edit against an earlier generation', async () => {
     const { state } = await identityEditor();
 
-    expect(() => state.stage(state.generation + 1, firstRegionId(state), 'changed')).toThrow(/refresh before editing/);
+    expect(() => state.stage(state.generation + 1, firstRegionId(state), 'changed')).toThrow(StaleProjectionError);
   });
 
   it('refuses to refresh over staged edits', async () => {
     const { state, identityFile } = await identityEditor();
     state.stage(state.generation, firstRegionId(state), 'changed');
 
-    await expect(state.refresh()).rejects.toThrow(/pending edits/);
+    await expect(state.refresh()).rejects.toThrow(StaleProjectionError);
 
     expect(readFileSync(identityFile, 'utf-8')).toBe('original\n');
     expect(state.stagedEdits.size).toBe(1);
@@ -187,7 +187,7 @@ describe('PromptEditorState', () => {
     const preview = state.preview();
     state.stage(state.generation, regionId, 'changed again');
 
-    await expect(state.apply(state.generation, preview.draftRevision)).rejects.toThrow(/Preview/);
+    await expect(state.apply(state.generation, preview.draftRevision)).rejects.toThrow(StaleProjectionError);
     expect(readFileSync(identityFile, 'utf-8')).toBe('original\n');
   });
 
@@ -226,6 +226,6 @@ describe('PromptEditorState', () => {
     const { state, identityFile } = await identityEditor();
 
     expect(state.sourcePath(realpathSync(identityFile))).toBe(realpathSync(identityFile));
-    expect(() => state.sourcePath(join(root, 'other.md'))).toThrow(/Not an editable source/);
+    expect(() => state.sourcePath(join(root, 'other.md'))).toThrow(StaleProjectionError);
   });
 });

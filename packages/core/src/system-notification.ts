@@ -157,7 +157,7 @@ function validateNotification(notification: SandpiperSystemNotification): void {
   }
 
   if (!notificationInstructions(notification) && !notificationData(notification)) {
-    throw new Error('System notification requires instructions, data, or both');
+    throw new TypeError('System notification requires instructions, data, or both');
   }
 }
 

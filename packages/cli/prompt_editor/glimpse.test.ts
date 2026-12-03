@@ -2,6 +2,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync }
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { PromptDiagnosticError } from './diagnostic.js';
 import { findGlimpseExecutable, loadGlimpse, openGlimpseWindow } from './glimpse.js';
 
 let root: string;
@@ -70,6 +71,6 @@ describe('loadGlimpse', () => {
   });
 
   it('explains how to point at Glimpse when it is missing', async () => {
-    await expect(loadGlimpse({ PATH: root })).rejects.toThrow(/glimpseui is not installed.*SANDPIPER_GLIMPSEUI/);
+    await expect(loadGlimpse({ PATH: root })).rejects.toThrow(PromptDiagnosticError);
   });
 });

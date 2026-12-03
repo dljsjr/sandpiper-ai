@@ -193,6 +193,8 @@ describe('system prompt source map', () => {
         { ...RENDER_DEFAULTS, piCodingAgentPackage: '/opt/pi', templates: loadSystemPromptTemplates(templateDir) },
         {},
       ),
-    ).toThrow('harness_docs.md: unknown placeholder {{piVersoin}}');
+    ).toThrow(
+      expect.objectContaining({ cause: { path: join(templateDir, 'harness_docs.md'), placeholder: 'piVersoin' } }),
+    );
   });
 });

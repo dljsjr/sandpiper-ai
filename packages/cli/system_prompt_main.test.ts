@@ -2,6 +2,7 @@ import { expect, it, vi } from 'vitest';
 import { createTestTattlerTransport } from '../../devtools/testing/tattler-transport.js';
 import { createTestHost } from '../../devtools/testing/test-host.js';
 import { createOnePasswordStartup } from '../../extensions/onepassword/startup.js';
+import { parseDiagnosticOutput } from './prompt_editor/diagnostic.js';
 import { main, type SystemPromptDeps } from './system_prompt_main.js';
 
 const result = {
@@ -20,7 +21,7 @@ function invocation(args: string[], env: NodeJS.ProcessEnv = {}) {
   });
   return {
     host,
-    output: { writeStdout: vi.fn(async (_text: string) => {}), writeStderr: vi.fn() },
+    output: { writeStdout: vi.fn(async (_text: string) => {}), writeStderr: vi.fn<(text: string) => void>() },
     startDir: '/sandbox/product/dist',
     resolvePiMetadata: () => ({ packageDir: '/sandbox/pi', version: '1.2.3' }),
     loadPi: vi.fn(async () => ({ getAgentDir: () => '/sandbox/agent' })),
@@ -107,13 +108,17 @@ it('writes the JSON payload without the internal block list', async () => {
   });
 });
 
-it('prefixes mirrored renderer warnings for the prompt editor to deduplicate', async () => {
+it('lets the prompt editor deduplicate mirrored renderer warnings', async () => {
   const deps = invocation(['--json']);
-  deps.renderSystemPrompt.mockResolvedValue({ ...result, format: 'json', warnings: ['fixture warning'] });
+  const warning = 'fixture warning';
+  deps.renderSystemPrompt.mockResolvedValue({ ...result, format: 'json', warnings: [warning] });
 
   expect(await main(deps)).toBe(0);
 
-  expect(deps.output.writeStderr).toHaveBeenCalledExactlyOnceWith('Warning: fixture warning');
+  expect(deps.output.writeStderr).toHaveBeenCalledOnce();
+  const [json] = deps.output.writeStdout.mock.calls[0]!;
+  const [mirrored] = deps.output.writeStderr.mock.calls[0]!;
+  expect(parseDiagnosticOutput(json, mirrored).warnings).toEqual([warning]);
 });
 
 it('forces offline mode and cleans inherited secrets before it loads Pi and renders', async () => {

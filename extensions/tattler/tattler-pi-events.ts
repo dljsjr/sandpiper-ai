@@ -79,7 +79,7 @@ function request<T>(eventKey: string, pi: HasPiEventBus, options: EventRequestOp
         return;
       }
       settled = true;
-      reject(new Error(`Timed out waiting for event response on ${eventKey}`));
+      reject(new DOMException(`Timed out waiting for event response on ${eventKey}`, 'TimeoutError'));
     }, timeoutMs);
 
     const finish = (complete: () => void): void => {

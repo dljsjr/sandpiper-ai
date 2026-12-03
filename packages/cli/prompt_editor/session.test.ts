@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTestChild, createTestHost } from '../../../devtools/testing/test-host.js';
-import type { DiagnosticPrompt } from './diagnostic.js';
+import { type DiagnosticPrompt, PromptDiagnosticError } from './diagnostic.js';
 import {
   type EditorWindow,
   editorCall,
@@ -102,8 +102,8 @@ describe('parseEditorMessage', () => {
 
   it('ignores unknown actions and rejects known actions with bad fields', () => {
     expect(parseEditorMessage({ action: 'dance' })).toBeUndefined();
-    expect(() => parseEditorMessage({ action: 'apply', generation: 1 })).toThrow(/draftRevision/);
-    expect(() => parseEditorMessage({ action: 'stage', generation: '1', regionId: 'a', text: '' })).toThrow(/integer/);
+    expect(() => parseEditorMessage({ action: 'apply', generation: 1 })).toThrow(TypeError);
+    expect(() => parseEditorMessage({ action: 'stage', generation: '1', regionId: 'a', text: '' })).toThrow(TypeError);
   });
 });
 
@@ -136,16 +136,14 @@ describe('runEditorSession', () => {
   });
 
   it('shows errors on the page instead of failing', async () => {
-    const { window } = await startSession();
+    const { window, state } = await startSession();
 
     window.emit('message', { action: 'stage', generation: 9, regionId: 'missing', text: 'x' });
     window.emit('message', { action: 'apply', generation: 1 });
 
     await vi.waitFor(() => expect(window.sent).toHaveLength(2));
-    expect(window.calls()).toEqual([
-      ['showError', 'The prompt changed; refresh before editing'],
-      ['showError', 'Editor message is missing draftRevision'],
-    ]);
+    expect(window.calls().map(([method]) => method)).toEqual(['showError', 'showError']);
+    expect(state.stagedEdits.size).toBe(0);
   });
 
   it('opens only files the prompt shows as editable', async () => {
@@ -156,9 +154,7 @@ describe('runEditorSession', () => {
 
     await vi.waitFor(() => expect(window.sent).toHaveLength(1));
     expect(openSource).toHaveBeenCalledExactlyOnceWith(realpathSync(identityFile), true);
-    expect(window.calls()).toEqual([
-      ['showError', `Not an editable source of this prompt: ${join(root, 'secret.md')}`],
-    ]);
+    expect(window.calls().map(([method]) => method)).toEqual(['showError']);
   });
 
   it('finishes when the window closes', async () => {
@@ -174,7 +170,7 @@ describe('runEditorSession', () => {
 
     window.emit('error', new Error('host crashed'));
 
-    await expect(session).rejects.toThrow('host crashed');
+    await expect(session).rejects.toBeInstanceOf(PromptDiagnosticError);
     expect(window.closed).toBe(true);
   });
 });

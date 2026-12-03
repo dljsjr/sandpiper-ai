@@ -66,9 +66,7 @@ describe('Chorus Pi event-bus contracts', () => {
   test('times out peer requests when no responder exists instead of resolving from the request payload', async () => {
     const { consumer } = fakeExtensionPair();
 
-    await expect(requestListPeers(consumer, { timeoutMs: 1 })).rejects.toThrow(
-      'Timed out waiting for event response on tattler:request:listPeers',
-    );
+    await expect(requestListPeers(consumer, { timeoutMs: 1 })).rejects.toMatchObject({ name: 'TimeoutError' });
   });
 
   test('uses callback replies for Tattler pending message queue requests', async () => {
@@ -117,12 +115,13 @@ describe('Chorus Pi event-bus contracts', () => {
   test('rejects room post requests when the broker handler throws', async () => {
     const { producer, consumer } = fakeExtensionPair();
 
+    const failure = new Error('broker unavailable');
     onChorusRoomPostRequest(producer, () => {
-      throw new Error('broker unavailable');
+      throw failure;
     });
 
-    await expect(requestChorusRoomPost(consumer, { roomId: roomId('chorus-dev'), message: 'ship it' })).rejects.toThrow(
-      'broker unavailable',
+    await expect(requestChorusRoomPost(consumer, { roomId: roomId('chorus-dev'), message: 'ship it' })).rejects.toBe(
+      failure,
     );
   });
 

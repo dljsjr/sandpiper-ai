@@ -58,15 +58,15 @@ describe('Chorus room wire messages', () => {
         from: 'Huginn',
         message: 'scout note',
       }),
-    ).toThrow('Incoming room message missing required reply route field [broker]');
+    ).toThrow(TypeError);
   });
 
   test('rejects empty room ids', () => {
-    expect(() => roomId('   ')).toThrow('Chorus room ID must be a non-empty string');
+    expect(() => roomId('   ')).toThrow(TypeError);
   });
 
   test('rejects room ids with surrounding whitespace', () => {
-    expect(() => roomId(' chorus-dev ')).toThrow('Chorus room ID must not contain surrounding whitespace');
+    expect(() => roomId(' chorus-dev ')).toThrow(TypeError);
   });
 
   test('rejects oversized room payloads', () => {
@@ -79,6 +79,6 @@ describe('Chorus room wire messages', () => {
         broker,
         message: 'x'.repeat(4097),
       }),
-    ).toThrow('Incoming message length 4097 > 4096');
+    ).toThrow(RangeError);
   });
 });

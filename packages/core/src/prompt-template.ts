@@ -93,7 +93,9 @@ export function renderPromptTemplate(
       if (chunk.kind === 'literal') return sourcedText(chunk.text, template.path, chunk.sourceStart);
       const value = values[chunk.name];
       if (value === undefined) {
-        throw new Error(`${template.path}: unknown placeholder {{${chunk.name}}}`);
+        throw new Error(`${template.path}: unknown placeholder {{${chunk.name}}}`, {
+          cause: { path: template.path, placeholder: chunk.name },
+        });
       }
       return value;
     }),

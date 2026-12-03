@@ -26,7 +26,7 @@ export function parsePromptEditorOptions(args: readonly string[], cwd: string): 
       continue;
     }
     const value = args[index + 1];
-    if (value === undefined) throw new Error(`${arg} requires a value`);
+    if (value === undefined) throw new Error(`${arg} requires a value`, { cause: { flag: arg } });
     index += 1;
     if (arg === '--prompt-source') promptSources.push(resolve(cwd, value));
     else if (arg === '--edit-title') title = value;
