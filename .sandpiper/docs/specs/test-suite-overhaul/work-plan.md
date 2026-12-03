@@ -1,6 +1,6 @@
 # Test-suite overhaul: work plan
 
-Status: agreed by the maintainer on 2026-12-02. Phase 1 complete on 2026-12-03. Task: AGENT-347. Requirements: [prd.md](prd.md). Design: [sdd.md](sdd.md).
+Status: agreed by the maintainer on 2026-12-02. Phase 1 complete on 2026-12-03. Phase 2 in progress. Task: AGENT-347. Requirements: [prd.md](prd.md). Design: [sdd.md](sdd.md).
 
 ## Baseline
 
@@ -78,8 +78,9 @@ Deliverables:
    - `createSandpiperExtensionFactories` creates the identity flag state for each process. The module-level `identityFlags` is removed.
    - The startup hooks set the exit code through an injected function, not through `process.exitCode`.
    - The `Reporter` (SDD, "Outcomes, renderers, and the reporter") exists with its first domain. Identity failures are typed outcomes with one renderer, and the startup hooks report them through the reporter.
-3. The 14 cases of `identity-resume.integration.test.ts` move to the session harness. One end-to-end test keeps the path from the `--identity` flag to the first model request.
+3. The 14 cases of `devtools/e2e/identity-resume.e2e.test.ts` move to the session harness, in the unit lane. One end-to-end test keeps the path from the `--identity` flag to the first model request.
 4. The harness replaces `extensions/system/prompt-recording-harness.ts` and the session builders in `tattler-pending-cue.session.test.ts` and `standalone_resource_discovery.test.ts`.
+5. `prompt-ownership.test.ts` splits in two. The change that the startup hooks make to `systemPromptOptions` in `before_agent_start` becomes a function with typed inputs, and unit tests call it directly. About six tests stay on the session harness as contract tests of Pi: the prompt reaches the model on a user run, on a run that an extension starts, after a resume, and on a fresh session whose first run an extension starts; the transcript records it where `/export` reads it; and each request extends the previous one byte for byte. The maintainer asked for this split on 2026-12-03.
 
 Exit criteria:
 
