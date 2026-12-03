@@ -21,7 +21,7 @@ import {
   readIdentityFile,
   resolveIdentitySecret,
 } from './identity.js';
-import { checkVersionControlRequirements, createGitHubVersionControl, publishToken } from './vcs.js';
+import { checkVersionControlRequirements, type createGitHubVersionControl, publishToken } from './vcs.js';
 
 const FLAG = 'github-identity';
 const ENTRY_TYPE = 'sandpiper:github-identity';
@@ -32,6 +32,7 @@ const REFRESH_WINDOW = 5 * 60_000;
 const REFRESH_RETRY_DELAY = 60_000;
 
 type InstallationToken = Awaited<ReturnType<typeof exchangeInstallationToken>>;
+type GitHubVersionControl = ReturnType<typeof createGitHubVersionControl>;
 
 interface CachedIdentity {
   readonly privateKey: string;
@@ -97,7 +98,7 @@ async function activateIdentity(
   onExpired: () => void,
   host: Pick<Host, 'fetch' | 'now' | 'env'>,
   identities: Map<string, CachedIdentity>,
-  activateVersionControl: ReturnType<typeof createGitHubVersionControl>['activateVersionControl'],
+  activateVersionControl: GitHubVersionControl['activateVersionControl'],
   reporter: Reporter,
 ): Promise<ActiveIdentity> {
   checkVersionControlRequirements(ctx.cwd, host);
@@ -183,17 +184,15 @@ export function createGitHubExtension({
   diagnostic = false,
   credentialPromptSources,
   reporter,
+  versionControl: { activateVersionControl, retryStaleKeyCleanup },
 }: {
-  readonly host: Pick<
-    Host,
-    'env' | 'pid' | 'uid' | 'tmpDir' | 'homeDir' | 'onExit' | 'isProcessAlive' | 'run' | 'fetch' | 'now'
-  >;
+  readonly host: Pick<Host, 'env' | 'fetch' | 'now'>;
+  readonly versionControl: GitHubVersionControl;
   readonly diagnostic?: boolean;
   readonly credentialPromptSources?: CredentialPromptSources;
   readonly reporter: Reporter;
 }): ExtensionFactory {
   const identities = new Map<string, CachedIdentity>();
-  const { activateVersionControl, retryStaleKeyCleanup } = createGitHubVersionControl(host);
   let firstSessionId: string | undefined;
   const appliedSessions = new Set<string>();
   let keyCleanupFailed = false;

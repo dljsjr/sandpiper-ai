@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
@@ -24,6 +25,7 @@ import {
   type SandpiperSecretMask,
 } from '../../packages/core/src/secret-channel.js';
 import { createGitHubExtension } from './index.js';
+import { createGitHubVersionControl } from './vcs.js';
 
 const appKey = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const privateKey = appKey.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
@@ -44,7 +46,11 @@ const settings = {
 };
 const botEmail = '42+test-app[bot]@users.noreply.github.com';
 
-function fixture(box: Sandbox, env: NodeJS.ProcessEnv = {}) {
+function fixture(
+  box: Sandbox,
+  env: NodeJS.ProcessEnv = {},
+  versionControlOptions?: Parameters<typeof createGitHubVersionControl>[1],
+) {
   const gh = box.write('bin/gh', '#!/bin/sh\nexit 1\n');
   const jj = box.write('user.toml', '[user]\nname = "Developer"\nemail = "developer@example.invalid"\n');
   chmodSync(gh, 0o700);
@@ -114,7 +120,12 @@ function fixture(box: Sandbox, env: NodeJS.ProcessEnv = {}) {
             },
           });
         },
-        createGitHubExtension({ host, diagnostic, reporter }),
+        createGitHubExtension({
+          host,
+          diagnostic,
+          reporter,
+          versionControl: createGitHubVersionControl(host, versionControlOptions),
+        }),
       ],
     });
   }
@@ -270,6 +281,36 @@ it('retries a failed refresh and restores ambient credentials at expiry without 
   await proc.prompt('after expiry');
   expect(proc.toolResults()[0]?.result.details).toEqual({ active: false });
   expect(gh.fake.requests).toHaveLength(3);
+});
+
+it.each(['quit', 'expiry'] as const)('reports a signing-key cleanup failure on %s', async (end) => {
+  const removeDirectory = vi.fn((path: string) => rmSync(path, { recursive: true, force: true }));
+  removeDirectory.mockImplementationOnce(() => {
+    throw new Error('fixture cleanup failure');
+  });
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  const gh = fixture(await testSandbox(), { GH_TOKEN: 'ambient-token' }, { removeDirectory });
+  gh.fake.route(tokenUrl, () => gh.token(1_000));
+  const proc = await gh.start();
+  const directory = gh.directory();
+
+  if (end === 'quit') {
+    await proc.dispose();
+  } else {
+    gh.host.env.PI_OFFLINE = '1';
+    await vi.advanceTimersByTimeAsync(1_000);
+  }
+
+  const outcome =
+    end === 'quit'
+      ? { domain: 'github', kind: 'key-cleanup-failed', level: 'warning' }
+      : { domain: 'github', kind: 'token-expired', level: 'error', slug: settings.appSlug, keyCleanupFailed: true };
+  expect(gh.outcomes).toEqual([outcome]);
+  expect(gh.host.env.GH_TOKEN).toBe('ambient-token');
+  expect(existsSync(directory)).toBe(true);
+  gh.fake.exit();
+  expect(removeDirectory.mock.calls).toEqual([[directory], [directory]]);
+  expect(existsSync(directory)).toBe(false);
 });
 
 it.each([

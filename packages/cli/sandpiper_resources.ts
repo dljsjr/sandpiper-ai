@@ -1,6 +1,7 @@
 import type { ExtensionFactory, InlineExtension } from '@earendil-works/pi-coding-agent';
 import autotoonExtension from '../../extensions/autotoon/autotoon.js';
 import { createGitHubExtension } from '../../extensions/github/index.js';
+import { createGitHubVersionControl } from '../../extensions/github/vcs.js';
 import { createOnePasswordExtension } from '../../extensions/onepassword/index.js';
 import type { OnePasswordStartup } from '../../extensions/onepassword/startup.js';
 import {
@@ -53,7 +54,7 @@ export function createNeutralCapabilityExtensionFactories(
   const selectAdapter = webSearch?.selectAdapter ?? createSearchAdapterSelector(host);
   const factories = [
     inlineExtension('onepassword', createOnePasswordExtension(options, onePassword)),
-    inlineExtension('github', createGitHubExtension(options)),
+    inlineExtension('github', createGitHubExtension({ ...options, versionControl: createGitHubVersionControl(host) })),
     inlineExtension('skill-loading', createSkillLoadingExtension(agentDir, options.skillLoading)),
     inlineExtension('turn-control', createTurnControlExtension()),
     inlineExtension('context-management', createContextManagementExtension()),
