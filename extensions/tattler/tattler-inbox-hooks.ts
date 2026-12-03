@@ -1,13 +1,39 @@
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
-import {
-  drainPendingInboxToBatch,
-  TATTLER_PENDING_BATCH_CUSTOM_TYPE,
-  type TattlerPendingBatchDetails,
-  type TattlerPendingInbox,
-} from './tattler-inbox';
+import { isRecord } from '../../packages/core/src/utils.js';
+import { drainPendingInboxToBatch, TATTLER_PENDING_BATCH_CUSTOM_TYPE, type TattlerPendingInbox } from './tattler-inbox';
 
 interface TattlerPendingInboxHookOptions {
   onPendingInboxEmpty?(): void;
+}
+
+function createTattlerInboxTurn(inbox: TattlerPendingInbox, options: TattlerPendingInboxHookOptions) {
+  const handedToTurnBatchIds = new Set<string>();
+
+  function notifyIfEmpty(): void {
+    if (inbox.counts().total === 0) {
+      options.onPendingInboxEmpty?.();
+    }
+  }
+
+  return {
+    handToTurn() {
+      const drain = drainPendingInboxToBatch(inbox);
+      if (!drain) return;
+      drain.markHandedToTurn();
+      handedToTurnBatchIds.add(drain.batch.batchId);
+      return drain.message;
+    },
+    markDelivered(batchId: string) {
+      inbox.markBatchDelivered(batchId);
+      handedToTurnBatchIds.delete(batchId);
+      notifyIfEmpty();
+    },
+    releaseUndelivered() {
+      for (const batchId of handedToTurnBatchIds) inbox.releaseBatch(batchId);
+      handedToTurnBatchIds.clear();
+      notifyIfEmpty();
+    },
+  };
 }
 
 export function registerTattlerPendingInboxHooks(
@@ -15,45 +41,21 @@ export function registerTattlerPendingInboxHooks(
   inbox: TattlerPendingInbox,
   options: TattlerPendingInboxHookOptions = {},
 ): void {
-  const handedToTurnBatchIds = new Set<string>();
+  const turn = createTattlerInboxTurn(inbox, options);
 
   pi.on('before_agent_start', () => {
-    const drain = drainPendingInboxToBatch(inbox);
-    if (!drain) {
-      return;
-    }
-
-    drain.markHandedToTurn();
-    handedToTurnBatchIds.add(drain.batch.batchId);
-    return { message: drain.message };
+    const message = turn.handToTurn();
+    if (message) return { message };
   });
 
-  pi.on('message_end', (event) => {
-    if (event.message.role !== 'custom' || event.message.customType !== TATTLER_PENDING_BATCH_CUSTOM_TYPE) {
-      return;
-    }
+  pi.on('message_end', ({ message }) => {
+    if (message.role !== 'custom' || message.customType !== TATTLER_PENDING_BATCH_CUSTOM_TYPE) return;
 
-    const details = event.message.details as Partial<TattlerPendingBatchDetails> | undefined;
-    if (details?.kind !== 'batch' || typeof details.batchId !== 'string') {
-      return;
+    const details = message.details;
+    if (isRecord(details) && details.kind === 'batch' && typeof details.batchId === 'string') {
+      turn.markDelivered(details.batchId);
     }
-
-    inbox.markBatchDelivered(details.batchId);
-    handedToTurnBatchIds.delete(details.batchId);
-    notifyIfEmpty();
   });
 
-  pi.on('agent_end', () => {
-    for (const batchId of handedToTurnBatchIds) {
-      inbox.releaseBatch(batchId);
-    }
-    handedToTurnBatchIds.clear();
-    notifyIfEmpty();
-  });
-
-  function notifyIfEmpty(): void {
-    if (inbox.counts().total === 0) {
-      options.onPendingInboxEmpty?.();
-    }
-  }
+  pi.on('agent_end', turn.releaseUndelivered);
 }

@@ -1,173 +1,181 @@
-import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
-import { describe, expect, test } from 'vitest';
-import { createTattlerPendingInbox } from './tattler-inbox';
-import { buildMessage } from './tattler-protocol';
-import { registerTattlerReceiveTool } from './tattler-receive';
+import { fauxAssistantMessage, fauxToolCall } from '@earendil-works/pi-ai';
+import { describe, expect, onTestFinished, test, vi } from 'vitest';
+import { createModelScript, createSandbox, startProcess } from '../../devtools/testing/session-harness.js';
+import { createTattlerPendingInbox, TATTLER_PENDING_BATCH_CUSTOM_TYPE } from './tattler-inbox';
+import { registerTattlerPendingInboxHooks } from './tattler-inbox-hooks';
+import { buildMessage, type TattlerAgentMessageV0 } from './tattler-protocol';
+import {
+  createTattlerReceiveDelivery,
+  registerTattlerReceiveTool,
+  type TattlerReceiveBatchSender,
+} from './tattler-receive';
 
-type AnyHandler = (...args: readonly unknown[]) => unknown;
+const urgent: TattlerAgentMessageV0 = buildMessage('tattler.agent-message.v0', {
+  from: 'Piper',
+  message: 'urgent note',
+});
+const emptyInbox = { pending: 0, reserved: 0, handedToTurn: 0, total: 0 };
+const onePending = { ...emptyInbox, pending: 1, total: 1 };
+const oneHandedOff = { ...emptyInbox, handedToTurn: 1, total: 1 };
 
-type RegisteredTool = {
-  readonly name: string;
-  readonly execute: (...args: readonly unknown[]) => Promise<{
-    readonly content: readonly { readonly type: 'text'; readonly text: string }[];
-    readonly terminate?: boolean;
-  }>;
-};
-
-function fakePi(overrides: { readonly sendMessage?: (message: unknown, options: unknown) => void } = {}) {
-  const handlers = new Map<string, AnyHandler>();
-  const tools = new Map<string, RegisteredTool>();
-  const sentMessages: Array<{ readonly message: unknown; readonly options: unknown }> = [];
-  const pi = {
-    on: ((event: string, handler: AnyHandler) => {
-      handlers.set(event, handler);
-    }) as ExtensionAPI['on'],
-    registerTool: ((tool: RegisteredTool) => {
-      tools.set(tool.name, tool);
-    }) as ExtensionAPI['registerTool'],
-    sendMessage: ((message: unknown, options: unknown) => {
-      sentMessages.push({ message, options });
-      overrides.sendMessage?.(message, options);
-    }) as ExtensionAPI['sendMessage'],
-  };
-
-  return { pi, handlers, tools, sentMessages };
+function fixture(isIdle = () => true) {
+  const inbox = createTattlerPendingInbox();
+  const send = vi.fn<TattlerReceiveBatchSender>();
+  const delivery = createTattlerReceiveDelivery(inbox, { isIdle }, send);
+  return { inbox, send, delivery };
 }
 
-async function callTattlerReceive(tool: RegisteredTool | undefined): Promise<unknown> {
-  return await tool?.execute(
-    'tool-call',
-    {},
-    new AbortController().signal,
+describe('Tattler settlement delivery', () => {
+  test('hands off the batch once at settlement, not when delivery is requested', () => {
+    const { inbox, send, delivery } = fixture();
+    inbox.enqueueAgentMessage(urgent);
+    delivery.request();
+    expect(send).not.toHaveBeenCalled();
+
+    delivery.settle(false);
+    delivery.settle(false);
+
+    expect(send).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        customType: TATTLER_PENDING_BATCH_CUSTOM_TYPE,
+        details: expect.objectContaining({
+          messages: [expect.objectContaining({ id: urgent.id, message: urgent.message })],
+        }),
+      }),
+      { triggerTurn: true, deliverAs: 'steer' },
+    );
+    expect(inbox.counts()).toEqual(oneHandedOff);
+  });
+
+  test('leaves the batch pending when settlement is not idle', () => {
+    const { inbox, send, delivery } = fixture(() => false);
+    inbox.enqueueAgentMessage(urgent);
+    delivery.request();
+
+    delivery.settle(false);
+
+    expect(send).not.toHaveBeenCalled();
+    expect(inbox.counts()).toEqual(onePending);
+  });
+
+  test('delivers messages left pending even when the model did not call the receive tool', () => {
+    const { inbox, send, delivery } = fixture();
+    inbox.enqueueAgentMessage(urgent);
+
+    delivery.settle(false);
+
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(inbox.counts()).toEqual(oneHandedOff);
+  });
+
+  test('keeps pending messages for the next prompt after an abort without a request', () => {
+    const { inbox, send, delivery } = fixture();
+    inbox.enqueueAgentMessage(urgent);
+
+    delivery.settle(true);
+
+    expect(send).not.toHaveBeenCalled();
+    expect(inbox.counts()).toEqual(onePending);
+  });
+
+  test('a receive request permits delivery after one abort, not a later abort', () => {
+    const { inbox, send, delivery } = fixture();
+    inbox.enqueueAgentMessage(urgent);
+    delivery.request();
+    delivery.settle(true);
+    expect(send).toHaveBeenCalledTimes(1);
+    const next: TattlerAgentMessageV0 = buildMessage('tattler.agent-message.v0', {
+      from: 'Piper',
+      message: 'later note',
+    });
+    inbox.enqueueAgentMessage(next);
+
+    delivery.settle(true);
+
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(inbox.snapshot().find((item) => item.message.id === next.id)?.state).toBe('pending');
+  });
+
+  test('does not start a synthetic turn for an empty inbox', () => {
+    const { inbox, send, delivery } = fixture();
+    delivery.request();
+
+    delivery.settle(false);
+
+    expect(send).not.toHaveBeenCalled();
+    expect(inbox.counts()).toEqual(emptyInbox);
+  });
+
+  test('releases the reserved batch when synthetic turn handoff throws', () => {
+    const { inbox, send, delivery } = fixture();
+    inbox.enqueueAgentMessage(urgent);
+    send.mockImplementation(() => {
+      throw new Error('handoff failed');
+    });
+    delivery.request();
+
+    delivery.settle(false);
+
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(inbox.counts()).toEqual(onePending);
+  });
+
+  test('keeps the batch pending when the idle check throws', () => {
+    const { inbox, send, delivery } = fixture(() => {
+      throw new Error('context unavailable');
+    });
+    inbox.enqueueAgentMessage(urgent);
+    delivery.request();
+
+    expect(() => delivery.settle(false)).not.toThrow();
+    expect(send).not.toHaveBeenCalled();
+    expect(inbox.counts()).toEqual(onePending);
+  });
+});
+
+test('tattler_receive terminates the tool turn and Pi starts a new run with the pending batch', async () => {
+  const box = await createSandbox();
+  onTestFinished(() => box.dispose());
+  const inbox = createTattlerPendingInbox();
+  const model = createModelScript(
     () => {
-      // no-op update callback
+      inbox.enqueueAgentMessage(urgent);
+      return fauxAssistantMessage(fauxToolCall('tattler_receive', {}), { stopReason: 'toolUse' });
     },
-    {},
+    { text: 'received' },
   );
-}
-
-describe('tattler_receive tool', () => {
-  test('terminates the current turn and delivers the pending batch when agent_settled fires idle', async () => {
-    const inbox = createTattlerPendingInbox();
-    inbox.enqueueAgentMessage(buildMessage('tattler.agent-message.v0', { from: 'Piper', message: 'urgent note' }));
-    const { pi, handlers, tools, sentMessages } = fakePi();
-
-    registerTattlerReceiveTool(pi, inbox, { isIdle: () => true });
-
-    const result = await callTattlerReceive(tools.get('tattler_receive'));
-
-    expect(result).toMatchObject({ terminate: true });
-    expect(sentMessages).toHaveLength(0);
-
-    handlers.get('agent_settled')?.({});
-
-    expect(sentMessages).toHaveLength(1);
-    expect(sentMessages[0]?.options).toEqual({ triggerTurn: true, deliverAs: 'steer' });
-    expect(sentMessages[0]?.message).toMatchObject({
-      customType: 'tattler:pending-batch',
-      content: expect.stringContaining('urgent note'),
-    });
-    expect(inbox.counts()).toEqual({ pending: 0, reserved: 0, handedToTurn: 1, total: 1 });
-  });
-
-  test('does not deliver when agent_settled fires while not idle, leaving the batch for before_agent_start to pick up', async () => {
-    const inbox = createTattlerPendingInbox();
-    inbox.enqueueAgentMessage(buildMessage('tattler.agent-message.v0', { from: 'Piper', message: 'urgent note' }));
-    const { pi, handlers, tools, sentMessages } = fakePi();
-
-    registerTattlerReceiveTool(pi, inbox, { isIdle: () => false });
-
-    await callTattlerReceive(tools.get('tattler_receive'));
-
-    handlers.get('agent_settled')?.({});
-
-    expect(sentMessages).toHaveLength(0);
-    // Still pending -- not lost, not marked handed-to-turn; the existing before_agent_start
-    // drain hook (registerTattlerPendingInboxHooks) will pick it up on the next turn.
-    expect(inbox.counts()).toEqual({ pending: 1, reserved: 0, handedToTurn: 0, total: 1 });
-  });
-
-  test('delivers messages left pending when the run settles, even if the model ignored the cue', () => {
-    const inbox = createTattlerPendingInbox();
-    inbox.enqueueAgentMessage(buildMessage('tattler.agent-message.v0', { from: 'Piper', message: 'arrived mid-run' }));
-    const { pi, handlers, sentMessages } = fakePi();
-    registerTattlerReceiveTool(pi, inbox, { isIdle: () => true });
-
-    handlers.get('agent_settled')?.({ type: 'agent_settled', aborted: false });
-
-    expect(sentMessages).toHaveLength(1);
-    expect(sentMessages[0]?.options).toEqual({ triggerTurn: true, deliverAs: 'steer' });
-    expect(inbox.counts()).toMatchObject({ pending: 0, handedToTurn: 1 });
-  });
-
-  test('keeps pending messages for the next prompt after the user aborts the run', async () => {
-    const inbox = createTattlerPendingInbox();
-    inbox.enqueueAgentMessage(buildMessage('tattler.agent-message.v0', { from: 'Piper', message: 'arrived mid-run' }));
-    const { pi, handlers, sentMessages } = fakePi();
-    registerTattlerReceiveTool(pi, inbox, { isIdle: () => true });
-
-    handlers.get('agent_settled')?.({ type: 'agent_settled', aborted: true });
-
-    expect(sentMessages).toHaveLength(0);
-    expect(inbox.counts()).toMatchObject({ pending: 1 });
-  });
-
-  test('does not fire again on a second agent_settled without a new tattler_receive call', async () => {
-    const inbox = createTattlerPendingInbox();
-    inbox.enqueueAgentMessage(buildMessage('tattler.agent-message.v0', { from: 'Piper', message: 'urgent note' }));
-    const { pi, handlers, tools, sentMessages } = fakePi();
-
-    registerTattlerReceiveTool(pi, inbox, { isIdle: () => true });
-    await callTattlerReceive(tools.get('tattler_receive'));
-
-    handlers.get('agent_settled')?.({});
-    handlers.get('agent_settled')?.({});
-
-    expect(sentMessages).toHaveLength(1);
-  });
-
-  test('does not start a synthetic turn when no pending messages exist', async () => {
-    const inbox = createTattlerPendingInbox();
-    const { pi, handlers, tools, sentMessages } = fakePi();
-
-    registerTattlerReceiveTool(pi, inbox, { isIdle: () => true });
-    await callTattlerReceive(tools.get('tattler_receive'));
-    handlers.get('agent_settled')?.({});
-
-    expect(sentMessages).toHaveLength(0);
-    expect(inbox.counts()).toEqual({ pending: 0, reserved: 0, handedToTurn: 0, total: 0 });
-  });
-
-  test('releases the reserved batch if direct synthetic turn handoff throws', async () => {
-    const inbox = createTattlerPendingInbox();
-    inbox.enqueueAgentMessage(buildMessage('tattler.agent-message.v0', { from: 'Piper', message: 'retry later' }));
-    const { pi, handlers, tools } = fakePi({
-      sendMessage: () => {
-        throw new Error('handoff failed');
+  const proc = await startProcess(box, model, {
+    extensions: [
+      (pi) => {
+        registerTattlerPendingInboxHooks(pi, inbox);
+        registerTattlerReceiveTool(pi, inbox, { isIdle: () => true });
       },
-    });
-
-    registerTattlerReceiveTool(pi, inbox, { isIdle: () => true });
-    await callTattlerReceive(tools.get('tattler_receive'));
-    handlers.get('agent_settled')?.({});
-
-    expect(inbox.counts()).toEqual({ pending: 1, reserved: 0, handedToTurn: 0, total: 1 });
+    ],
   });
+  onTestFinished(() => proc.dispose());
+  expect(proc.session.getToolDefinition('tattler_receive')).toMatchObject({ exposure: 'deferred' });
+  proc.session.setActiveToolsByName(['tattler_receive']);
 
-  test('does not throw when isIdle() itself throws, and does not deliver', async () => {
-    const inbox = createTattlerPendingInbox();
-    inbox.enqueueAgentMessage(buildMessage('tattler.agent-message.v0', { from: 'Piper', message: 'urgent note' }));
-    const { pi, handlers, tools, sentMessages } = fakePi();
+  await proc.prompt('Do some work');
 
-    registerTattlerReceiveTool(pi, inbox, {
-      isIdle: () => {
-        throw new Error('context unavailable');
-      },
-    });
-    await callTattlerReceive(tools.get('tattler_receive'));
-
-    expect(() => handlers.get('agent_settled')?.({})).not.toThrow();
-    expect(sentMessages).toHaveLength(0);
-    expect(inbox.counts()).toEqual({ pending: 1, reserved: 0, handedToTurn: 0, total: 1 });
+  expect(proc.toolResults()).toMatchObject([
+    {
+      toolName: 'tattler_receive',
+      isError: false,
+      result: { terminate: true },
+    },
+  ]);
+  expect(model.requests).toHaveLength(2);
+  expect(model.requests[0]?.toolNames).toEqual(['tattler_receive']);
+  expect(model.requests[1]?.messages.at(-1)).toMatchObject({
+    role: 'user',
+    content: [{ type: 'text', text: expect.stringContaining(urgent.message) }],
   });
+  expect(proc.entries().filter((entry) => entry.type === 'custom_message')).toMatchObject([
+    {
+      customType: TATTLER_PENDING_BATCH_CUSTOM_TYPE,
+      details: { kind: 'batch', messages: [expect.objectContaining({ id: urgent.id })] },
+    },
+  ]);
+  expect(inbox.counts()).toEqual(emptyInbox);
 });

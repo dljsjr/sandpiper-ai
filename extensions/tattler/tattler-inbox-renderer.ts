@@ -1,4 +1,4 @@
-import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import type { EntryRenderOptions, ExtensionAPI, MessageRenderOptions } from '@earendil-works/pi-coding-agent';
 import type { Component } from '@earendil-works/pi-tui';
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from '@earendil-works/pi-tui';
 import {
@@ -28,13 +28,13 @@ const DEFAULT_OUTPUT_PAD = 1;
 
 class TattlerPendingBatchComponent implements Component {
   constructor(
-    private readonly details: TattlerPendingBatchDetails,
+    private readonly messages: readonly TattlerPendingMessage[],
     private readonly theme: ThemeLike,
     private readonly outputPad: number,
   ) {}
 
   render(width: number): string[] {
-    const visibleMessages = this.details.messages.filter(isVisibleChorusMessage);
+    const visibleMessages = this.messages.filter(isVisibleChorusMessage);
     return visibleMessages.flatMap((message, index) => {
       const lines = renderChorusMessage(message, width, this.theme, this.outputPad);
       return index === 0 ? lines : ['', ...lines];
@@ -45,7 +45,7 @@ class TattlerPendingBatchComponent implements Component {
 }
 
 function componentForBatchDetails(
-  details: TattlerPendingBatchDetails | undefined,
+  details: Partial<TattlerPendingBatchDetails> | undefined,
   theme: ThemeLike,
   outputPad: number,
 ): Component {
@@ -53,7 +53,23 @@ function componentForBatchDetails(
     return emptyComponent;
   }
 
-  return new TattlerPendingBatchComponent(details, theme, outputPad);
+  return new TattlerPendingBatchComponent(details.messages, theme, outputPad);
+}
+
+export function renderPendingBatchMessage(
+  message: { readonly details?: Partial<TattlerPendingBatchDetails> },
+  options: Pick<MessageRenderOptions, 'outputPad'>,
+  theme: ThemeLike,
+): Component {
+  return componentForBatchDetails(message.details, theme, options.outputPad);
+}
+
+export function renderPendingBatchEntry(
+  entry: { readonly data?: Partial<TattlerPendingBatchDetails> },
+  _options: Pick<EntryRenderOptions, 'expanded'>,
+  theme: ThemeLike,
+): Component {
+  return componentForBatchDetails(entry.data, theme, DEFAULT_OUTPUT_PAD);
 }
 
 // Registers renderers for BOTH the message-based batch (TATTLER_PENDING_BATCH_CUSTOM_TYPE,
@@ -63,13 +79,8 @@ function componentForBatchDetails(
 export function registerTattlerPendingBatchRenderer(
   pi: Pick<ExtensionAPI, 'registerEntryRenderer' | 'registerMessageRenderer'>,
 ): void {
-  pi.registerMessageRenderer<TattlerPendingBatchDetails>(TATTLER_PENDING_BATCH_CUSTOM_TYPE, (message, options, theme) =>
-    componentForBatchDetails(message.details, theme as ThemeLike, options.outputPad),
-  );
-
-  pi.registerEntryRenderer<TattlerPendingBatchDetails>(TATTLER_PENDING_BATCH_ENTRY_TYPE, (entry, _options, theme) =>
-    componentForBatchDetails(entry.data, theme as ThemeLike, DEFAULT_OUTPUT_PAD),
-  );
+  pi.registerMessageRenderer<TattlerPendingBatchDetails>(TATTLER_PENDING_BATCH_CUSTOM_TYPE, renderPendingBatchMessage);
+  pi.registerEntryRenderer<TattlerPendingBatchDetails>(TATTLER_PENDING_BATCH_ENTRY_TYPE, renderPendingBatchEntry);
 }
 
 function isVisibleChorusMessage(message: TattlerPendingMessage): message is TattlerPendingChorusMessage {

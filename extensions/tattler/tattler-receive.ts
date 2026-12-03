@@ -1,7 +1,11 @@
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import type { Component } from '@earendil-works/pi-tui';
 import { Type } from 'typebox';
-import { drainPendingInboxToBatch, type TattlerPendingInbox } from './tattler-inbox';
+import {
+  drainPendingInboxToBatch,
+  type TattlerPendingBatchCustomMessage,
+  type TattlerPendingInbox,
+} from './tattler-inbox';
 
 const emptyToolRenderComponent: Component = {
   render: () => [],
@@ -12,12 +16,56 @@ interface TattlerReceiveIdleProvider {
   isIdle(): boolean;
 }
 
+export type TattlerReceiveBatchSender = (
+  message: TattlerPendingBatchCustomMessage,
+  options: { readonly triggerTurn: true; readonly deliverAs: 'steer' },
+) => void;
+
+export function createTattlerReceiveDelivery(
+  inbox: TattlerPendingInbox,
+  idleProvider: TattlerReceiveIdleProvider,
+  sendBatch: TattlerReceiveBatchSender,
+) {
+  let receiveRequested = false;
+
+  return {
+    request() {
+      receiveRequested = true;
+    },
+    settle(aborted: boolean) {
+      const requested = receiveRequested;
+      receiveRequested = false;
+      if (aborted && !requested) return;
+
+      // Pi is idle here unless another extension started a new run. If it did, the
+      // before_agent_start inbox hook picks up the batch instead.
+      try {
+        if (!idleProvider.isIdle()) return;
+      } catch {
+        return;
+      }
+
+      const drain = drainPendingInboxToBatch(inbox);
+      if (!drain) return;
+
+      try {
+        sendBatch(drain.message, { triggerTurn: true, deliverAs: 'steer' });
+        drain.markHandedToTurn();
+      } catch {
+        drain.release();
+      }
+    },
+  };
+}
+
 export function registerTattlerReceiveTool(
   pi: Pick<ExtensionAPI, 'on' | 'registerTool' | 'sendMessage'>,
   inbox: TattlerPendingInbox,
   idleProvider: TattlerReceiveIdleProvider,
 ): void {
-  let receiveRequested = false;
+  const delivery = createTattlerReceiveDelivery(inbox, idleProvider, (message, options) =>
+    pi.sendMessage(message, options),
+  );
 
   pi.registerTool({
     name: 'tattler_receive',
@@ -35,7 +83,7 @@ export function registerTattlerReceiveTool(
     renderCall: () => emptyToolRenderComponent,
     renderResult: () => emptyToolRenderComponent,
     async execute() {
-      receiveRequested = true;
+      delivery.request();
       return {
         content: [{ type: 'text', text: '(pending Tattler messages will be delivered after this turn)' }],
         details: {},
@@ -44,40 +92,8 @@ export function registerTattlerReceiveTool(
     },
   });
 
-  // agent_settled fires once Pi will not continue running automatically (no pending
-  // retry/compaction/follow-up). Messages still pending then would otherwise wait for the next
-  // prompt, which may never come, so deliver them whether or not the model called tattler_receive.
-  // After the user aborts a run, leave them for the next prompt unless tattler_receive asked.
-  // Per Pi's docs, isIdle() is true here "unless another extension started a new run"; if not idle,
-  // the before_agent_start drain hook (registerTattlerPendingInboxHooks) picks the batch up instead.
-  pi.on('agent_settled', (event) => {
-    const requested = receiveRequested;
-    receiveRequested = false;
-    if (event.aborted && !requested) {
-      return;
-    }
-
-    let idle = false;
-    try {
-      idle = idleProvider.isIdle();
-    } catch {
-      return;
-    }
-
-    if (!idle) {
-      return;
-    }
-
-    const drain = drainPendingInboxToBatch(inbox);
-    if (!drain) {
-      return;
-    }
-
-    try {
-      pi.sendMessage(drain.message, { triggerTurn: true, deliverAs: 'steer' });
-      drain.markHandedToTurn();
-    } catch {
-      drain.release();
-    }
-  });
+  // agent_settled fires once Pi will not continue automatically with a retry, compaction, or
+  // follow-up. Deliver outstanding messages even if the model ignored the cue, because there
+  // may not be another prompt. After a user abort, leave them for the next prompt unless asked.
+  pi.on('agent_settled', ({ aborted }) => delivery.settle(aborted));
 }

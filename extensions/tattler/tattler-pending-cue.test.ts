@@ -1,21 +1,17 @@
-import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, onTestFinished, test } from 'vitest';
+import { createModelScript, createSandbox, startProcess } from '../../devtools/testing/session-harness.js';
+import {
+  type SystemNotificationSender,
+  SystemNotificationSourceType,
+} from '../../packages/core/src/system-notification.js';
 import { createTattlerPendingInboxNotifier, trackAgentRun } from './tattler-pending-cue';
 
-interface SentCue {
-  readonly message: {
-    readonly content: string;
-    readonly details: {
-      readonly data?: Record<string, unknown>;
-    };
-  };
-  readonly options: { readonly deliverAs: string; readonly triggerTurn?: boolean };
-}
+type SentCue = Parameters<SystemNotificationSender['sendMessage']>;
 
-function recordingSender(sent: SentCue[]) {
+function recordingSender(sent: SentCue[]): SystemNotificationSender {
   return {
-    sendMessage(message: SentCue['message'], options: SentCue['options']) {
-      sent.push({ message, options });
+    sendMessage(...call) {
+      sent.push(call);
     },
   };
 }
@@ -33,16 +29,22 @@ describe('Tattler pending inbox cue', () => {
     notifier.notify();
     notifier.notify();
     expect(sent).toHaveLength(1);
-    expect(sent[0]?.message.content).toContain('call the tattler_receive tool');
-    expect(sent[0]?.message.content).not.toContain('first payload');
-    expect(sent[0]?.message.details.data).toEqual({ pendingMessageCount: 1 });
+    expect(sent[0]?.[0]).toMatchObject({
+      display: false,
+      details: {
+        sourceType: SystemNotificationSourceType.PeerMessage,
+        sourceId: 'tattler-pending-inbox',
+        instructions: expect.stringContaining('call the tattler_receive tool'),
+      },
+    });
+    expect(sent[0]?.[0].details.data).toEqual({ pendingMessageCount: 1 });
 
     pendingCount = 2;
     notifier.reset();
     notifier.notify();
 
     expect(sent).toHaveLength(2);
-    expect(sent[1]?.message.details.data).toEqual({ pendingMessageCount: 2 });
+    expect(sent[1]?.[0].details.data).toEqual({ pendingMessageCount: 2 });
   });
 
   test('steers into a running agent loop', () => {
@@ -55,7 +57,7 @@ describe('Tattler pending inbox cue', () => {
 
     notifier.notify();
 
-    expect(sent[0]?.options).toEqual({ deliverAs: 'steer', triggerTurn: true });
+    expect(sent[0]?.[1]).toEqual({ deliverAs: 'steer', triggerTurn: true });
   });
 
   test('does not start a run when the agent is busy outside a run', () => {
@@ -68,24 +70,33 @@ describe('Tattler pending inbox cue', () => {
 
     notifier.notify();
 
-    expect(sent[0]?.options).toEqual({ deliverAs: 'steer', triggerTurn: false });
+    expect(sent[0]?.[1]).toEqual({ deliverAs: 'steer', triggerTurn: false });
   });
 });
 
 describe('agent run tracking', () => {
-  test('is active from agent_start until agent_settled', () => {
-    const handlers = new Map<string, () => void>();
-    const pi = {
-      on: (event: string, handler: () => void) => {
-        handlers.set(event, handler);
-      },
-    } as unknown as ExtensionAPI;
-    const isActive = trackAgentRun(pi);
+  test('is active from Pi agent_start until agent_settled, including agent_end', async () => {
+    const box = await createSandbox();
+    onTestFinished(() => box.dispose());
+    const states: boolean[] = [];
+    const proc = await startProcess(box, createModelScript({ text: 'done' }), {
+      extensions: [
+        (pi) => {
+          const isActive = trackAgentRun(pi);
+          const observe = () => {
+            states.push(isActive());
+          };
+          pi.on('before_agent_start', observe);
+          pi.on('agent_start', observe);
+          pi.on('agent_end', observe);
+          pi.on('agent_settled', observe);
+        },
+      ],
+    });
+    onTestFinished(() => proc.dispose());
 
-    expect(isActive()).toBe(false);
-    handlers.get('agent_start')?.();
-    expect(isActive()).toBe(true);
-    handlers.get('agent_settled')?.();
-    expect(isActive()).toBe(false);
+    await proc.prompt('Start one run');
+
+    expect(states).toEqual([false, true, true, false]);
   });
 });
