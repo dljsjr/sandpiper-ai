@@ -10,7 +10,7 @@ Read this before you change build scripts, package metadata, or generated output
 ## Key rules
 
 - Edit source, not generated files under root `dist/`.
-- Use the pinned Bun 1.4.4 toolchain. The product requires Bun 1.4.4 or later.
+- Use the pinned Bun 1.4.4 toolchain. The installed CLI defaults to Node. See [the runtime requirements](../../../docs/dev/build-system.md#cli-tarball).
 - `bun install` installs dependencies only. It must not build Sandpiper.
 - Run `bun run build` for both JavaScript entrypoints and shared chunks under root `dist/`.
 - Run `bun run pack:cli` from the root to build and pack. It uses ordinary `bun pm pack --ignore-scripts --destination ./dist`, not a pack wrapper.
@@ -40,7 +40,7 @@ The build replaces only root `dist/`. Packing writes `dist/sandpiper-ai-cli-0.0.
 - `packages/cli/` contains both source entrypoints and the stable `bin/` launchers.
 - `packages/core/src/` contains shared modules imported directly by relative path. It has no separate package manifest.
 - `extensions/autotoon/core.ts` owns the framework-independent JSON→TOON transform.
-- `devtools/` holds the lint gate plugins (`lint/`), the end-to-end tests with their RPC and print-mode drivers and mock provider (`e2e/`), build and pack regressions, and the jj test fixture.
+- `devtools/` holds the lint gate plugins (`lint/`), the end-to-end tests with their isolated environment helper and mock provider (`e2e/`), build and pack regressions, and the jj test fixture.
 
 ## Verification
 

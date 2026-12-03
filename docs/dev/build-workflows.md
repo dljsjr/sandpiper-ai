@@ -59,7 +59,7 @@ This direct packing command does not build the runtime.
 
 The tarball includes root output, stable launchers, public documentation, the license, and patched runtime dependencies. It omits built-in skills, prompt templates, and custom themes. No staging directory or pack wrapper is needed.
 
-With Bun and Node installed, install the tarball without installation scripts:
+Use npm to install the tarball without installation scripts. The installed commands start on Node.js 24.15.0 or later in the 24.x line, or Node.js 26 or later:
 
 ```sh
 npm install --global --ignore-scripts ./dist/sandpiper-ai-cli-0.0.1.tgz
@@ -71,7 +71,18 @@ Make sure that the package works outside the checkout:
 bun run test:vitest -- devtools/packedCli.e2e.test.ts
 ```
 
-This test installs offline with an empty npm cache and disabled scripts. It runs both commands from a read-only installation.
+This test installs offline with an empty npm cache and disabled scripts. It runs both commands under Node.js and Bun from a read-only installation.
+
+### Run the installed commands on Bun
+
+With Bun 1.4.4 or later, pass the path to the launcher to Bun. For a global npm install:
+
+```sh
+bun "$(command -v sandpiper)" --version
+bun "$(command -v sandpiper-system-prompt)" --help
+```
+
+For a local npm install, use `./node_modules/.bin/sandpiper` or `./node_modules/.bin/sandpiper-system-prompt` as the launcher path.
 
 ## Smoke-test built commands
 
@@ -80,7 +91,7 @@ packages/cli/bin/sandpiper --version
 packages/cli/bin/sandpiper-system-prompt --help
 ```
 
-These launchers use the same layout in the checkout and in the installed product. `--version` prints both Sandpiper's version and Pi's version.
+These launchers start on Node.js. They use the same layout in the checkout and in the installed product. `--version` prints both Sandpiper's version and Pi's version.
 
 If you need to test startup without your own configuration, run the commands from a temporary project. Set `HOME`, `SANDPIPER_CODING_AGENT_DIR`, and `XDG_RUNTIME_DIR` to separate directories under that project. Run `sandpiper-system-prompt --json` to test machine-readable output or `--blocks` to test the labeled prompt blocks.
 

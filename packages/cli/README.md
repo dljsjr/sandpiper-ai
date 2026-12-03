@@ -41,7 +41,7 @@ Built-in extensions load through explicit factories in both source and built ent
 
 Sandpiper bundles no skills, prompt templates, or custom themes. Stock themes come from Pi, and user, project, settings-configured, and package resources still load through Pi. `SANDPIPER_STANDALONE_PACKAGE_DIR` selects an existing metadata package and does not generate files.
 
-The CLI requires Bun. Journal is an optional standalone package, not a bundled helper. See the [build workflow](../../docs/dev/build-workflows.md#pack-the-cli) for tarball commands.
+The stable launchers start on Node.js. To run an installed launcher on Bun, pass its path to `bun`. See the [build workflow](../../docs/dev/build-workflows.md#pack-the-cli) for runtime versions and commands. Journal is an optional standalone package, not a bundled helper.
 
 Package-management commands such as `install`, `list`, `remove`, and `update` operate on the normal Sandpiper global/project settings files.
 

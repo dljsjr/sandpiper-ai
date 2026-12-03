@@ -1,29 +1,29 @@
 # Testing
 
-Sandpiper's tests run on Vitest under Bun. They are split into lanes, and the filename suffix picks the lane. Each lane has its own rules about what a test can touch, and `bun check` enforces them.
+Sandpiper's tests use Vitest. The filename suffix picks the test lane. Each lane has its own rules about what a test can touch, and `bun check` enforces them.
 
 ## Commands
 
-| Need                                         | Command                             |
-| -------------------------------------------- | ----------------------------------- |
-| Unit lane only, for the inner loop           | `bun run test:unit`                 |
-| One file or directory, in any lane           | `bun run test:vitest -- <testpath>` |
-| Contract lane on Node                        | `bun run test:contract:node`        |
-| Full gate: build, every lane on Bun and Node | `bun run test`                      |
+| Need                                           | Command                             |
+| ---------------------------------------------- | ----------------------------------- |
+| Unit lane only, for the inner loop             | `bun run test:unit`                 |
+| One file or directory, in any lane             | `bun run test:vitest -- <testpath>` |
+| Contract lane on Node                          | `bun run test:contract:node`        |
+| Full gate: build, every lane and both runtimes | `bun run test`                      |
 
-`bun run test` builds `dist/`, runs every lane on Bun, then runs the contract lane again on Node. Node must be on `PATH`.
+`bun run test` builds `dist/`, runs every lane with Vitest on Bun, then runs the contract lane again with Vitest on Node. The packed CLI test launches the two installed commands under both runtimes. Keep a [supported Node.js version](build-system.md#cli-tarball) and npm on `PATH`. The scripts invoke Vitest's entry file with `bun`, not `bun --bun vitest`: `--bun` places a Bun-backed `node` shim on `PATH` and would prevent a test from exercising the installed Node launchers.
 
 Do not use bare `bun test`. It runs Bun's own test runner, not Vitest.
 
 ## Lanes
 
-| Lane       | Suffix               | What it tests                                                                                                           | Default timeout | Runtime      |
-| ---------- | -------------------- | ----------------------------------------------------------------------------------------------------------------------- | --------------- | ------------ |
-| Unit       | `*.test.ts`          | Behavior, through injected fakes and real Pi sessions in the test process. Files only under a temporary directory.      | 5 s             | Bun          |
-| Contract   | `*.contract.test.ts` | An adapter against the real system it wraps: child processes, Unix sockets, `git`, `jj`, the patched Pi package, Biome. | 15 s            | Bun and Node |
-| End-to-end | `*.e2e.test.ts`      | The real CLI as a child process, started through `devtools/e2e/harness.ts`. Packing and installation.                   | 30 s            | Bun          |
+| Lane       | Suffix               | What it tests                                                                                                           | Default timeout | Runtime                           |
+| ---------- | -------------------- | ----------------------------------------------------------------------------------------------------------------------- | --------------- | --------------------------------- |
+| Unit       | `*.test.ts`          | Behavior, through injected fakes and real Pi sessions in the test process. Files only under a temporary directory.      | 5 s             | Bun                               |
+| Contract   | `*.contract.test.ts` | An adapter against the real system it wraps: child processes, Unix sockets, `git`, `jj`, the patched Pi package, Biome. | 15 s            | Bun and Node                      |
+| End-to-end | `*.e2e.test.ts`      | The real CLI as a child process, with an isolated environment. Packing and installation.                                | 30 s            | Bun; packed CLI also runs on Node |
 
-The contract lane runs on both runtimes because the shipped CLI runs on both. Adapters are where Node and Bun differ. For example, Bun reports the exit signal of a process that cannot start as `undefined`, and Node reports `null`.
+The contract lane runs on both runtimes because the shipped CLI runs on both. Adapters are where Node and Bun differ. For example, Bun reports the exit signal of a process that cannot start as `undefined`, and Node reports `null`. The [end-to-end lane](../../devtools/e2e/README.md) has five scenarios; keep it at ten or fewer tests that start Sandpiper.
 
 ## Writing tests
 

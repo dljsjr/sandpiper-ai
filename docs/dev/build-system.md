@@ -8,7 +8,7 @@ Use this page to understand the build structure. For commands, see [How to build
 
 `bun install` only installs dependencies and applies the local Pi patch. It does not build Sandpiper.
 
-`bun run build` removes root `dist/`, then runs one Bun build for both entrypoints. It produces JavaScript bundles and shared chunks. It does not produce a compiled executable.
+`bun run build` removes root `dist/`, then runs one Bun build with `--target=bun` for both entrypoints. It produces JavaScript bundles and shared chunks. Both Node.js and Bun run those bundles through the launchers. The build does not produce a compiled executable.
 
 Bundling is a size choice, not a requirement. Running the source TypeScript directly also worked when the build was simplified, but the prototype tarball grew from about 39.8 MB to 52.9 MB, because complete dependency packages replaced the bundled code.
 
@@ -31,7 +31,7 @@ The build has no Turbo graph, cache restoration, resource staging, or documentat
 
 ## Build tools and developer tools
 
-The repository pins Bun 1.4.4 and declares Bun 1.4.4 or later for the product. Earlier packing behavior is not supported. Bun and the root dependencies build the product. TypeScript, Vitest, Biome, and Knip support development checks.
+The repository pins Bun 1.4.4 to build and pack the product. Earlier packing behavior is not supported. TypeScript, Vitest, Biome, and Knip support development checks.
 
 The mise tools mcporter, jscpd, hike, and lizard are developer conveniences, not build steps. Web search uses Pi's standalone MCP client instead of the mcporter application library. This does not remove the separate developer CLI.
 
@@ -82,9 +82,14 @@ Direct packing uses the root file list and includes the dependencies named in `b
 
 The installed package includes both launchers, root output, the system prompt templates, public docs, the license, and patched runtime dependencies. It ships no built-in skills, Pi prompt templates, or custom themes. Stock themes come from Pi. Configured custom resources remain supported through the SDK.
 
-The installed CLI requires Bun, but no source checkout or installation scripts. Optional standalone Journal requires Node 24 or later.
+The installed launchers start Node.js (24.15.0 or later in the 24.x line, or 26 or later). No source checkout or installation scripts are needed. To use Bun 1.4.4 or later instead, invoke the installed launcher with `bun <path-to-launcher>`. For example, after a local npm install:
 
-`devtools/packedCli.e2e.test.ts` installs the tarball offline with an empty npm cache and disabled scripts. It runs both CLI commands from a read-only installation outside the checkout.
+```sh
+bun ./node_modules/.bin/sandpiper --version
+bun ./node_modules/.bin/sandpiper-system-prompt --help
+```
+
+`devtools/packedCli.e2e.test.ts` installs the tarball offline with an empty npm cache and disabled scripts. It runs both commands under Node.js and Bun from a read-only installation outside the checkout.
 
 ## Verification
 

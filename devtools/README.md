@@ -2,12 +2,12 @@
 
 Test support, lint gate rules, end-to-end tests, and build regressions for this workspace. [Testing](../docs/dev/testing.md) describes the test lanes.
 
-| Path                                 | Contents                                                                          |
-| ------------------------------------ | --------------------------------------------------------------------------------- |
-| [`lint/`](./lint/)                   | GritQL plugins of the lint gate, and the test that proves the gate rules fire     |
-| [`e2e/`](./e2e/)                     | End-to-end tests that start real `pi` or `sandpiper` processes, and their harness |
-| [`testing/`](./testing/)             | In-process Pi sessions, scripted models, and fakes for host APIs                  |
-| [`test-fixtures/`](./test-fixtures/) | The jj configuration fixture for isolated tests                                   |
+| Path                                 | Contents                                                                      |
+| ------------------------------------ | ----------------------------------------------------------------------------- |
+| [`lint/`](./lint/)                   | GritQL plugins of the lint gate, and the test that proves the gate rules fire |
+| [`e2e/`](./e2e/)                     | End-to-end tests that start Sandpiper processes, and their harness            |
+| [`testing/`](./testing/)             | In-process Pi sessions, scripted models, and fakes for host APIs              |
+| [`test-fixtures/`](./test-fixtures/) | The jj configuration fixture for isolated tests                               |
 
 ## Build and package tests
 
@@ -15,10 +15,10 @@ The root product builds both entrypoints into root `dist/` with `bun run build`.
 
 The former production helpers `clean.ts`, `packCli.ts`, and `stageCliResources.ts` are retired. There is no recursive dependency cleaner, temporary pack directory, or resource staging step. Their removal does not remove the runtime test infrastructure.
 
-`packedCli.e2e.test.ts` covers offline installation with scripts disabled and both commands in a read-only installation outside the checkout. Build regressions cover replacement of stale output.
+`packedCli.e2e.test.ts` covers offline installation with scripts disabled and both commands on Node.js and Bun in a read-only installation outside the checkout. `rootProductMetadata.contract.test.ts` covers the package metadata, replacement of stale build output, and direct repacking.
 
 ## End-to-end tests
 
-[`e2e/`](./e2e/) contains the headless CLI and remote procedure call (RPC) tests. They start real `pi` or `sandpiper` processes with mock providers and isolated configuration directories. Keep this lane small: an end-to-end test proves something that only a real process shows.
+[`e2e/`](./e2e/) contains the headless CLI and remote procedure call (RPC) tests. They start Sandpiper processes with an isolated environment and, for model turns, a scripted local provider. Keep this lane small: an end-to-end test proves something that only a real process shows.
 
 See [`e2e/README.md`](./e2e/README.md).

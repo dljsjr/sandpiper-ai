@@ -160,7 +160,7 @@ Deliverables:
 2. `wave1-autotoon`, `wave1-compaction`, `wave1-skill`, and `web-fetch-render` move to the session harness.
 3. The installed CLI starts on Node by default (SDD D12). The bin files get a `#!/usr/bin/env node` shebang. `engines` names the minimum Node version, after a test on that version. `README.md` and `docs/dev/build-system.md` say that the CLI runs on Node, and they give the tested command that runs it on Bun, such as `bun run --bun`.
 4. The build target is chosen after the packed CLI smoke test passes on both runtimes. Today the build uses `--target=bun`.
-5. Find out if Pi's `RpcClient` can replace `devtools/integration/rpc-driver.ts`.
+5. Find out if Pi's `RpcClient` can replace the end-to-end RPC driver (`devtools/e2e/rpc-driver.ts` at the start of this phase).
 
 Exit criteria:
 
@@ -418,3 +418,34 @@ The built CLI ran with a mock model and separate home, agent, and runtime direct
 `mzoumzss` tests failing signing-key cleanup on quit and on token expiry. `tzokkpwn` lets editor tests distinguish stale state, locked tags, and other failures without comparing messages. It also gives the option and template errors typed fields. `zqqtyqwv` does the same for browser failures. The process manager's `spawn error` assertion stays: it checks buffered tool output that the model can read, not a separate user notice.
 
 After the review fixes, `bun check` passed with no warnings. `bun run test` passed 130 files and 1,089 tests on Bun in 28.13 s, including four expected failures. Node passed 11 files and 90 contract tests in 1.52 s. The final marker run passed 106 unit files and 966 tests in 4.75 s. It found no new, removed, or changed paths among 9,147 entries. The wording count did not change.
+
+### Phase 6 (AGENT-353)
+
+The end-to-end lane went from 13 files and 33 tests to five files and five tests that start Sandpiper. There are ten CLI invocations: six in the packed smoke test and one each for the identity flag, inherited secrets, RPC and Tattler exit cleanup, and configuration isolation. The two print smoke cases against source or stock Pi went away. The RPC turn now calls a Sandpiper tool and ends the same process whose Tattler socket the test observed.
+
+AutoTOON, compaction and steering, filesystem skill loading, and web-fetch renderer coverage now use the session harness. Product metadata and synthetic build and repack checks moved to the contract lane. The installed test keeps the checks that need a real tarball and installation. The isolated environment no longer passes ambient API keys to children. The canary plants an extension in a fake parent agent directory: bypassing isolation made that extension run, while the isolated CLI did not load it.
+
+All four incidental wording assertions went away. The canary checks failure, no model reply, and no ambient extension load. The positive scripted-provider coverage now comes from real RPC and print turns; it does not test the fixture in a separate process. Tattler cleanup checks exit status and the socket. The missing-bundle contract checks exit status.
+
+| Measure                            | Phase 6 result                                        |
+| ---------------------------------- | ----------------------------------------------------- |
+| All lanes with Vitest on Bun 1.4.5 | 124 files, 1,057 tests (4 expected failures), 35.05 s |
+| Bun unit lane                      | 107 files, 953 tests (4 expected failures), 9.01 s    |
+| Bun contract lane                  | 12 files, 99 tests, 2.92 s                            |
+| Bun end-to-end lane                | 5 files, 5 tests, 32.72 s                             |
+| Node 26.14.0 contract lane         | 12 files, 99 tests, 5.63 s                            |
+
+`bun check` passed without warnings. One full `bun run test` took 42.44 s including build and both Vitest runs. The final run also passed with the same counts and took 100.58 s under heavier load (93.11 s on Bun and 4.30 s for the Node contract lane). The isolated lane times come from separate runs, so they do not sum to the total.
+
+The unit marker run took 9.77 s including the snapshots. It found no added, removed, or changed paths across 4,838 entries in the top level of `$HOME` and the two agent directories. It excluded `sessions/` and `fling/`, plus the directory mtime of the separately active global-guidance `.git` checkout. The files under `.git` were still compared.
+
+| Packed CLI runtime | Exact launcher form for a local npm install                                                                    | Verified versions   |
+| ------------------ | -------------------------------------------------------------------------------------------------------------- | ------------------- |
+| Node               | `./node_modules/.bin/sandpiper ...` and `./node_modules/.bin/sandpiper-system-prompt --json --approve`         | 24.15.0 and 26.14.0 |
+| Bun                | `bun ./node_modules/.bin/sandpiper ...` and `bun ./node_modules/.bin/sandpiper-system-prompt --json --approve` | 1.4.4 and 1.4.5     |
+
+For `sandpiper`, the smoke runs `--version` and an offline `-p` turn with the scripted provider on each runtime. The package installs offline with scripts disabled and `--engine-strict` (npm 11.12.1 on Node 24.15.0 and npm 11.21.3 on Node 26.14.0). To repeat on the minimum: `mise exec node@24.15.0 bun@1.4.4 -- bun run build`, then `mise exec node@24.15.0 bun@1.4.4 -- bun run test:vitest -- devtools/packedCli.e2e.test.ts`. It passed in 32.73 s on that matrix row. A separate workspace smoke run with the same versions passed all three commands on each runtime. `RegExp.escape` and `node:sqlite` both worked on Node 24.15.0; jsdom's engine range sets that minimum in the Node 24 line.
+
+The build still uses `--target=bun`. The exact split build with `--target=node` failed on the pinned Bun version because two output chunks shared a path. Node imports the working bundles through its new launchers. The Bun Vitest scripts now run the entry file directly: `--bun` previously made the apparent Node invocation start Bun through a PATH shim. The packed test records the actual runtime to prevent this false pass.
+
+Pi's `RpcClient` completed a turn against built Sandpiper but forwarded an ambient variable missing from the isolated environment. It also hides malformed JSONL and does not expose the process exit status. The test uses a single direct spawn instead of the old multi-turn driver. See [D12](sdd.md#d12-the-installed-cli-starts-on-node-by-default). AGENT-357 was not exercised by the packed smoke and is outside this change.

@@ -19,7 +19,7 @@ On top of pi's core functionality, Sandpiper provides:
 
 ## Quick Start
 
-Sandpiper requires [Bun](https://bun.sh) 1.4.4 or later. The repository pins Bun 1.4.4. Clone and set up the repository:
+The CLI runs on Node.js 24.15.0 or later in the 24.x line, or Node.js 26 or later. To build from source, also install [Bun](https://bun.sh) 1.4.4 or later. The repository pins Bun 1.4.4. Clone and set up the repository:
 
 ```bash
 git clone https://github.com/dljsjr/sandpiper-ai.git
@@ -81,7 +81,12 @@ bun run pack:cli  # Build, then pack the root product under dist/
 
 `pack:cli` uses ordinary `bun pm pack --ignore-scripts --destination ./dist`, not a pack wrapper. The package includes root documentation, the license, and patched runtime dependencies directly. It ships no built-in skills, prompt templates, or custom themes.
 
-See [Pack the CLI](docs/dev/build-workflows.md#pack-the-cli) for tarball installation and verification. The installed CLI requires Bun. Optional standalone Journal requires Node 24 or later.
+See [Pack the CLI](docs/dev/build-workflows.md#pack-the-cli) for tarball installation and verification. The installed commands start on Node.js. To run a command on Bun 1.4.4 or later, pass Bun the path to the installed launcher:
+
+```sh
+bun "$(command -v sandpiper)" --version
+bun "$(command -v sandpiper-system-prompt)" --help
+```
 
 ## Development
 

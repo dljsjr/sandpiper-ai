@@ -26,7 +26,7 @@ bun run test:vitest -- <testpath> # Focused Vitest run
 bun run test                      # Full gate: every lane on Bun, contract lane on Node
 ```
 
-Do not use bare `bun test` as the repository health gate; it invokes Bun's test runner, not the Vitest suite configured for this repo. The full gate also needs Node on `PATH`.
+Do not use bare `bun test` as the repository health gate; it invokes Bun's test runner, not the Vitest suite configured for this repo. The full gate also needs a [supported Node.js version](docs/dev/build-system.md#cli-tarball) and npm on `PATH`.
 
 Tests are split into lanes by filename suffix, and `bun check` enforces what each lane can touch. Read [Testing](docs/dev/testing.md) before you add a test.
 

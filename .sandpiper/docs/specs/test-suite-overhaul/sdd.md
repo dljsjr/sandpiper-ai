@@ -39,7 +39,7 @@ These facts come from the evidence notes. Each one limits the design.
 3. Pi's SDK can run sessions in the test process with no child process. The parts are `createAgentSessionServices`, `createAgentSessionFromServices`, `createAgentSessionRuntime`, `SessionManager`, `SettingsManager.inMemory`, inline extension factories, `extensionFlagValues`, and the faux provider from pi-ai. A spike reproduced AGENT-346 cases in about 50 ms. The subprocess file takes 13.8 s.
 4. A host of the Pi runtime must register `setRebindSession`, or a replaced session gets no `session_start`. It must also bind `commandContextActions`, or `ctx.newSession`, `switchSession`, `navigateTree`, `fork`, and `reload` do nothing.
 5. `runPrintMode` runs in the test process. `runRpcMode` does not, because it takes over stdin and stdout and calls `process.exit`.
-6. Product code uses no Bun APIs. The bundle in `dist/` runs under Node 26 with output identical to Bun. Only the `#!/usr/bin/env bun` shebangs and the `engines` field point users to Bun. D12 changes the default to Node.
+6. Product code uses no Bun APIs. The same bundles run under Node and Bun. The installed launchers default to Node (D12).
 7. Two modules use local variables named `process`. A text search for `process.` gives false results, so the lint gate must resolve globals. Biome's `noRestrictedGlobals` does this. A spike on Biome 2.5.13 showed that it ignores a shadowed `process` parameter.
 8. Biome overrides can change rule options for single files, and an override can add a GritQL plugin for the files that its `includes` select. A GritQL `$filename` is an absolute path, so a plugin that filters on it depends on where the repository is checked out. Spikes showed all three.
 9. No CI exists. `bun run test` is the only full gate.
@@ -61,7 +61,9 @@ An end-to-end test does not repeat a unit test. If an end-to-end test seems to n
 
 The default timeouts are 5 s for unit, 15 s for contract, and 30 s for end-to-end. A unit test that needs more time does work that belongs behind a fake.
 
-`bun run test` builds `dist/` and runs every lane. It also runs the contract lane a second time under Node. `bun run test:unit` runs only the unit lane, for the inner loop of development.
+`bun run test` builds `dist/` and runs every lane with Vitest under Bun. It runs the contract lane a second time with Vitest under Node. The packed smoke test launches the installed CLI under both runtimes. `bun run test:unit` runs only the unit lane, for the inner loop of development.
+
+The end-to-end lane has at most ten tests that start the CLI. The retained process boundaries are packed installation, the identity flag, inherited secrets, a turn over RPC, exit without `session_shutdown`, and configuration isolation. The RPC and exit checks share one turn.
 
 ## Components
 
@@ -259,7 +261,7 @@ The maintainer decided on 2026-12-02 that development is Bun-only and that the s
 
 The places where Node and Bun differ are the adapters. The contract lane runs the adapter tests under both runtimes. The end-to-end lane runs the packed CLI under both runtimes.
 
-Rejected: keep the suite on Node. It tests a runtime that the product does not ship on, and it hid the exit signal difference. Rejected: run the full suite on both runtimes. It doubles the time, it forbids Bun APIs in tests, and pure logic does not change between runtimes.
+Rejected: run the suite only on Node. This hid the Bun exit signal difference. Rejected: run the full suite on both runtimes. It doubles the time, it forbids Bun APIs in tests, and pure logic does not change between runtimes.
 
 ### D2. Explicit dependency injection with hand-written fakes, not module replacement
 
@@ -307,9 +309,13 @@ Agents copy the easiest pattern in the code. If the gate comes after the migrati
 
 ### D12. The installed CLI starts on Node by default
 
-The maintainer decided on 2026-12-02 that the installed `sandpiper` command starts on Node. A user who wants Bun runs the CLI through Bun, for example with `bun run --bun`. Today the shebang is `#!/usr/bin/env bun`, so the installed command runs only where Bun is installed.
+The maintainer decided on 2026-12-02 that the installed commands start on Node. Both launchers use `#!/usr/bin/env node`. To choose Bun, run `bun <path-to-installed-launcher>`, for example `bun ./node_modules/.bin/sandpiper --version` after a local npm install. Node is the more common runtime, so the default does not require users to install a second runtime.
 
-Node is the more common runtime, so a Node default makes the CLI work on more machines without a second runtime. Bun stays available to users who choose it.
+The Node engine range is `^24.15.0 || >=26.0.0`. The packed smoke test passed on Node 24.15.0 and Bun 1.4.4. The CLI needs `RegExp.escape` and `node:sqlite`; `jsdom` 30.0.1 sets the minimum release in the Node 24 line. The test installs with npm's `--engine-strict` so the dependency engines also apply to this check.
+
+Keep `bun build --target=bun`. With Bun 1.4.4, `--target=node` fails the split build: both entry points emit a `sandpiper_resources` chunk to the same output path. The current bundles pass the packed smoke test under both runtimes. The generated `#!/usr/bin/env bun` and `// @bun` header do not select the runtime: the launchers import the bundles rather than execute them directly.
+
+Pi's exported `RpcClient` successfully ran a turn against the built Sandpiper entry. It merges `options.env` over `process.env`, however: a sentinel deliberately left out of the isolated environment still reached the child. It also discards malformed JSONL and does not expose the exit status. The end-to-end test uses one isolated spawn and parses the completed JSONL stream instead. The multi-turn RPC driver is gone.
 
 ### D13. No global environment sandbox
 
@@ -339,4 +345,4 @@ Rejected: a Vitest global setup that removed the inherited `PI_*`, `SANDPIPER_*`
 - `@xterm/headless` is not tested under Bun. The Phase 7 spike tests it.
 - Each harness process passes `refreshOnCreate: false` to `ModelRuntime.create` to skip the initial catalog refresh. The work plan records the measured test times.
 - Biome can change how plugins work. Biome is pinned, and the lint gate has a test that a known violation fails `bun check`.
-- The minimum Node version is probably 24, because the code uses `RegExp.escape`. This is not tested. Phase 6 tests it.
+- Review the minimum Node version when changing a runtime dependency or adopting a new Node API. Run the packed smoke test on the declared minimum (D12).
