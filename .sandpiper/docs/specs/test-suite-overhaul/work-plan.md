@@ -1,6 +1,6 @@
 # Test-suite overhaul: work plan
 
-Status: agreed by the maintainer on 2026-12-02. Phase 1 and Phase 2 complete on 2026-12-03. Phase 3 in progress. Task: AGENT-347. Requirements: [prd.md](prd.md). Design: [sdd.md](sdd.md).
+Status: agreed by the maintainer on 2026-12-02. Phases 1, 2 and 3 complete on 2026-12-03. Task: AGENT-347. Requirements: [prd.md](prd.md). Design: [sdd.md](sdd.md).
 
 ## Baseline
 
@@ -328,6 +328,8 @@ Differences from the plan:
 - The two Phase 4 preload strings, the parked Chorus exceptions, and the Phase 5 console exceptions remain. The Phase 4 bootstrap tests changed only at call sites that now need explicit inputs.
 
 ### Phase 3 Track B and integration (AGENT-350)
+
+Reviewer agents approved Track A and Track B after two rounds each. The maintainer accepted Phase 3 on 2026-12-03.
 
 Track B is in five changes: `zxszquly` (clock), `prrxvmny` (startup header), `uzqoksqn` (system tools and AutoTOON), `ttokumsu` (Tattler inbox and receive), and `twmxxvpt` (the `ExtensionAPI` stub rule). A reviewer agent approved it after two rounds. The review found that no test covered the text the model reads when the skill tool fails. That text is now a typed outcome with one renderer and a test for each failure kind, plus a session test of a failing call.
 
