@@ -62,3 +62,15 @@ The tests also run on a different runtime from the product. The test runner star
 5. Only renderer tests assert on the wording of errors and notifications. A renderer is the one function that turns a typed result into text.
 6. The legacy allowlist is empty. The legacy allowlist is the list of files that break the lane rules today and are exempt until they are migrated.
 7. The packed CLI passes the same smoke test under Node 24 or later and under Bun.
+
+### Phase 7 measurements (2026-12-03)
+
+| Criterion                            | Status  | Evidence                                                                                                                                                                                                                        |
+| ------------------------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1. Process and module boundaries     | Met     | The source audit found no real child processes in unit tests and no module replacement in any lane. The lint contract rejects both in a unit fixture. It still rejects module replacement in end-to-end and terminal fixtures.  |
+| 2. Unit lane under 10 s              | Met     | `bun run test:unit` took 5.03 s wall-clock on the maintainer's arm64 Mac in a quiet run. 108 files ran 963 cases, including four expected failures. A run with other activity took 10.13 s including the `mise` launcher.       |
+| 3. Five consecutive paired full runs | Met     | After the PTY project moved to the end of the Bun run, all 10 copies of `bun run test` passed in five concurrent pairs. No timeout changed. The [work plan](work-plan.md#phase-7-agent-354) records the setup and times.        |
+| 4. At most 10 end-to-end CLI tests   | Met     | Five end-to-end tests in five files start Sandpiper. Two separate terminal cases start the built launcher.                                                                                                                      |
+| 5. Wording checks only in renderers  | Not met | The inventory heuristic finds five incidental wording checks in the parked `extensions/chorus.test.ts`. The same file also checks the shorter fragment `Timed out`. No such checks remain in the active lanes under that audit. |
+| 6. Empty legacy allowlist            | Not met | `biome.json` still exempts `extensions/chorus.ts`, `extensions/chorus/chorus-runtime.ts`, and `extensions/chorus.test.ts`. The test overhaul leaves the parked Chorus code unchanged.                                           |
+| 7. Packed smoke on Node and Bun      | Met     | The packed smoke passed under Node 24.15.0 and Bun 1.4.4 in the paired runs. It checks the version, an offline print turn, and the prompt diagnostic under each runtime.                                                        |

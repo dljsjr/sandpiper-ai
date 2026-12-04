@@ -4,12 +4,13 @@ Sandpiper's tests use Vitest. The filename suffix picks the test lane. Each lane
 
 ## Commands
 
-| Need                                           | Command                             |
-| ---------------------------------------------- | ----------------------------------- |
-| Unit lane only, for the inner loop             | `bun run test:unit`                 |
-| One file or directory, in any lane             | `bun run test:vitest -- <testpath>` |
-| Contract lane on Node                          | `bun run test:contract:node`        |
-| Full gate: build, every lane and both runtimes | `bun run test`                      |
+| Need                                           | Command                                |
+| ---------------------------------------------- | -------------------------------------- |
+| Unit lane only, for the inner loop             | `bun run test:unit`                    |
+| One file or directory, in any lane             | `bun run test:vitest -- <testpath>`    |
+| Contract lane on Node                          | `bun run test:contract:node`           |
+| Terminal lane, after `bun run build`           | `bun run test:vitest -- --project pty` |
+| Full gate: build, every lane and both runtimes | `bun run test`                         |
 
 `bun run test` builds `dist/`, runs every lane with Vitest on Bun, then runs the contract lane again with Vitest on Node. The packed CLI test launches the two installed commands under both runtimes. Keep a [supported Node.js version](build-system.md#cli-tarball) and npm on `PATH`. The scripts invoke Vitest's entry file with `bun`, not `bun --bun vitest`: `--bun` places a Bun-backed `node` shim on `PATH` and would prevent a test from exercising the installed Node launchers.
 
@@ -17,11 +18,12 @@ Do not use bare `bun test`. It runs Bun's own test runner, not Vitest.
 
 ## Lanes
 
-| Lane       | Suffix               | What it tests                                                                                                           | Default timeout | Runtime                           |
-| ---------- | -------------------- | ----------------------------------------------------------------------------------------------------------------------- | --------------- | --------------------------------- |
-| Unit       | `*.test.ts`          | Behavior, through injected fakes and real Pi sessions in the test process. Files only under a temporary directory.      | 5 s             | Bun                               |
-| Contract   | `*.contract.test.ts` | An adapter against the real system it wraps: child processes, Unix sockets, `git`, `jj`, the patched Pi package, Biome. | 15 s            | Bun and Node                      |
-| End-to-end | `*.e2e.test.ts`      | The real CLI as a child process, with an isolated environment. Packing and installation.                                | 30 s            | Bun; packed CLI also runs on Node |
+| Lane       | Suffix               | What it tests                                                                                                           | Default timeout | Runtime                                              |
+| ---------- | -------------------- | ----------------------------------------------------------------------------------------------------------------------- | --------------- | ---------------------------------------------------- |
+| Unit       | `*.test.ts`          | Behavior, through injected fakes and real Pi sessions in the test process. Files only under a temporary directory.      | 5 s             | Bun                                                  |
+| Contract   | `*.contract.test.ts` | An adapter against the real system it wraps: child processes, Unix sockets, `git`, `jj`, the patched Pi package, Biome. | 15 s            | Bun and Node                                         |
+| End-to-end | `*.e2e.test.ts`      | The real CLI as a child process, with an isolated environment. Packing and installation.                                | 30 s            | Bun; packed CLI also runs on Node                    |
+| Terminal   | `*.pty.test.ts`      | The real CLI in a pseudo-terminal. The screen grid, key input, resize, and terminal state on exit.                      | 30 s            | Bun on macOS and Linux; the CLI runs on Node and Bun |
 
 The contract lane runs on both runtimes because the shipped CLI runs on both. Adapters are where Node and Bun differ. For example, Bun reports the exit signal of a process that cannot start as `undefined`, and Node reports `null`. The [end-to-end lane](../../devtools/e2e/README.md) has five scenarios; keep it at ten or fewer tests that start Sandpiper.
 
@@ -32,6 +34,16 @@ The contract lane runs on both runtimes because the shipped CLI runs on both. Ad
 - Run extension wiring with the [session harness](../../devtools/testing/session-harness.ts) instead of stubbing `ExtensionAPI` by hand.
 - Keep end-to-end tests for what only a real process shows: flag parsing, exit status, environment inheritance by child processes, and cleanup at process exit. An end-to-end test does not repeat a unit test.
 - Pass paths to the code under test, as [Test environment](#test-environment) describes.
+
+## Testing the terminal UI
+
+Start with a component test. Call `render(width)` for an assertion about one component. Use the session harness with a recording UI for an assertion about what an extension asks Pi to display.
+
+If the test needs Pi's full layout but not an operating system terminal, use `InteractiveMode.init()` with an injected `Terminal`. Use the session harness's runtime builder, not `startProcess`, which already binds a recording UI. Call `stop()` and dispose the runtime after the test. This belongs in the contract lane: Pi 1.8 probes for `fd` and `rg` with real processes during initialization. Do not start `run()` or send an exit key in the test process. The input loop has no cancellation port, and the quit path calls `process.exit`.
+
+Use the terminal lane when a real terminal matters. A pseudo-terminal (PTY) gives the CLI a terminal device without opening a window. [The interactive test](../../devtools/pty/interactive.pty.test.ts) starts the built launcher under both runtimes with an isolated environment. It sends PTY output to `@xterm/headless`, which interprets the terminal controls and sends query replies back. Assert on the resulting screen grid or terminal state, not the order or content of raw bytes.
+
+The startup snapshot covers the header, editor, and footer. It normalizes the sandbox path, version, and context counts. It leaves out the transcript, where Pi can show local notices about optional tools.
 
 ## Outcomes and messages
 

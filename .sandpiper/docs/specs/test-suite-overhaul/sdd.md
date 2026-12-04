@@ -48,18 +48,18 @@ These facts come from the evidence notes. Each one limits the design.
 
 The filename suffix sets the lane. Vitest projects and lint overrides select files by suffix.
 
-| Lane       | Suffix               | Can touch                                                                                | Cannot touch                                                                         | Runtime                          |
-| ---------- | -------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | -------------------------------- |
-| Unit       | `*.test.ts`          | Fakes, the session harness, and real files under a temporary directory from test support | Child processes, module replacement, real user state, stdout and stderr of a process | Bun                              |
-| Contract   | `*.contract.test.ts` | Real child processes, real sockets, and real binaries such as `git` and `jj`             | Module replacement, real user state                                                  | Bun and Node                     |
-| End-to-end | `*.e2e.test.ts`      | The real CLI as a child process, through the isolated spawn helpers                      | Module replacement, real user state                                                  | Bun, and Node for the packed CLI |
-| Terminal   | `*.pty.test.ts`      | The real CLI in a pseudo-terminal, with a terminal emulator that gives a screen grid     | Module replacement, real user state                                                  | Bun only                         |
+| Lane       | Suffix               | Can touch                                                                                | Cannot touch                                                                         | Runtime                                           |
+| ---------- | -------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------- |
+| Unit       | `*.test.ts`          | Fakes, the session harness, and real files under a temporary directory from test support | Child processes, module replacement, real user state, stdout and stderr of a process | Bun                                               |
+| Contract   | `*.contract.test.ts` | Real child processes, real sockets, and real binaries such as `git` and `jj`             | Module replacement, real user state                                                  | Bun and Node                                      |
+| End-to-end | `*.e2e.test.ts`      | The real CLI as a child process, through the isolated spawn helpers                      | Module replacement, real user state                                                  | Bun, and Node for the packed CLI                  |
+| Terminal   | `*.pty.test.ts`      | The real CLI in a pseudo-terminal, with a terminal emulator that gives a screen grid     | Module replacement, real user state                                                  | Bun on macOS and Linux; child CLI on Node and Bun |
 
 A unit test asserts on outcomes and typed state. A contract test proves that an adapter keeps its port's contract on a real system. An end-to-end test proves something that only a real process shows, such as flag parsing, exit status, environment inheritance, or cleanup at process exit. A terminal test proves something that only a real terminal shows, such as the startup screen, a key binding, a resize, or the terminal state after exit.
 
 An end-to-end test does not repeat a unit test. If an end-to-end test seems to need the assertions of a unit test, the boundary between them is wrong. Fix the boundary.
 
-The default timeouts are 5 s for unit, 15 s for contract, and 30 s for end-to-end. A unit test that needs more time does work that belongs behind a fake.
+The default timeouts are 5 s for unit, 15 s for contract, and 30 s for end-to-end and terminal. A unit test that needs more time does work that belongs behind a fake.
 
 `bun run test` builds `dist/` and runs every lane with Vitest under Bun. It runs the contract lane a second time with Vitest under Node. The packed smoke test launches the installed CLI under both runtimes. `bun run test:unit` runs only the unit lane, for the inner loop of development.
 
@@ -251,7 +251,13 @@ Each GritQL plugin is added by its own override, so the override's `includes` se
 
 `Bun.Terminal` gives a raw byte stream. Pi's TUI uses the alternate screen, synchronized output, partial redraws, and terminal queries, so the byte stream for one screen depends on timing. Snapshots of raw bytes are therefore not stable. A terminal test feeds the bytes into `@xterm/headless` and asserts on the screen grid. The emulator also answers the terminal queries, as a real terminal does.
 
-Most UI assertions do not need this lane. A component test calls `render(width)` and asserts on the lines, as `extensions/system/startup-header.test.ts` does today. Pi's `InteractiveMode` accepts an injected `Terminal`, which can give screen tests of the full interactive mode inside the test process. Phase 7 tests this option with a spike before the lane gets more than a few tests.
+**Spike A: works.** With Bun 1.4.4 and `@xterm/headless` 6.0.0, the built launcher rendered in a Bun PTY under Node 24.15.0 and Bun. Both runs cleared a draft with Ctrl+C, wrapped the header at a narrower size, and started a clean session with `/new`. Ctrl+D exited with code 0, restored the normal screen, and made the cursor visible. xterm replied to Device Attributes queries through `onData`. It does not emulate Kitty keyboard or graphics, so the test uses Pi's fallback input path. The test waits for PTY EOF, then lets xterm finish parsing before it checks the final state. The snapshot covers the visible header, editor, and footer rather than optional transcript notices.
+
+Vitest runs the terminal project after the other Bun projects (`sequence.groupOrder: 1`). When two full suites ran at once, starting the PTY tests with the other workers made the Node child miss its startup deadline. The terminal project keeps the same deadlines and does not add to the initial worker load.
+
+**Spike B: works for rendering, not for driving the full CLI.** With Pi 1.8.0, a fake pi-tui `Terminal` sent frames to xterm from `InteractiveMode.init()` over the session harness's unbound runtime. An extension widget appeared, Ctrl+C cleared the editor, and a turn started through the runtime rendered the model reply. Injected `/new` input replaced the session and cleared the transcript. The spike passed in process under Bun 1.4.4 and Node 24.15.0, then cleaned up with `stop()` and runtime disposal. The spike did not add a harness entry point.
+
+Use an ordinary `render(width)` test for one component. Use the injected terminal for full layout and UI wiring that do not need a real terminal driver. Keep these tests in the contract lane while Pi's `init()` probes for `fd` and `rg` with child processes. Scope Pi's agent directory and offline configuration to the test. Even with a fake terminal, Pi installs process and stream handlers and uses shared theme and keybinding state. Do not run these tests concurrently in the same worker. Ordinary keyboard prompt submission needs `run()`, whose loop has no stop signal. Quit and fatal paths call `process.exit`. Test those paths through a real PTY.
 
 ## Decisions
 
@@ -341,8 +347,6 @@ Rejected: a Vitest global setup that removed the inherited `PI_*`, `SANDPIPER_*`
 ## Risks and unknowns
 
 - Pi changes its SDK. The session harness depends on `createAgentSessionRuntime`, `setRebindSession`, `commandContextActions`, and the faux provider. A Pi update can break the harness. The harness has its own tests, so a break shows in one place. The Pi update playbook adds a run of those tests.
-- `InteractiveMode` with an injected `Terminal` still touches `process.stdout` and `process.stdin`, and it has six `process.exit` calls. The Phase 7 spike finds out if it is usable.
-- `@xterm/headless` is not tested under Bun. The Phase 7 spike tests it.
 - Each harness process passes `refreshOnCreate: false` to `ModelRuntime.create` to skip the initial catalog refresh. The work plan records the measured test times.
 - Biome can change how plugins work. Biome is pinned, and the lint gate has a test that a known violation fails `bun check`.
 - Review the minimum Node version when changing a runtime dependency or adopting a new Node API. Run the packed smoke test on the declared minimum (D12).

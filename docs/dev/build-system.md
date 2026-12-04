@@ -45,7 +45,7 @@ The four Pi packages, jsdom, and the 1Password SDK remain runtime dependencies. 
 
 `bun check` runs TypeScript, Biome, and Knip. Knip analyzes both CLI entrypoints in one root workspace. Its production-only dependency ignores cover the external runtime packages. Test extensions loaded by file path are explicit non-production entrypoints.
 
-One root `vitest.config.ts` defines one project for each test lane: unit, contract, and end-to-end. See [Testing](testing.md).
+One root `vitest.config.ts` defines the test projects. See [Testing](testing.md) for the four lanes.
 
 ## Local Pi patch
 

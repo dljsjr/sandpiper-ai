@@ -1,6 +1,6 @@
 # Test-suite overhaul: work plan
 
-Status: agreed by the maintainer on 2026-12-02. Phases 1 to 6 complete on 2026-12-03. Task: AGENT-347. Requirements: [prd.md](prd.md). Design: [sdd.md](sdd.md).
+Status: agreed by the maintainer on 2026-12-02. Phases 1 to 6 accepted on 2026-12-03. Phase 7 is implemented and pending review. Task: AGENT-347. Requirements: [prd.md](prd.md). Design: [sdd.md](sdd.md).
 
 ## Baseline
 
@@ -451,3 +451,45 @@ For `sandpiper`, the smoke runs `--version` and an offline `-p` turn with the sc
 The build still uses `--target=bun`. The exact split build with `--target=node` failed on the pinned Bun version because two output chunks shared a path. Node imports the working bundles through its new launchers. The Bun Vitest scripts now run the entry file directly: `--bun` previously made the apparent Node invocation start Bun through a PATH shim. The packed test records the actual runtime to prevent this false pass.
 
 Pi's `RpcClient` completed a turn against built Sandpiper but forwarded an ambient variable missing from the isolated environment. It also hides malformed JSONL and does not expose the process exit status. The test uses a single direct spawn instead of the old multi-turn driver. See [D12](sdd.md#d12-the-installed-cli-starts-on-node-by-default). AGENT-357 was not exercised by the packed smoke and is outside this change.
+
+### Phase 7 (AGENT-354)
+
+Both [terminal spikes](sdd.md#terminal-lane) worked. The PTY test uses the built launcher, an isolated home and agent directory, and an offline scripted model. It checks the startup layout, Ctrl+C, resize, and terminal restore on Ctrl+D. It also enters `/new` and verifies that the next prompt runs without the old conversation, under both runtimes. The injected `Terminal` spike rendered a widget and a model reply and drove `/new` in process. It cannot replace a real terminal test for process or quit behavior.
+
+The lint contract test first rejected the new suffix as a unit test. It passed once the terminal project got the same lint scope as end-to-end tests. Both lanes still prohibit module replacement. The terminal TypeScript project keeps Bun's global types out of production and the other tests. In a separate workspace, removing only the PTY resize made the layout assertion fail. Restoring it passed both runtime cases.
+
+Before the terminal project had its own scheduling group, two of the first four paired full-suite rounds hit the 10 s Node startup deadline in one copy. The same terminal tests passed alone. The terminal project now runs after the other Bun projects, with no change to either timeout.
+
+With this order, both copies of `mise exec node@24.15.0 bun@1.4.4 -- bun run test` passed in all five pairs (10/10 runs). Each pair started both copies at the same time and waited for both to finish. The copies ran in separate jj workspaces with their own `node_modules` and `dist/`. The pairs took 45.92, 66.71, 50.84, 60.68, and 71.12 s wall-clock. Every run passed 126 files and 1,071 cases on Bun (including four expected failures) and 12 files with 101 contract cases on Node.
+
+To repeat the terminal stability check on the pinned runtime pair:
+
+```sh
+mise exec node@24.15.0 bun@1.4.4 -- bun run build
+for i in $(seq 1 20); do
+  mise exec node@24.15.0 bun@1.4.4 -- bun run test:vitest -- --project pty || exit 1
+done
+```
+
+On the arm64 Mac, all 20 runs passed, for 40 cases across the two child runtimes. Each Vitest run took 2.17 to 12.77 s (median 3.57 s). The same cases also passed with neither `fd` nor `rg` on `PATH`.
+
+The unit lane passed 108 files and 963 cases, including four expected failures. `mise exec node@24.15.0 bun@1.4.4 -- bash -c 'time bun run test:unit'` took 5.03 s wall-clock on a quiet run. A separate run with activity elsewhere on the machine took 10.13 s including `mise` startup.
+
+The file timings come from an all-lane Bun run with Vitest's JSON reporter. The source count follows the baseline inventory. It counts process starts through helpers and child output parsed as JSON. It does not count output that appears only in a failure diagnostic or fake `Host` result fields. The terminal screen is a separate product surface, not an assertion on the byte stream.
+
+| Measure                                                               | Phase 7 result                                                                                      |
+| --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Bun files / tests                                                     | 126 / 1,071 (4 expected failures)                                                                   |
+| Summed Bun file time / Vitest wall-clock time                         | 70.81 s / 45.39 s                                                                                   |
+| Node contract files / tests                                           | 12 / 101                                                                                            |
+| Files that launch the real Sandpiper or Pi CLI                        | 6 files, 7 tests (5 end-to-end and 2 terminal cases), 51.24 s summed                                |
+| Unexpected failures in the Bun census                                 | 0                                                                                                   |
+| Files that start any child process                                    | 16 (10 contract, 5 end-to-end, 1 terminal)                                                          |
+| Files reading child output for a check or asserting notification text | 13 (11 reading child output, 2 asserting notifications)                                             |
+| Files that replace modules                                            | 0                                                                                                   |
+| Files with their own `ExtensionAPI` stubs                             | 1 (`extensions/chorus.test.ts`)                                                                     |
+| Incidental wording assertions outside renderer tests                  | 5 with the inventory's literal heuristic, 6 including a shorter fragment. All are in parked Chorus. |
+
+The separate final gate used Bun 1.4.4 and Node 26.14.0. `bun check` passed without warnings in 6.91 s. `bun run test` passed with the same counts in 28.80 s (25.87 s for Bun Vitest and 1.46 s for Node Vitest).
+
+The [PRD scorecard](prd.md#phase-7-measurements-2026-12-03) records the outcome of each success criterion. The plan stays active because the parked Chorus tests and exemptions leave criteria 5 and 6 unmet.
