@@ -39,8 +39,8 @@ export function renderTattlerOutcome(outcome: TattlerOutcome): string {
       return `couldn't obtain usable runtime directory, Tattler will be unavailable for this agent session: ${outcome.cause}`;
     case 'unavailable':
       return [
-        "Couldn't create IPC server, Tattler will be unavailable for this agent session",
-        ...outcome.attempts.map(({ socketPath, cause }) => `error creating UDS IPC server at ${socketPath}: ${cause}`),
+        'Tattler did not start. Peer messaging is unavailable for this agent session.',
+        ...outcome.attempts.map(({ socketPath, cause }) => `${socketPath}: ${cause}`),
       ].join('\n');
     case 'name-fallback':
       return `Tattler name "${outcome.name}" is in use or unusable; this session uses ${outcome.fallback}`;

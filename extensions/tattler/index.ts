@@ -9,7 +9,7 @@ import { StringEnum } from '@earendil-works/pi-ai';
 import type { CustomEntry, ExtensionAPI, ExtensionContext, ExtensionFactory } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
 import type { Host } from '../../packages/core/src/host.js';
-import { errorMessage, sessionShortIdGenerator } from '../../packages/core/src/utils.js';
+import { errorMessage, isRecord, sessionShortIdGenerator } from '../../packages/core/src/utils.js';
 import type { Reporter } from '../system/reporter.js';
 import {
   identityFilePathFor,
@@ -46,7 +46,9 @@ import { registerTattlerReceiveTool } from './tattler-receive';
 const ENDPOINT_WATCH_INTERVAL_MS = 1_000;
 
 interface OwnEndpoint {
+  readonly shortId: string;
   readonly socketPath: string;
+  listener: TattlerListener | undefined;
   identityFile?: string;
 }
 
@@ -217,11 +219,10 @@ export function createTattlerExtension(
   transport: TattlerTransport,
   reporter: Reporter,
 ): ExtensionFactory {
-  let server: TattlerListener | undefined;
   let ownEndpoint: OwnEndpoint | undefined;
   let stopRemovingEndpointOnExit: (() => void) | undefined;
   let stopEndpointWatch: (() => void) | undefined;
-  let eventResponderUnsubscribers: Array<() => void> = [];
+  const eventResponderUnsubscribers: Array<() => void> = [];
   const { probeSocket } = transport;
 
   // Pi can call process.exit without session_shutdown; the process exit hook must remove the socket synchronously.
@@ -237,6 +238,29 @@ export function createTattlerExtension(
 
   function clearEventResponders(): void {
     for (const unsubscribe of eventResponderUnsubscribers.splice(0)) unsubscribe();
+  }
+
+  async function closeEndpoint(): Promise<void> {
+    stopEndpointWatch?.();
+    const endpoint = ownEndpoint;
+    ownEndpoint = undefined;
+    try {
+      if (!endpoint) return;
+      const { identityFile, listener, socketPath } = endpoint;
+      if (identityFile) removeIdentityFileIfOwn(identityFile, socketPath);
+      if (!listener) return;
+      // /reload reuses this path. Await the close before removing a socket file the runtime left behind.
+      try {
+        await listener.close();
+      } finally {
+        await unlink(socketPath).catch((error: unknown) => {
+          if (!isRecord(error) || error.code !== 'ENOENT') throw error;
+        });
+      }
+    } finally {
+      stopRemovingEndpointOnExit?.();
+      stopRemovingEndpointOnExit = undefined;
+    }
   }
 
   return function register(pi: ExtensionAPI) {
@@ -256,8 +280,6 @@ export function createTattlerExtension(
       pi.appendEntry(TATTLER_PENDING_INBOX_ENTRY_KEY, createTattlerPendingInboxSnapshot(pendingInbox));
     };
     const notifyPendingInbox = pendingInboxNotifier.notify;
-
-    let ownIdentity: TattlerIdentityV0;
 
     pi.registerFlag('tattler-id', {
       description: `Use the given string for this session's Tattler ID instead of \`session:<shortUuid>\`.
@@ -282,7 +304,7 @@ is used to resume an existing session.
 
     // Restores the identity file if it is missing, and listens again if the socket file is gone. A
     // socket file that is there but is not ours is left alone.
-    const watchEndpoint = (endpoint: OwnEndpoint, socketInode: number): void => {
+    const watchEndpoint = (endpoint: OwnEndpoint, identity: TattlerIdentityV0, socketInode: number): void => {
       stopEndpointWatch?.();
       let checking = false;
       let inode = socketInode;
@@ -295,8 +317,8 @@ is used to resume an existing session.
           if (socketStat === undefined) {
             // Close the old server first: closing it can unlink the path, which by then would be the
             // new socket's.
-            const previous = server;
-            server = undefined;
+            const previous = endpoint.listener;
+            endpoint.listener = undefined;
             if (previous) await previous.close();
             const restored = await listenOn(endpoint.socketPath);
             if (ownEndpoint !== endpoint) {
@@ -305,13 +327,13 @@ is used to resume an existing session.
               await unlink(endpoint.socketPath).catch(() => {});
               return;
             }
-            server = restored;
+            endpoint.listener = restored;
             inode = (await stat(endpoint.socketPath)).ino;
           } else if (socketStat.ino !== inode) {
             return;
           }
           if ((await stat(identityFile, { throwIfNoEntry: false })) === undefined) {
-            await writeIdentityFile(identityFile, ownIdentity, host);
+            await writeIdentityFile(identityFile, identity, host);
           }
         } catch (watchErr) {
           if (activeContext && ownEndpoint === endpoint) {
@@ -327,11 +349,11 @@ is used to resume an existing session.
         }
       };
       const timer = setInterval(() => void check(), ENDPOINT_WATCH_INTERVAL_MS);
-      timer.unref();
       stopEndpointWatch = () => {
         clearInterval(timer);
         stopEndpointWatch = undefined;
       };
+      timer.unref();
     };
 
     pi.on('session_start', async (evt, ctx) => {
@@ -361,98 +383,98 @@ is used to resume an existing session.
           : flagTattlerId;
 
       const attempts: Array<{ socketPath: string; cause: string }> = [];
+      const unavailable = { domain: 'tattler', kind: 'unavailable', level: 'error', attempts } as const;
+      let endpoint: OwnEndpoint | undefined;
       for (const shortId of sessionShortIdGenerator(sessionUuid)) {
         const socketPath = normalize(join(tattlerRuntimeDir, `${shortId}.sock`));
-        // A socket file that refuses connections is dead: unlink it and reuse the path. Anything
-        // else, including a socket too busy to answer, may be a live session, so grow the number of
-        // shortIdSections and try again. This is functionally equivalent to checking for UUID
-        // collision.
-        if (await stat(socketPath, { throwIfNoEntry: false })) {
-          if ((await probeSocket(socketPath)) !== 'refused') {
-            continue;
-          }
-          await unlink(socketPath);
-        }
-
         try {
-          server = await listenOn(socketPath);
-          ownIdentity = buildMessage('tattler.identity.v0', {
-            name: tattlerIdOverride ? tattlerIdOverride : `session:${shortId}`,
-            shortId: shortId,
-            socketPath,
-          });
-          if (existingTattlerId === undefined) {
-            pi.appendEntry(TATTLER_ID_ENTRY_KEY, ownIdentity.name);
+          // A socket that refuses connections is dead. Reuse its path, but try a longer ID if the
+          // socket could be live (including one too busy to answer).
+          if (await stat(socketPath, { throwIfNoEntry: false })) {
+            if ((await probeSocket(socketPath)) !== 'refused') continue;
+            await unlink(socketPath);
           }
+          const listener = await listenOn(socketPath);
+          endpoint = { shortId, socketPath, listener };
           break;
         } catch (netErr) {
           attempts.push({ socketPath, cause: errorMessage(netErr) });
         }
       }
 
-      if (!server) {
-        reporter.report(ctx, { domain: 'tattler', kind: 'unavailable', level: 'error', attempts });
+      if (!endpoint) {
+        reporter.report(ctx, unavailable);
         return;
       }
-      const endpoint: OwnEndpoint = { socketPath: ownIdentity.socketPath };
-      removeEndpointOnExit(endpoint);
+      ownEndpoint = endpoint;
+      const { shortId, socketPath } = endpoint;
+      try {
+        removeEndpointOnExit(endpoint);
+        const defaultName = `session:${shortId}`;
+        let name = tattlerIdOverride || defaultName;
+        if (existingTattlerId === undefined) pi.appendEntry(TATTLER_ID_ENTRY_KEY, name);
+
+        // A live peer keeps its name. The chosen name stays stored for a later start, when it may be free.
+        let identityFile = identityFilePathFor(tattlerRuntimeDir, name);
+        if (identityFile === undefined || (await isIdentityFileHeldByLivePeer(identityFile, socketPath, probeSocket))) {
+          reporter.report(ctx, {
+            domain: 'tattler',
+            kind: 'name-fallback',
+            level: 'warning',
+            name,
+            fallback: defaultName,
+          });
+          name = defaultName;
+          identityFile = identityFilePathFor(tattlerRuntimeDir, name) as string;
+        }
+        const identity: TattlerIdentityV0 = buildMessage('tattler.identity.v0', { name, shortId, socketPath });
+        await writeIdentityFile(identityFile, identity, host);
+        endpoint.identityFile = identityFile;
+        watchEndpoint(endpoint, identity, (await stat(socketPath)).ino);
+
+        eventResponderUnsubscribers.push(
+          onListPeersRequest(pi, async () => (await listPeerSockets(tattlerRuntimeDir, identity, probeSocket)).peers),
+        );
+        eventResponderUnsubscribers.push(onOwnIdentityRequest(pi, () => identity));
+        eventResponderUnsubscribers.push(
+          onTattlerPendingMessageQueueRequest(pi, (message) => {
+            if (activeContext?.isIdle() !== false) {
+              return { queued: false };
+            }
+
+            const wasEmpty = pendingInbox.counts().total === 0;
+            const enqueueResult = pendingInbox.enqueue(message);
+            if (enqueueResult.accepted) {
+              persistPendingInboxSnapshot();
+              if (wasEmpty) {
+                notifyPendingInbox();
+              }
+            }
+
+            return { queued: true, ...enqueueResult };
+          }),
+        );
+        registerListPeersTool(tattlerRuntimeDir, identity, pi, transport);
+        registerSendMessageTool(tattlerRuntimeDir, identity, pi, transport);
+      } catch (startErr) {
+        clearEventResponders();
+        let cause = errorMessage(startErr);
+        try {
+          await closeEndpoint();
+        } catch (cleanupErr) {
+          cause += `; endpoint cleanup failed: ${errorMessage(cleanupErr)}`;
+        }
+        attempts.push({ socketPath, cause });
+        reporter.report(ctx, unavailable);
+        return;
+      }
+
       // A SIGKILLed session leaves its socket and identity file; clear those without delaying startup.
       void sweepDeadEndpoints(tattlerRuntimeDir, {
         minAgeMs: DEAD_ENDPOINT_MIN_AGE_MS,
         now: host.now,
         probeSocket,
       }).catch(() => {});
-
-      // A live peer keeps its name: two sessions with one name would share one identity file. The
-      // chosen name stays stored, so a later start takes it once it is free. On /reload the existing
-      // file names our own socket and is replaced.
-      let identityFile = identityFilePathFor(tattlerRuntimeDir, ownIdentity.name);
-      if (
-        identityFile === undefined ||
-        (await isIdentityFileHeldByLivePeer(identityFile, ownIdentity.socketPath, probeSocket))
-      ) {
-        const defaultName = `session:${ownIdentity.shortId}`;
-        reporter.report(ctx, {
-          domain: 'tattler',
-          kind: 'name-fallback',
-          level: 'warning',
-          name: ownIdentity.name,
-          fallback: defaultName,
-        });
-        ownIdentity = buildMessage('tattler.identity.v0', {
-          name: defaultName,
-          shortId: ownIdentity.shortId,
-          socketPath: ownIdentity.socketPath,
-        });
-        identityFile = identityFilePathFor(tattlerRuntimeDir, defaultName) as string;
-      }
-      await writeIdentityFile(identityFile, ownIdentity, host);
-      endpoint.identityFile = identityFile;
-      ownEndpoint = endpoint;
-      watchEndpoint(endpoint, (await stat(endpoint.socketPath)).ino);
-
-      eventResponderUnsubscribers = [
-        onListPeersRequest(pi, async () => (await listPeerSockets(tattlerRuntimeDir, ownIdentity, probeSocket)).peers),
-        onOwnIdentityRequest(pi, () => ownIdentity),
-        onTattlerPendingMessageQueueRequest(pi, (message) => {
-          if (activeContext?.isIdle() !== false) {
-            return { queued: false };
-          }
-
-          const wasEmpty = pendingInbox.counts().total === 0;
-          const enqueueResult = pendingInbox.enqueue(message);
-          if (enqueueResult.accepted) {
-            persistPendingInboxSnapshot();
-            if (wasEmpty) {
-              notifyPendingInbox();
-            }
-          }
-
-          return { queued: true, ...enqueueResult };
-        }),
-      ];
-      registerListPeersTool(tattlerRuntimeDir, ownIdentity, pi, transport);
-      registerSendMessageTool(tattlerRuntimeDir, ownIdentity, pi, transport);
     });
 
     pi.on('session_shutdown', async (_evt, _ctx) => {
@@ -460,27 +482,7 @@ is used to resume an existing session.
       pendingInbox.clear();
       pendingInboxNotifier.reset();
       activeContext = undefined;
-      stopEndpointWatch?.();
-      stopRemovingEndpointOnExit?.();
-      stopRemovingEndpointOnExit = undefined;
-      const endpoint = ownEndpoint;
-      ownEndpoint = undefined;
-      if (endpoint?.identityFile) removeIdentityFileIfOwn(endpoint.identityFile, endpoint.socketPath);
-      if (server) {
-        const closingServer = server;
-        server = undefined;
-        // node doesn't unlink the UDS file on close, and close() itself doesn't settle
-        // synchronously — /reload reuses this exact socketPath (same session UUID), so
-        // await the close and remove the file now instead of leaving the next
-        // session_start's isSocketAlive probe to race against it. The close is
-        // connection-destroying and timeboxed: a lingering peer connection would
-        // otherwise hold close()'s callback hostage and hang the whole pi exit.
-        await closingServer.close();
-        const socketPath = ownIdentity?.socketPath;
-        if (socketPath && (await stat(socketPath, { throwIfNoEntry: false }))) {
-          await unlink(socketPath);
-        }
-      }
+      await closeEndpoint();
     });
   };
 }

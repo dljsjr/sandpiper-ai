@@ -14,7 +14,7 @@ it('renders the tattler outcomes', () => {
         level: 'error',
         attempts: [{ socketPath: '/sandbox/a.sock', cause: 'EADDRINUSE' }],
       },
-      "Couldn't create IPC server, Tattler will be unavailable for this agent session\nerror creating UDS IPC server at /sandbox/a.sock: EADDRINUSE",
+      'Tattler did not start. Peer messaging is unavailable for this agent session.\n/sandbox/a.sock: EADDRINUSE',
     ],
     [
       { domain: 'tattler', kind: 'name-fallback', level: 'warning', name: 'Piper', fallback: 'session:abc' },

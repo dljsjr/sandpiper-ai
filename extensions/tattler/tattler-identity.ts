@@ -188,8 +188,13 @@ export async function writeIdentityFile(
   { pid }: Pick<Host, 'pid'>,
 ): Promise<void> {
   const temporary = `${identityFile}.${pid}.tmp`;
-  await writeFile(temporary, serializeToJsonl(identity), { mode: 0o644 });
-  await rename(temporary, identityFile);
+  try {
+    await writeFile(temporary, serializeToJsonl(identity), { mode: 0o644 });
+    await rename(temporary, identityFile);
+  } catch (error) {
+    await unlink(temporary).catch(() => {});
+    throw error;
+  }
 }
 
 /** Removes the identity file only while it still names our socket. Synchronous, for the exit event. */

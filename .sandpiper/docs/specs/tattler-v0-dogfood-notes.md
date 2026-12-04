@@ -71,11 +71,12 @@ These notes are the curated active summary of Tattler v0's design and the findin
   can list human-friendly names such as `Ninja` and `Samurai` while still routing
   by socket short id. Identity-file entries must be validated against a live
   socket path before listing them as peers.
-- Dogfood exposed a startup failure mode where identity-file publication failed
-  after the socket server started, leaving a socket alive without an identity
-  file or registered tools. Treat this as a v0 startup bug/regression, and keep
-  related failure modes visible during dogfood so half-alive sessions are easy to
-  spot.
+- Startup rollback (TAT-12). Dogfood exposed a live socket with no identity
+  file or registered messaging tools after an identity file write failed.
+  If setup fails after the server starts, Tattler closes the server, removes its
+  socket and any identity file it published, and reports that it is unavailable.
+  Self-repair maintains endpoints that started successfully. It does not retry
+  failed startup.
 - Delivery (TAT-85). A message to an idle session starts a run. A message to a
   busy session waits in the pending inbox; the model gets one cue and may call
   `tattler_receive` to end its turn. Whatever is still pending when the run
@@ -86,7 +87,7 @@ These notes are the curated active summary of Tattler v0's design and the findin
   SIGTERM, and SIGHUP. An `exit` listener does the same on `process.exit`
   (Pi's `emergencyTerminalExit` and `uncaughtCrash`). The identity file is
   removed only while it still names this session's socket. After SIGKILL both
-  remain, so each session start sweeps the runtime directory in the background:
+  remain, so each successful start sweeps the runtime directory in the background:
   it removes socket files that refuse connections and identity files whose
   socket is missing or refuses, once they are at least 10 seconds old, so a
   session between bind and listen is never mistaken for a dead one. A socket

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { createModelScript, type Sandbox } from '../../devtools/testing/session-harness.js';
@@ -7,9 +7,20 @@ import { createTestHost } from '../../devtools/testing/test-host.js';
 import { createTestReporter } from '../../devtools/testing/test-reporter.js';
 import { testSandbox, testSession } from '../../devtools/testing/test-session.js';
 import { createTattlerExtension } from './index.js';
+import { createTattlerPendingAgentMessage } from './tattler-inbox.js';
 import type { TattlerTransport } from './tattler-ipc.js';
-import { type HasPiEventBus, requestOwnIdentity } from './tattler-pi-events.js';
-import { MAX_MESSAGE_BYTES, MAX_PROTOCOL_REQUEST_BYTES, TATTLER_ID_ENTRY_KEY } from './tattler-protocol.js';
+import {
+  type HasPiEventBus,
+  requestListPeers,
+  requestOwnIdentity,
+  requestTattlerPendingMessageQueue,
+} from './tattler-pi-events.js';
+import {
+  buildMessage,
+  MAX_MESSAGE_BYTES,
+  MAX_PROTOCOL_REQUEST_BYTES,
+  TATTLER_ID_ENTRY_KEY,
+} from './tattler-protocol.js';
 
 async function startTattler(options: {
   box: Sandbox;
@@ -44,11 +55,11 @@ async function startTattler(options: {
     ],
   });
   if (tools) proc.session.setActiveToolsByName(tools);
-  const ownIdentity = () => {
+  const getBus = () => {
     if (!bus) throw new Error('Missing Tattler event bus');
-    return requestOwnIdentity(bus);
+    return bus;
   };
-  return { proc, fake, fixture, ownIdentity, outcomes };
+  return { proc, fake, fixture, getBus, ownIdentity: () => requestOwnIdentity(getBus()), outcomes };
 }
 
 it('registers its messaging tools as deferred', async () => {
@@ -241,6 +252,54 @@ it('reports one unavailable outcome with all failed listen attempts', async () =
     },
   ]);
   expect(proc.session.getToolDefinition('send_peer_message')).toBeUndefined();
+});
+
+it.each([
+  { failure: 'publishing the identity', cause: 'EISDIR' },
+  { failure: 'reading the socket inode', cause: 'ENOENT' },
+] as const)('rolls back startup if $failure fails after listen', async ({ failure, cause }) => {
+  const box = await testSandbox();
+  const fixture = createTestTattlerTransport();
+  const identityFile = 'agent.id';
+  if (failure === 'publishing the identity') mkdirSync(join(box.runtimeDir, identityFile));
+  const { proc, fake, outcomes, getBus } = await startTattler({
+    box,
+    fixture,
+    transport: {
+      ...fixture.transport,
+      async listen(path, runtime) {
+        const listener = await fixture.transport.listen(path, runtime);
+        if (failure === 'reading the socket inode') unlinkSync(path);
+        return listener;
+      },
+    },
+  });
+
+  const [socketPath] = fixture.starts;
+  if (!socketPath) throw new Error('The fixture did not listen');
+  expect(fixture.starts).toEqual([socketPath]);
+  await expect(fixture.transport.probeSocket(socketPath)).resolves.toBe('refused');
+  expect(readdirSync(box.runtimeDir)).toEqual(failure === 'publishing the identity' ? [identityFile] : []);
+  expect(fake.exitHandlerCount).toBe(0);
+  expect(outcomes).toEqual([
+    {
+      domain: 'tattler',
+      kind: 'unavailable',
+      level: 'error',
+      attempts: [{ socketPath, cause: expect.stringContaining(cause) }],
+    },
+  ]);
+  for (const tool of ['list_peers', 'send_peer_message']) {
+    expect(proc.session.getToolDefinition(tool)).toBeUndefined();
+  }
+  const message = createTattlerPendingAgentMessage(
+    buildMessage('tattler.agent-message.v0', { from: 'peer', message: 'hi' }),
+  );
+  const bus = getBus();
+  const request = { timeoutMs: 0 };
+  await expect(requestListPeers(bus, request)).rejects.toMatchObject({ name: 'TimeoutError' });
+  await expect(requestOwnIdentity(bus, request)).rejects.toMatchObject({ name: 'TimeoutError' });
+  await expect(requestTattlerPendingMessageQueue(bus, message, request)).rejects.toBeInstanceOf(Error);
 });
 
 it('reports a failed endpoint repair through the active session context', async () => {
