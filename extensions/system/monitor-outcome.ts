@@ -1,0 +1,62 @@
+import type { MonitorDetails, MonitorSnapshot } from '../../packages/core/src/monitor-scheduler.js';
+
+type MonitorToolSuccess =
+  | { readonly kind: 'registered'; readonly monitor: MonitorSnapshot }
+  | { readonly kind: 'stopped'; readonly monitor: MonitorSnapshot }
+  | { readonly kind: 'listed'; readonly monitors: readonly MonitorSnapshot[] }
+  | { readonly kind: 'details'; readonly monitor: MonitorDetails };
+
+type MonitorToolFailure =
+  | { readonly kind: 'invalid'; readonly reason: string; readonly id?: string }
+  | { readonly kind: 'not-found'; readonly id: string }
+  | { readonly kind: 'not-active'; readonly id: string };
+
+export type MonitorToolOutcome = { readonly domain: 'monitor' } & (MonitorToolSuccess | MonitorToolFailure);
+
+const STOP_HINT = 'Cancel an active reminder with stop_monitor.';
+const iso = (timeMs: number) => new Date(timeMs).toISOString();
+
+function formatRow(monitor: MonitorSnapshot): string {
+  const { id, trigger, nextRunAtMs, lastResult, failuresInRow, status } = monitor;
+  const when = trigger.kind === 'at' ? iso(trigger.atMs) : `${trigger.durationMs}ms`;
+  const next = nextRunAtMs === null ? 'none' : iso(nextRunAtMs);
+  const last = lastResult === null ? 'none' : `${lastResult.kind} at ${iso(lastResult.atMs)}`;
+  return `${JSON.stringify(id)} | ${status} | ${trigger.kind} ${when} | next ${next} | last ${last} | failures ${failuresInRow}`;
+}
+
+export function renderMonitorToolOutcome(outcome: MonitorToolOutcome): string {
+  switch (outcome.kind) {
+    case 'registered': {
+      const { id, nextRunAtMs, deadlineAtMs } = outcome.monitor;
+      const next = nextRunAtMs === null ? '' : ` First run: ${iso(nextRunAtMs)}.`;
+      return `Reminder ${JSON.stringify(id)} scheduled.${next} Deadline: ${iso(deadlineAtMs)}. Cancel it with stop_monitor.`;
+    }
+    case 'stopped':
+      return `Reminder ${JSON.stringify(outcome.monitor.id)} canceled by stop_monitor.`;
+    case 'listed': {
+      const rows = outcome.monitors.map(formatRow);
+      return [...(rows.length > 0 ? rows : ['No reminders.']), STOP_HINT].join('\n');
+    }
+    case 'details': {
+      const { monitor } = outcome;
+      return [
+        formatRow(monitor),
+        `Deadline: ${iso(monitor.deadlineAtMs)}.`,
+        ...(monitor.message === undefined ? [] : [`Message: ${JSON.stringify(monitor.message)}`]),
+        'Recent events:',
+        ...(monitor.history.length > 0
+          ? monitor.history.map((event) => `- ${event.kind} at ${iso(event.atMs)}`)
+          : ['- none']),
+        STOP_HINT,
+      ].join('\n');
+    }
+    case 'invalid':
+      return outcome.id === undefined
+        ? outcome.reason
+        : `Reminder ${JSON.stringify(outcome.id)}: ${outcome.reason}\n${STOP_HINT}`;
+    case 'not-found':
+      return `Reminder ${JSON.stringify(outcome.id)} was not found. ${STOP_HINT}`;
+    case 'not-active':
+      return `No active reminder ${JSON.stringify(outcome.id)} to cancel with stop_monitor.`;
+  }
+}

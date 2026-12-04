@@ -1,10 +1,13 @@
 import type { ExtensionAPI, ExtensionFactory } from '@earendil-works/pi-coding-agent';
 import type { Host } from '../../packages/core/src/host.js';
+import { MonitorScheduler } from '../../packages/core/src/monitor-scheduler.js';
 import { type CreateProcessOutputBuffer, ProcessManager } from '../../packages/core/src/process-manager.js';
 import { sendSystemNotification } from '../../packages/core/src/system-notification.js';
 import { createBackgroundProcessOutputBuffer, registerBackgroundProcessTools } from './background-process-tools.js';
 import { registerClockHooks } from './clock.js';
 import { registerContextManagementHooks } from './context-management.js';
+import { createMonitorNotifications } from './monitor-notifications.js';
+import { registerMonitorTools } from './monitor-tools.js';
 import {
   createSkillLoadingOperations,
   registerSkillLoadingTool,
@@ -51,5 +54,31 @@ export function createBackgroundProcessExtension(options: BackgroundProcessExten
       createOutputBuffer: options.createOutputBuffer ?? createBackgroundProcessOutputBuffer,
     });
     registerBackgroundProcessTools(pi, processManager, (notification) => sendSystemNotification(pi, notification));
+  };
+}
+
+export function createMonitorExtension(now: () => number): ExtensionFactory {
+  return (pi: ExtensionAPI) => {
+    let isIdle = () => false;
+    const notifications = createMonitorNotifications(
+      (notice) => sendSystemNotification(pi, notice),
+      () => isIdle(),
+    );
+    let scheduler: MonitorScheduler | undefined;
+    registerMonitorTools(pi, {
+      // The prompt diagnostic loads the schemas without running the scheduler.
+      scheduler: () => (scheduler ??= new MonitorScheduler({ now, notify: notifications.send })),
+      discard: notifications.discard,
+    });
+    pi.on('session_start', (_event, ctx) => {
+      isIdle = ctx.isIdle;
+    });
+    pi.on('turn_end', (event) => {
+      if (event.outcome === 'completed' && event.context.pendingMessages.length === 0) notifications.turnEnded();
+    });
+    pi.on('session_shutdown', () => {
+      notifications.close();
+      scheduler?.shutdown();
+    });
   };
 }

@@ -16,6 +16,7 @@ export {
   createBackgroundProcessExtension,
   createClockExtension,
   createContextManagementExtension,
+  createMonitorExtension,
   createSkillLoadingExtension,
   createTurnControlExtension,
 } from './neutral-capability-extension.js';

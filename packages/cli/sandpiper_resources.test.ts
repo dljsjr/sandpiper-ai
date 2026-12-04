@@ -1,3 +1,4 @@
+import { createToolSearchExtension } from '@earendil-works/pi-coding-agent';
 import { expect, it, vi } from 'vitest';
 import { createModelScript, type Sandbox } from '../../devtools/testing/session-harness.js';
 import { createTestTattlerTransport } from '../../devtools/testing/tattler-transport.js';
@@ -31,21 +32,55 @@ it('orders secret provider registration before other neutral extensions', async 
   expect(factories[0]).toMatchObject({ name: 'onepassword' });
 });
 
-it('loads neutral tools with their intended exposure, without identity or parked Chorus', async () => {
+it.each([true, false])('loads neutral tools with their intended exposure (diagnostic: %s)', async (diagnostic) => {
   const box = await testSandbox();
   const proc = await testSession(box, createModelScript(), {
-    extensions: createNeutralCapabilityExtensionFactories(options(box)),
+    extensions: createNeutralCapabilityExtensionFactories({ ...options(box), diagnostic }),
   });
   const definition = (name: string) => proc.session.getToolDefinition(name);
-  for (const name of ['web_fetch', 'web_search', 'tattler_receive', 'stop_background_process'])
+  for (const name of [
+    'web_fetch',
+    'web_search',
+    'tattler_receive',
+    'stop_background_process',
+    'list_monitors',
+    'stop_monitor',
+  ])
     expect(definition(name)?.exposure).toBe('deferred');
-  for (const name of ['skill', 'done', 'start_background_process', 'check_background_process']) {
+  for (const name of ['skill', 'done', 'start_background_process', 'check_background_process', 'set_reminder']) {
     expect(definition(name)).toBeDefined();
     expect(definition(name)?.exposure).not.toBe('deferred');
   }
+  expect(definition('start_monitor')).toBeUndefined();
   expect(definition('send_chorus_reply')).toBeUndefined();
   expect(proc.session.extensionRunner.getCommand('chorus')).toBeUndefined();
   expect(proc.session.extensionRunner.getFlags().has('identity')).toBe(false);
+});
+
+it('offers set_reminder directly and loads management tools through tool_search', async () => {
+  const box = await testSandbox();
+  const model = createModelScript(
+    { toolCall: 'tool_search', arguments: { query: 'list_monitors stop_monitor' } },
+    { toolCall: 'list_monitors' },
+    { text: 'done' },
+  );
+  const proc = await testSession(box, model, {
+    extensions: [...createSandpiperExtensionFactories(options(box)), createToolSearchExtension()],
+  });
+
+  await proc.prompt('Find the reminder management tools.');
+
+  const [initial, loaded] = model.requests;
+  expect(initial?.toolNames).toContain('set_reminder');
+  expect(initial?.toolNames).not.toContain('list_monitors');
+  expect(initial?.toolNames).not.toContain('stop_monitor');
+  expect(loaded?.toolNames).toContain('list_monitors');
+  expect(loaded?.toolNames).toContain('stop_monitor');
+  expect(proc.toolResults().at(-1)).toMatchObject({
+    toolName: 'list_monitors',
+    isError: false,
+    result: { details: { domain: 'monitor', kind: 'listed', monitors: [] } },
+  });
 });
 
 it('installs the clock in the normal capability bundle', async () => {

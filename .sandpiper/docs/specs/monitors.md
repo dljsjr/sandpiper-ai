@@ -1,7 +1,7 @@
 # Monitors: design notes
 
 - **Diátaxis mode**: Explanation / working design notes
-- **Status**: Design agreed 2026-12-04; no open questions. Nothing is built.
+- **Status**: Implementation in progress. [Reminders](../../../docs/features/reminders.md) are the first working slice. Scripted monitors are not implemented.
 - **Task**: AGENT-362
 - **Related**: [Background processes](background-processes.md), Pi's `docs/codemode.md` (under `$PI_CODING_AGENT_PACKAGE`), the `@earendil-works/pi-codemode` package README
 
@@ -83,9 +83,9 @@ Monitor scripts do not get the session's agent tools, unlike `codemode`. Those t
 
 1. **Load.** Run the script with no event. The handlers it registers must match the trigger: `every` needs `tick`.
 2. **Test runs.** Run each handler through `sandbox.start()`, which lets Sandpiper answer every call itself with a fixed clock and seed. Feed it success, non-zero exit, timeout, and malformed output. Each handler must return a valid result or throw within its limits. If an unchanged input notifies twice in a row, warn.
-3. **One real run.** Run the handler once for real and return its result to the agent in the tool result.
+3. **One real run.** The proposed activation check runs the handler once for real and returns its result to the agent. Its timing for delayed and event-driven scripts still needs a decision: at registration, `exec` or `http` could perform an action before the scheduled time, or before the first real event. See AGENT-365.
 
-Test runs catch crashes, malformed results, infinite loops, and spam. They cannot catch wrong logic, such as a bad `gh` flag or a wrong JSON path. The real run covers that.
+Test runs can expose crashes, malformed results, infinite loops, and repeated notifications for the inputs they exercise. A live run can also expose mistakes in a real command or response, but it cannot prove the script will behave correctly on future inputs.
 
 ### Limits at run time
 
