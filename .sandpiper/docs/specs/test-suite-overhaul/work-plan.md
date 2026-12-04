@@ -1,6 +1,6 @@
 # Test-suite overhaul: work plan
 
-Status: agreed by the maintainer on 2026-12-02. Phases 1 to 5 complete on 2026-12-03. Task: AGENT-347. Requirements: [prd.md](prd.md). Design: [sdd.md](sdd.md).
+Status: agreed by the maintainer on 2026-12-02. Phases 1 to 6 complete on 2026-12-03. Task: AGENT-347. Requirements: [prd.md](prd.md). Design: [sdd.md](sdd.md).
 
 ## Baseline
 
@@ -420,6 +420,8 @@ The built CLI ran with a mock model and separate home, agent, and runtime direct
 After the review fixes, `bun check` passed with no warnings. `bun run test` passed 130 files and 1,089 tests on Bun in 28.13 s, including four expected failures. Node passed 11 files and 90 contract tests in 1.52 s. The final marker run passed 106 unit files and 966 tests in 4.75 s. It found no new, removed, or changed paths among 9,147 entries. The wording count did not change.
 
 ### Phase 6 (AGENT-353)
+
+A reviewer agent approved Phase 6, and the maintainer accepted it on 2026-12-03. The AGENT-357 fix (`xlywtqsv`, `qrouxyyr`) landed with it: on Node, a background process that closed after Pi disposed the print session no longer crashes the CLI. After the merge, `bun run test` passed 125 files with 1064 tests and 4 expected failures on Bun, and 12 files with 100 contract tests on Node.
 
 The end-to-end lane went from 13 files and 33 tests to five files and five tests that start Sandpiper. There are ten CLI invocations: six in the packed smoke test and one each for the identity flag, inherited secrets, RPC and Tattler exit cleanup, and configuration isolation. The two print smoke cases against source or stock Pi went away. The RPC turn now calls a Sandpiper tool and ends the same process whose Tattler socket the test observed.
 
