@@ -25,6 +25,8 @@ Do not use bare `bun test`. It runs Bun's own test runner, not Vitest.
 | End-to-end | `*.e2e.test.ts`      | The real CLI as a child process, with an isolated environment. Packing and installation.                                | 30 s            | Bun; packed CLI also runs on Node                    |
 | Terminal   | `*.pty.test.ts`      | The real CLI in a pseudo-terminal. The screen grid, key input, resize, and terminal state on exit.                      | 30 s            | Bun on macOS and Linux; the CLI runs on Node and Bun |
 
+No lane replaces modules or touches real user or installed production state. Unit tests use fakes rather than start child processes or assert on their stdout or stderr.
+
 The contract lane runs on both runtimes because the shipped CLI runs on both. Adapters are where Node and Bun differ. For example, Bun reports the exit signal of a process that cannot start as `undefined`, and Node reports `null`. The [end-to-end lane](../../devtools/e2e/README.md) has five scenarios; keep it at ten or fewer tests that start Sandpiper.
 
 ## Writing tests
@@ -47,19 +49,29 @@ The startup snapshot covers the header, editor, and footer. It normalizes the sa
 
 ## Outcomes and messages
 
-Use [`createTestReporter`](../../devtools/testing/test-reporter.ts) in extension tests. Assert on the outcome's domain, kind, and data. Test the message text once in the domain's renderer test. The shared reporter test checks that interactive and RPC sessions receive notices and that sessions without a UI use the output port.
+Define typed outcomes for each domain, and render their messages in one function. Send user notices through the [shared reporter](../../extensions/system/reporter.ts). It calls `ctx.ui.notify` in interactive and RPC sessions. Without a UI, it writes to stderr through the output port, as in print and JSON modes.
 
-For a tool failure, check `details` and `isError` in the recorded tool result. Check the model request when you need to prove the model saw the error. Do not add a wording assertion to a lifecycle or tool test.
+Do not call `console` in production code. If startup produces a notice and a session will start, hold the notice and report it at `session_start`. The interactive UI can overwrite earlier console output. Use the output port for commands that start no session, such as `--help`, `--version`, or the prompt diagnostic. Use it also for fatal startup errors and exit-time fallback notices after the terminal is restored.
+
+Use [`createTestReporter`](../../devtools/testing/test-reporter.ts) in extension tests. Assert on the outcome's domain, kind, and data. Test the message text in the domain's renderer test.
+
+Return tool failures to the model, not through the reporter. Put the typed outcome in `details` and the rendered message in `content`, and set `isError`. Check `details` and `isError` in the recorded tool result. Check the model request when you need to prove the model saw the error.
 
 ## CLI startup
 
 Call `main(deps)` to test startup for either CLI. Pass a fake Host, an output recorder, and a fake `loadPi`. Pi reads the real process environment and can exit the process. The prompt diagnostic can still use its real renderer with sandbox paths.
 
+## Host
+
+[`Host`](../../packages/core/src/host.ts) is the interface for process and network capabilities. Use `Pick<Host, ...>` to declare only the capabilities a function needs. The CLI entry points supply [`createNodeHost`](../../packages/core/src/node-host.ts), which uses APIs shared by Node and Bun. In production, `host.env` is the real `process.env`, so changes can reach child processes. Resolve paths such as the agent directory at startup and pass them as values.
+
+Use [`createTestHost`](../../devtools/testing/test-host.ts) when the code takes a `Host`. Give it an environment and a clock, script commands or HTTP requests, then check the recorded calls. An unscripted call fails the test even if the code catches the error. If a test needs an unscripted call, list the expected calls in `expectedUnscripted`. Unit tests use the fake even when they load real Pi extensions in the session harness. Adapter contract tests use `createNodeHost` to test runtime behavior.
+
 ## Session harness
 
-Use `createSandbox` for temporary directories, `createModelScript` for model replies, and `startProcess` for a real Pi session. Pass the sandbox paths to the extensions. When the test ends, dispose the process before removing the sandbox.
+Use `createSandbox` for temporary directories, `createModelScript` for model replies, and `startProcess` for a real Pi session. The harness binds the runtime's session transitions and records UI events, model requests, tool results, and session entries. Pass sandbox paths to the extensions. When the test ends, dispose the process before removing the sandbox.
 
-Pi scans `~/.agents/skills` even if you pass an agent directory. The sandbox sets `HOME` to its own directory and restores that variable when it closes. If a test opens nested sandboxes, close them in reverse order. This stub is only for Pi's skill discovery. Sandpiper code takes paths as parameters.
+Pi scans `~/.agents/skills` even if you pass an agent directory. For this scan alone, the sandbox sets `HOME` to its own temporary home and restores the previous value when it closes. If a test opens nested sandboxes, close them in reverse order. This exception applies only to Pi's skill discovery, not to path resolution in Sandpiper.
 
 Sessions start in memory by default. An in-memory session cannot switch to or import a session file. To test those operations, start with `session: 'new-file'` or open a saved file with `session: { open: path }`. Use paths inside the sandbox. New sessions and forks of an in-memory session stay in memory.
 
@@ -76,8 +88,6 @@ Tests run in the environment of the shell that starts them. No global setup clea
 - A test that must change an environment variable stubs it with `vi.stubEnv` and restores it with `vi.unstubAllEnvs()`.
 
 Bun fixes `os.homedir()` when the process starts, so a test that stubs `HOME` does not move it. Code must take paths as parameters, not derive them from `os.homedir()`.
-
-Use [`createTestHost`](../../devtools/testing/test-host.ts) when the code takes a `Host` port. Give it an environment and a clock, script commands or HTTP requests, then check the recorded calls. An unscripted call fails the test even if the code catches the error. If a test needs an unscripted call, list the expected calls in `expectedUnscripted`. Unit tests use the fake even when they load real Pi extensions in the session harness. Adapter contract tests use [`createNodeHost`](../../packages/core/src/node-host.ts) to test runtime behavior.
 
 The test scripts do not override Git or jj configuration. Contract and end-to-end tests that run these commands pass an isolated environment to the child process. The [end-to-end harness](../../devtools/e2e/harness.ts) does that for CLI tests.
 
@@ -99,4 +109,6 @@ The test scripts do not override Git or jj configuration. Contract and end-to-en
 
 Files that broke these rules when the gate was added are on a legacy allowlist: the `!` entries in the `includes` of each plugin's override in `biome.json`, and the groups of overrides after the plugin overrides, which relax only the core rules that their files break. Remove a file from the allowlist when you migrate it, and do not add files to it. Nothing detects a stale entry, so remove entries as part of the migration. `devtools/lint/lint-gate.contract.test.ts` proves that each rule fires.
 
-The design behind the lanes and the gate is in `.sandpiper/docs/specs/test-suite-overhaul/sdd.md`.
+Parked Chorus (`extensions/chorus.ts`, `extensions/chorus/*`, and `extensions/chorus.test.ts`) keeps its existing wording assertions and lint exemptions until its rewrite. Do not copy these exceptions into active code or tests.
+
+For the history of these rules, see the [test-suite overhaul design record](../../.sandpiper/archive/test-suite-overhaul/sdd.md).

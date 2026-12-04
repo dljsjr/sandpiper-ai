@@ -1,6 +1,6 @@
 # Test-suite overhaul: software design
 
-Status: draft, 2026-12-02. Task: AGENT-347. Requirements: [prd.md](prd.md). Plan: [work-plan.md](work-plan.md).
+Status: complete (2026-12-03). Task: AGENT-347. Requirements: [prd.md](prd.md). Plan: [work-plan.md](work-plan.md).
 
 ## Summary
 
@@ -107,7 +107,7 @@ export interface RunResult {
 }
 ```
 
-[`createNodeHost()`](../../../../packages/core/src/node-host.ts) is the adapter. It uses only APIs that Node and Bun both provide. Its contract tests run under both runtimes.
+[`createNodeHost()`](../../../packages/core/src/node-host.ts) is the adapter. It uses only APIs that Node and Bun both provide. Its contract tests run under both runtimes.
 
 - `run` returns the captured output and the exit code or signal, including a nonzero exit. It rejects if starting the command fails, the timeout elapses, or the caller aborts. Commands are direct unless a trusted configuration command explicitly asks for a shell.
 - `spawn` returns a `SpawnedProcess` with event registration and lifecycle methods, not the runtime's native child-process type. Its close event turns Bun's missing signal into `null`, including when a command cannot start.
@@ -153,7 +153,7 @@ The composition root also passes the seams that exist today on inner functions a
 
 ### Entry points
 
-Each bundle is a shim that supplies production dependencies and sets the exit code from `main(deps)`. The installed bin files load the bundles. [The Sandpiper main](../../../../packages/cli/standalone_main.ts) and [the diagnostic main](../../../../packages/cli/system_prompt_main.ts) do not import Pi statically. They set the Pi environment variables before they call their lazy Pi loaders.
+Each bundle is a shim that supplies production dependencies and sets the exit code from `main(deps)`. The installed bin files load the bundles. [The Sandpiper main](../../../packages/cli/standalone_main.ts) and [the diagnostic main](../../../packages/cli/system_prompt_main.ts) do not import Pi statically. They set the Pi environment variables before they call their lazy Pi loaders.
 
 `OutputPort` writes stdout and stderr. In production, `createNodeHost()` supplies the real `process.env` as `host.env`. Tests of `main` supply a fake Pi loader because Pi reads the real environment and can exit the process. Diagnostic tests can use the real renderer with a sandbox. The diagnostic renderer returns the recorded prompt, source metadata, and a typed list of Sandpiper template blocks. `--blocks` prints each block under its key, then the full prompt.
 
@@ -179,7 +179,7 @@ export function startProcess(
 - `HarnessProcess` exposes `prompt`, `command`, `trigger`, `newSession`, `switchSession`, `fork`, `navigateTree`, `reload`, the recorded UI events, lifecycle events, errors, session entries, and tool results.
 - `runPrint` starts a runtime and lets Pi's real `runPrintMode` bind and dispose it. A local Pi patch gives this function an output port. The printed text is the product of print mode. `runPrint` returns it in a named `reply` field alongside the exit code. A diagnostic on Pi's error port fails the test unless it opts in with `allowPrintErrors`. Then `runPrint` returns the diagnostic as `errorOutput`.
 
-See the [harness source](../../../../devtools/testing/session-harness.ts) for the API. The harness replaces the separate session builders used by the prompt, Tattler cue, and standalone resource tests.
+See the [harness source](../../../devtools/testing/session-harness.ts) for the API. The harness replaces the separate session builders used by the prompt, Tattler cue, and standalone resource tests.
 
 Unit tests do not write their own `ExtensionAPI` stubs. A test of extension wiring uses the session harness. Logic inside an extension moves into functions with typed inputs, and unit tests call those functions directly.
 

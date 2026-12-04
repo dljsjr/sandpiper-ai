@@ -16,7 +16,7 @@ read_when: writing TypeScript, changing tests, running checks, verification, lin
 
 ## Testing Rules
 
-Read `docs/dev/testing.md` before you write or move a test. It defines the four lanes, their suffixes, and the lint gate. The design and the migration plan are in `.sandpiper/docs/specs/test-suite-overhaul/`.
+Read [Testing](../../../docs/dev/testing.md) before you write or move a test. It defines the lanes, Host, session harness, reporting, test environment, and lint gate.
 
 - Use Vitest for tests.
 - Test-first for bugs: reproduce with a failing test before fixing.

@@ -1,6 +1,6 @@
 # Test-suite overhaul: work plan
 
-Status: agreed by the maintainer on 2026-12-02. Phases 1 to 6 accepted on 2026-12-03. Phase 7 is implemented and pending review. Task: AGENT-347. Requirements: [prd.md](prd.md). Design: [sdd.md](sdd.md).
+Status: complete (2026-12-03). The maintainer agreed to the plan on 2026-12-02 and accepted all seven phases on 2026-12-03. Task: AGENT-347. Requirements: [prd.md](prd.md). Design: [sdd.md](sdd.md).
 
 ## Baseline
 
@@ -187,7 +187,7 @@ Exit criteria:
 
 ### End of the plan
 
-The plan is complete when every PRD success criterion is measured and met, and the legacy allowlist is empty. The documents then move to `.sandpiper/archive/`.
+The plan is complete when every PRD success criterion is measured and met. The maintainer accepted criteria 5 and 6 with the parked Chorus exception: the existing wording assertions and lint exemptions stay until the rewrite.
 
 ## Verification
 
@@ -492,4 +492,8 @@ The file timings come from an all-lane Bun run with Vitest's JSON reporter. The 
 
 The separate final gate used Bun 1.4.4 and Node 26.14.0. `bun check` passed without warnings in 6.91 s. `bun run test` passed with the same counts in 28.80 s (25.87 s for Bun Vitest and 1.46 s for Node Vitest).
 
-The [PRD scorecard](prd.md#phase-7-measurements-2026-12-03) records the outcome of each success criterion. The plan stays active because the parked Chorus tests and exemptions leave criteria 5 and 6 unmet.
+The maintainer accepted Phase 7 (AGENT-354) on 2026-12-03. The [PRD scorecard](prd.md#phase-7-measurements-2026-12-03) records the outcome of each success criterion, including the accepted Chorus exception. The maintainer closed AGENT-347, and the plan is complete.
+
+### Related background process follow-up
+
+The maintainer accepted AGENT-358 on 2026-12-03. Each session owns its process manager. At shutdown, it sends `SIGTERM` to each managed child and escalates to `SIGKILL` if the child does not stop after the grace period. AGENT-359, which covers grandchildren of those processes, is deferred.

@@ -1,6 +1,6 @@
 # Test-suite overhaul: product requirements
 
-Status: draft, 2026-12-02. Task: AGENT-347. Design: [sdd.md](sdd.md). Plan: [work-plan.md](work-plan.md).
+Status: complete (2026-12-03). Task: AGENT-347. Design: [sdd.md](sdd.md). Plan: [work-plan.md](work-plan.md).
 
 ## Problem
 
@@ -65,12 +65,14 @@ The tests also run on a different runtime from the product. The test runner star
 
 ### Phase 7 measurements (2026-12-03)
 
-| Criterion                            | Status  | Evidence                                                                                                                                                                                                                        |
-| ------------------------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1. Process and module boundaries     | Met     | The source audit found no real child processes in unit tests and no module replacement in any lane. The lint contract rejects both in a unit fixture. It still rejects module replacement in end-to-end and terminal fixtures.  |
-| 2. Unit lane under 10 s              | Met     | `bun run test:unit` took 5.03 s wall-clock on the maintainer's arm64 Mac in a quiet run. 108 files ran 963 cases, including four expected failures. A run with other activity took 10.13 s including the `mise` launcher.       |
-| 3. Five consecutive paired full runs | Met     | After the PTY project moved to the end of the Bun run, all 10 copies of `bun run test` passed in five concurrent pairs. No timeout changed. The [work plan](work-plan.md#phase-7-agent-354) records the setup and times.        |
-| 4. At most 10 end-to-end CLI tests   | Met     | Five end-to-end tests in five files start Sandpiper. Two separate terminal cases start the built launcher.                                                                                                                      |
-| 5. Wording checks only in renderers  | Not met | The inventory heuristic finds five incidental wording checks in the parked `extensions/chorus.test.ts`. The same file also checks the shorter fragment `Timed out`. No such checks remain in the active lanes under that audit. |
-| 6. Empty legacy allowlist            | Not met | `biome.json` still exempts `extensions/chorus.ts`, `extensions/chorus/chorus-runtime.ts`, and `extensions/chorus.test.ts`. The test overhaul leaves the parked Chorus code unchanged.                                           |
-| 7. Packed smoke on Node and Bun      | Met     | The packed smoke passed under Node 24.15.0 and Bun 1.4.4 in the paired runs. It checks the version, an offline print turn, and the prompt diagnostic under each runtime.                                                        |
+On 2026-12-03, the maintainer accepted all seven phases and counted criteria 5 and 6 as met with one exception. Parked Chorus (`extensions/chorus.ts`, `extensions/chorus/*`, and `extensions/chorus.test.ts`) keeps its wording assertions and lint exemptions until its rewrite.
+
+| Criterion                            | Status             | Evidence                                                                                                                                                                                                                       |
+| ------------------------------------ | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1. Process and module boundaries     | Met                | The source audit found no real child processes in unit tests and no module replacement in any lane. The lint contract rejects both in a unit fixture. It still rejects module replacement in end-to-end and terminal fixtures. |
+| 2. Unit lane under 10 s              | Met                | `bun run test:unit` took 5.03 s wall-clock on the maintainer's arm64 Mac in a quiet run. 108 files ran 963 cases, including four expected failures. A run with other activity took 10.13 s including the `mise` launcher.      |
+| 3. Five consecutive paired full runs | Met                | After the PTY project moved to the end of the Bun run, all 10 copies of `bun run test` passed in five concurrent pairs. No timeout changed. The [work plan](work-plan.md#phase-7-agent-354) records the setup and times.       |
+| 4. At most 10 end-to-end CLI tests   | Met                | Five end-to-end tests in five files start Sandpiper. Two separate terminal cases start the built launcher.                                                                                                                     |
+| 5. Wording checks only in renderers  | Met with exception | The audit found no incidental wording checks outside `extensions/chorus.test.ts`. That file retains five checks counted by the inventory and one shorter `Timed out` check.                                                    |
+| 6. Empty legacy allowlist            | Met with exception | `biome.json` still exempts `extensions/chorus.ts`, `extensions/chorus/chorus-runtime.ts`, and `extensions/chorus.test.ts`. No active code needs a legacy exemption.                                                            |
+| 7. Packed smoke on Node and Bun      | Met                | The packed smoke passed under Node 24.15.0 and Bun 1.4.4 in the paired runs. It checks the version, an offline print turn, and the prompt diagnostic under each runtime.                                                       |
