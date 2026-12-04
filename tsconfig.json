@@ -26,6 +26,8 @@
     "**/node_modules",
     "dist",
     "**/dist",
+    // The terminal lane has its own config so Bun's global types stay out of this project.
+    "**/*.pty.test.ts",
     // Config files
     "vitest.config.ts",
     "**/vitest.config.ts"

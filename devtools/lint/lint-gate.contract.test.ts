@@ -96,6 +96,12 @@ describe('lint gate', () => {
     expect(findings('extensions/probe/probe.contract.test.ts', testProbe)).toEqual(['4:plugin', '7:plugin']);
   });
 
+  it('applies end-to-end lint rules to terminal tests', () => {
+    const allowedFindings = ['4:plugin', '7:plugin'];
+    expect(findings('devtools/probe.e2e.test.ts', testProbe)).toEqual(allowedFindings);
+    expect(findings('devtools/probe.pty.test.ts', testProbe)).toEqual(allowedFindings);
+  });
+
   it('rejects the global process, Bun, the console, and direct OS access in production code', () => {
     expect(
       findings('extensions/probe/probe.ts', [

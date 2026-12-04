@@ -119,7 +119,8 @@
       "includes": [
         "**/*.test.ts",
         "!**/*.contract.test.ts",
-        "!**/*.e2e.test.ts"
+        "!**/*.e2e.test.ts",
+        "!**/*.pty.test.ts"
       ],
       "linter": {
         "rules": {
@@ -165,6 +166,7 @@
         "**/*.test.ts",
         "!**/*.contract.test.ts",
         "!**/*.e2e.test.ts",
+        "!**/*.pty.test.ts",
         "!**/test-output-buffer.ts"
       ],
       "plugins": ["./devtools/lint/no-global-this-process.grit"]
@@ -185,7 +187,8 @@
       "includes": [
         "**/*.test.ts",
         "!**/*.contract.test.ts",
-        "!**/*.e2e.test.ts"
+        "!**/*.e2e.test.ts",
+        "!**/*.pty.test.ts"
       ],
       "plugins": ["./devtools/lint/no-output-assertions.grit"]
     },

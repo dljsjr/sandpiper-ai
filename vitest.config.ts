@@ -1,6 +1,7 @@
 import { configDefaults, defineConfig } from 'vitest/config';
 
-const laneSuffixes = ['contract', 'e2e'];
+const laneSuffixes = ['contract', 'e2e', 'pty'];
+const supportsPty = process.versions.bun !== undefined && process.platform !== 'win32';
 
 export default defineConfig({
   test: {
@@ -29,6 +30,7 @@ export default defineConfig({
           testTimeout: 30_000,
         },
       },
+      ...(supportsPty ? [{ test: { name: 'pty', include: ['**/*.pty.test.ts'], testTimeout: 30_000 } }] : []),
     ],
   },
 });
