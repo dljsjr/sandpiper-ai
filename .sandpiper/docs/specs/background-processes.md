@@ -67,7 +67,7 @@ Both tools carry a guideline that tells the model not to poll in a loop and to w
 
 - On `session_shutdown`, the extension removes its exit notifications before the manager stops the children. The manager sends `SIGTERM` to all running children in parallel. After the same 5-second wait as the stop tool, it sends `SIGKILL` to any children that did not exit. It does not wait for their output to finish closing after that signal.
 - Pi can force the CLI to exit before shutdown completes. For example, Pi 1.8 allows 5 seconds for cleanup if the terminal goes away. A synchronous CLI exit hook sends `SIGKILL` to any remaining children in that case.
-- `stop_background_process` stops one process. Code can call `ManagedProcess.kill()` or `stopBackgroundProcess()` in `background-process-capability.ts`.
+- `stop_background_process` stops one process. Code can call `ManagedProcess.stop()` to signal a child and wait, or `ManagedProcess.kill()` to signal it without waiting. `stopBackgroundProcess()` in `background-process-capability.ts` also looks up the child by ID.
 
 ## Output buffers
 
@@ -92,7 +92,7 @@ Each stream has its own Pi `OutputAccumulator`, the buffer behind Pi's `bash` to
 | `ManagedProcess.onExit(handler)`                                        | Calls `handler(code, signal)` when the process closes or fails to start. Returns a function that removes the handler.                  |
 | `ManagedProcess.readStdout(options?)`, `readStderr(options?)`           | `Promise<ProcessOutput>`. `tail` keeps the last N lines of `text`; `clear` swaps in a fresh buffer and waits for the old file to close |
 | `ManagedProcess.kill(signal?)`                                          | Sends `signal`, default `SIGTERM`, if the process is running                                                                           |
-| `ManagedProcess.stop(signal, timeoutMs)`                                | Signals a running child and reports whether it exited before the wait ended                                                            |
+| `ManagedProcess.stop(signal, timeoutMs)`                                | Signals a running child and reports whether it closed before the wait ended                                                            |
 
 `ProcessOutput` contains `text`, `totalLines`, `totalBytes`, `truncated`, and optional `fullOutputFile`. The file result is `{ kind: "saved", path }` or `{ kind: "failed", error }`. For a live read without `clear`, a saved path is provisional until the file closes.
 
@@ -100,12 +100,12 @@ Each stream has its own Pi `OutputAccumulator`, the buffer behind Pi's `bash` to
 
 ## Known gaps
 
-| Gap         | Notes                                                                                                                                            |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| No restart  | A process that exits stays exited; start the same `id` again. Not planned: AGENT-46 was closed in the 2026-11-19 triage                          |
-| No terminal | Pipes, not a PTY. Programs that check for a terminal can behave differently. Not planned: AGENT-65 was closed in the 2026-11-19 triage           |
-| One reader  | `clear_buffer` empties the buffer for every later reader. AGENT-47 dropped a broadcast design when its second consumer, Shell Relay, was removed |
-| Child only  | Signals go to the directly managed child, not to processes that it starts. Descendants can survive shutdown and keep inherited pipes open.       |
+| Gap         | Notes                                                                                                                                                                                                                                                                                   |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| No restart  | A process that exits stays exited; start the same `id` again. Not planned: AGENT-46 was closed in the 2026-11-19 triage                                                                                                                                                                 |
+| No terminal | Pipes, not a PTY. Programs that check for a terminal can behave differently. Not planned: AGENT-65 was closed in the 2026-11-19 triage                                                                                                                                                  |
+| One reader  | `clear_buffer` empties the buffer for every later reader. AGENT-47 dropped a broadcast design when its second consumer, Shell Relay, was removed                                                                                                                                        |
+| Child only  | Signals go to the directly managed child, not its descendants. `stop()` waits for the child's pipes to close, not just for the child to exit. If a descendant keeps the pipes open, shutdown waits the full 5 seconds. This also delays `/new` and `/reload`. AGENT-359 tracks the fix. |
 
 ## Design notes
 

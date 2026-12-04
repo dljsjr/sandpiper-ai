@@ -214,6 +214,8 @@ it.each(['new', 'reload'] as const)('/%s forgets old processes and lets their ID
 
   if (transition === 'new') await proc.newSession();
   else await proc.reload();
+  expect(fake.exitHandlerCount).toBe(0);
+
   model.enqueue({ toolCall: CHECK, arguments: { id: request.id } }, start, { text: 'started again' });
   await proc.prompt('start again');
 
