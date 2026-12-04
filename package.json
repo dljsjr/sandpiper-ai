@@ -34,7 +34,7 @@
   },
   "scripts": {
     "check:biome-check": "biome check",
-    "check:tsc": "tsc --noEmit && tsc --noEmit -p devtools/pty/tsconfig.json",
+    "check:tsc": "tsc --noEmit && tsc --noEmit -p tsconfig.pty.json",
     "check:markdown": "prettier --check \"**/*.md\"",
     "check": "bun run check:tsc && bun run check:biome-check && bun run check:knip && bun run check:markdown",
     "test": "bun run build && bun run test:vitest && bun run test:contract:node",

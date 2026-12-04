@@ -30,7 +30,18 @@ export default defineConfig({
           testTimeout: 30_000,
         },
       },
-      ...(supportsPty ? [{ test: { name: 'pty', include: ['**/*.pty.test.ts'], testTimeout: 30_000 } }] : []),
+      ...(supportsPty
+        ? [
+            {
+              test: {
+                name: 'pty',
+                include: ['**/*.pty.test.ts'],
+                testTimeout: 30_000,
+                sequence: { groupOrder: 1 },
+              },
+            },
+          ]
+        : []),
     ],
   },
 });
