@@ -1,16 +1,18 @@
 # Tattler v0 Dogfood Notes
 
-These notes are the curated active summary for the Tattler v0 validation spike.
+These notes are the curated active summary of Tattler v0's design and the findings behind it.
 
 ## Current Tattler v0 Direction
 
-- Build v0 as the smallest useful validation slice, not the full Tattler MVP.
+- v0 started as the smallest useful validation slice and is now in daily use.
+  Maintain it to production standards. The v1 redesign (TAT-6 to TAT-10,
+  TAT-70 to TAT-78) is parked.
 - Keep Tattler's Pi adapter at `extensions/tattler/index.ts`. The CLI entry points resolve the runtime directory and pass it to the adapter. If no directory is available, the CLI warns and runs without Tattler.
-- Keep v0 explicitly marked as a validation spike, not a stable API.
+- The wire format and identity files are not a stable public API: v1 may
+  change them.
 - Do not extend into v1 architecture without preserving the existing
   core/runtime boundaries.
-- Validate live same-host agent messaging before building the durable v1 system:
-  stable identity, handles, agent directory, claim locks, handshakes, receipt
+- Start v1 work only when the maintainer asks for it: stable identity, handles, agent directory, claim locks, handshakes, receipt
   logs, schemas, package split, durable logs, or broadcast.
 - v0 now includes rudimentary on-disk identity files for dogfood ergonomics.
   Treat them as local session locators, not stable agent identity.
@@ -136,8 +138,8 @@ These notes are the curated active summary for the Tattler v0 validation spike.
 ## Navigator Observations
 
 The same session produced Navigator feedback, which is not about Tattler. It lives
-in the Navigator repository at
-`~/git/navigator/.sandpiper/docs/specs/navigator-dogfood-feedback.md`, tracked by
+in the Navigator repository's
+`.sandpiper/docs/specs/navigator-dogfood-feedback.md`, tracked by
 NAV-51 to NAV-55.
 
 ## Open Questions

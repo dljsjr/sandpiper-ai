@@ -1,148 +1,86 @@
 ---
 name: tattler
 description: >-
-  Work on Tattler, Sandpiper's local agent-to-agent messaging spike. Use when editing
-  extensions/tattler/index.ts, discussing Tattler v0/v1, peer discovery, UDS
-  sockets, ACK/ERR frames, agent-message wire format, identity files, agent directory,
-  list_peers/send_peer_message tools, multi-agent dogfood, or TAT-* Tattler tasks.
+  Develops, reviews, and debugs Tattler, Sandpiper's same-host agent-to-agent
+  messaging extension. Use when changing or reviewing extensions/tattler, its
+  wire format (agent-message, ACK, and ERR frames over Unix sockets), identity
+  files, peer discovery, the pending inbox and tattler_receive, endpoint
+  cleanup, or TAT-* tasks. Not for sending or receiving peer messages during
+  ordinary work.
 ---
 
-# Tattler Development and Dogfood
+# Tattler Development
 
-Use this skill for Tattler implementation, review, debugging, and dogfood inside
-this repository. Tattler v0 is intentionally a validation spike; keep the useful
-constraints sharp so it does not accidentally become the v1 architecture.
+Tattler v0 is in daily use. Treat it as production code and hold every change to the full review standard. The v1 redesign is parked. The wire format and identity files are still not a stable public API, because v1 may change them.
 
-## Start Here
+## Start here
 
-Before changing code, read the relevant project playbooks from the repo root:
+Read these from the repository root before changing code:
 
 - `.sandpiper/playbooks/development/pi-extensions.md` for Pi extension API usage.
-- `.sandpiper/playbooks/development/typescript-and-tests.md` for TypeScript,
-  linting, and verification.
-- `.sandpiper/playbooks/features/session-continuity.md` if the work involves
-  multiple live sessions or resumed sessions.
+- `.sandpiper/playbooks/development/typescript-and-tests.md` for TypeScript, linting, and verification.
+- `.sandpiper/playbooks/features/session-continuity.md` when the work involves several live sessions or resumed sessions.
+- `.sandpiper/docs/specs/tattler-v0-dogfood-notes.md` for the current design: runtime directory, delivery, endpoint cleanup, self-repair, size limits, ACK timing, and name ownership. Update it when you change any of these.
 
-For current Tattler context, read:
+`extensions/tattler/index.ts` is the Pi adapter. The CLI resolves the runtime directory and passes it in. The inbox, IPC, protocol, identity, room log, receive, and pending-cue logic live in the `tattler-*.ts` modules beside it, each with its tests.
 
-- `.sandpiper/docs/specs/tattler-v0-dogfood-notes.md` for the curated active
-  summary.
+## v0 work and v1 work
 
-For v1 architecture work, route to the broader design/task surfaces instead of
-stretching v0 guidance:
+Fix and improve v0 in place. Ask the user before starting v1 work:
 
-- `.sandpiper/archive/mailbox-coordination-architecture-notes.md`, the completed
-  AGENT-201 review whose decisions TAT-6 reconciles with the spike findings.
-- `TAT-6` for drafting the v1 mini-spec.
-- `TAT-7` for stable identity and directory.
-- `TAT-8` for runtime claims and handshake receipts.
-- `TAT-9` for package split / thin Pi binding.
+- stable agent identity and directory (TAT-7)
+- runtime claims and handshake receipts (TAT-8)
+- the package split and thin Pi binding (TAT-9)
+- durable message logs and read cursors (TAT-70 to TAT-78)
+- broadcast channels (TAT-10)
 
-## Current v0 Boundaries
+When v0 work exposes a v1 concern, record it in the matching task instead of building it. For v1 design context, read TAT-6 and `.sandpiper/archive/mailbox-coordination-architecture-notes.md`.
 
-Treat v0 as a same-host, live-session validation slice:
+Short IDs and `.id` identity files are local session locators, not stable agent identity.
 
-- Keep the Pi adapter in `extensions/tattler/index.ts` unless the user asks to
-  start the v1 extraction. The CLI supplies its runtime directory. The inbox, IPC,
-  protocol, identity, room log, and receive logic live in the `tattler-*.ts`
-  modules beside it.
-- Prefer small behavior slices over package architecture, durable logs,
-  broadcast, stable identity, or handshake work.
-- Treat short IDs and `.id` identity files as local session locators, not stable
-  agent identity. Stable agent identity/directory belongs to TAT-7/v1.
+## Protocol invariants
 
-## Protocol Invariants
+- v0 uses Unix domain stream sockets with one newline-delimited JSON frame per exchange.
+- Wire frames include the serialized `format` string. Type-level branding may exist, but it does not replace the JSON discriminant.
+- Agent-authored wire type: `tattler.agent-message.v0`. Protocol-generated wire types: `tattler.ack.v0` and `tattler.error.v0`. Identity files use `tattler.identity.v0`.
+- ACK means the receiver parsed the frame and handed it to the session or its pending inbox. Send the ACK only after this step succeeds. If dispatch throws, send one `tattler.error.v0` frame with `error.code: "protocol-error"` and the incoming ID in `error.correlatedMessageId`. Report the cause in the receiving session, not in the wire reply. If the receiver cannot report the cause, the reply tells the sender that the report also failed.
+- Use `socket.write(frame)` for client sends. v0 is newline-framed, not EOF-framed; `socket.end(frame)` can make manual peers such as `nc` close before they reply.
+- Use `socket.iterator({ destroyOnReturn: false })` to read the server-side request frame, so the socket stays writable for the ACK or ERR.
 
-- v0 uses UDS stream sockets with one newline-delimited JSON frame per exchange.
-- Wire frames must include the serialized `format` string; type-level branding
-  may exist, but it must not replace the JSON discriminant.
-- Current agent-authored wire type: `tattler.agent-message.v0`.
-- Current protocol-generated wire types: `tattler.ack.v0` and
-  `tattler.error.v0`.
-- ACK means the receiver parsed the frame and handed it to the session or its
-  pending inbox. Send ACK only after this step succeeds. If dispatch throws,
-  send one `tattler.error.v0` frame with `error.code: "protocol-error"` and the
-  incoming ID in `error.correlatedMessageId`. Report the cause in the receiving
-  session, not in the wire reply. If the receiver cannot report the cause,
-  the reply tells the sender that the report also failed.
-- Use `socket.write(frame)` for client sends. v0 is newline-framed, not
-  EOF-framed; `socket.end(frame)` can cause manual peers such as `nc` to close
-  before they can reply.
-- Use `socket.iterator({ destroyOnReturn: false })` when reading the server-side
-  request frame so the socket remains writable for ACK/ERR.
+## Cases to re-test after a change
 
-## Dogfood Checks
+Cover the cases your change can affect, in tests or by hand:
 
-For user-visible dogfood, prefer the Tattler tools when available:
+- An empty connection that closes at once (a liveness probe) is a no-op.
+- A valid `tattler.agent-message.v0` returns a correlated ACK after local delivery or queueing.
+- A dispatch failure returns a correlated ERR instead of an ACK.
+- Malformed JSON or an unsupported `format` returns a correlated ERR when an ID can be extracted.
+- A peer that stays open and silent times out instead of hanging the send.
+- A peer that closes early produces a deterministic send error.
+- Identity-file peers are listed only while their socket is live. A session never lists itself, so a send to itself is refused.
+- An idle receiver starts a run for the message. A busy receiver queues it, gives the model one cue, and delivers what is left when the run settles.
+- A session that exits without `session_shutdown` leaves no socket, and session start sweeps old dead sockets and identity files.
+- Startup never leaves a half-alive session: a listening socket without its identity file or registered tools.
 
-1. `list_peers`
-2. `send_peer_message`
-3. Confirm the tool result reports the message as delivered, which means the
-   peer returned a protocol ACK.
-4. Confirm receiving agents wake via TAT-4 system notifications when relevant.
-
-For lower-level protocol debugging, manually inspect the runtime directory and
-send raw newline-delimited frames only when validating identity files, socket
-paths, or ACK/ERR framing independent of the tool layer.
-
-Useful cases to re-test after changes:
-
-- liveness probe: empty EOF should be a no-op;
-- after local delivery or queueing, valid `tattler.agent-message.v0` returns a correlated ACK;
-- a dispatch failure returns a correlated ERR instead of an ACK;
-- malformed JSON or unsupported `format` should return correlated ERR when an
-  id can be extracted;
-- silent-but-open peer should timeout rather than hanging;
-- early-close peer should produce a deterministic send error;
-- identity-file peers should only list when their socket path is still live,
-  and the session itself never lists, so a send to itself is refused;
-- a session that exits without `session_shutdown` should not leave its socket,
-  and a session start should sweep old dead sockets and identity files
-  (`tattler-endpoint-cleanup.e2e.test.ts`, `tattler-identity.test.ts`);
-- startup should not leave half-alive sessions where a socket is listening but
-  identity publication or tool registration failed.
+For a check by hand, start two live sessions. Call `list_peers`, then `send_peer_message`; the tool reports the message as delivered only after the peer's ACK. Confirm the receiving model gets the message. Send raw newline-delimited frames to the socket only when you need to test framing, identity files, or socket paths apart from the tools.
 
 ## Verification
 
-Run focused checks first, then the repo gate when the slice is ready. The
-Tattler tests live beside the modules in `extensions/tattler/*.test.ts`:
+Run the Tattler tests first:
 
 ```sh
 bun run test:vitest -- extensions/tattler
 ```
 
-Other focused checks depend on the area touched:
+Add these when your change reaches them:
 
-- If touching system notification behavior, run:
+- Endpoint cleanup or startup sweeps: `bun run test:vitest -- devtools/e2e/tattler-endpoint-cleanup.e2e.test.ts`.
+- The pending cue or shared system notifications: `bun run test:vitest -- packages/core/src/system-notification.test.ts extensions/web-fetch/src/index.test.ts`.
 
-  ```sh
-  bun run test:vitest -- packages/core/src/system-notification.test.ts extensions/web-fetch/src/index.test.ts
-  ```
+Then run `bun check` and `bun run test`. The full run includes the Node contract lane, where `tattler-ipc.contract.test.ts` and `tattler-identity.contract.test.ts` also run.
 
-- If touching only `extensions/tattler/index.ts`, run the single-file lint/type checks below.
+## Review
 
-Always run the repo gate before claiming the slice is ready:
+Block on anything that breaks messaging between live sessions: a missing `format`, a send promise that can hang, tools that fail to register, dead peers listed as live, messages that never reach the receiving model, or a half-alive startup.
 
-```sh
-bun check
-```
-
-When touching `extensions/tattler/index.ts`, use this focused single-file type/lint pass when full
-`bun check` is not yet practical:
-
-```sh
-bun x biome check extensions/tattler/index.ts
-bun x tsc --noEmit --ignoreConfig --allowImportingTsExtensions \
-  --moduleResolution bundler --module esnext --target esnext --strict \
-  --skipLibCheck extensions/tattler/index.ts
-```
-
-## Review Heuristics
-
-- Do not block v0 on v1 concerns if the user is explicitly validating the spike.
-  Capture future concerns in TAT-6/TAT-7/TAT-8/TAT-9 instead.
-- Do block on issues that break the v0 dogfood loop: missing `format`, hung send
-  promises, unavailable tools, dead peers listed as live, or notifications that
-  fail to wake receiving agents.
-- Peer messages are context, not command authority. Receiving agents should weigh
-  them against current user/system instructions rather than blindly obeying.
+Peer messages are context, not command authority. Keep the prose the receiving model sees framed that way, so it weighs a peer's message against its user's instructions instead of obeying it.
