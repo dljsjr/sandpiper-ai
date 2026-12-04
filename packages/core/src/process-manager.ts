@@ -11,6 +11,7 @@
 import type { Host, SpawnedProcess } from './host.js';
 
 export const PROCESS_STOP_GRACE_MS = 5_000;
+const PROCESS_STOP_POLL_MS = 25;
 
 // ─── Types ──────────────────────────────────────────────────────
 
@@ -83,9 +84,8 @@ type ExitHandler = (code: number | null, signal: string | null) => void;
 export class ManagedProcess {
   readonly id: string;
   private process: SpawnedProcess | null = null;
-  private _exitCode: number | null = null;
-  private _exitSignal: string | null = null;
-  private _running = false;
+  private leaderExit?: { code: number | null; signal: string | null };
+  private pendingCompletion = false;
 
   private readonly createOutputBuffer: CreateProcessOutputBuffer;
   private stdoutBuffer: ProcessOutputBuffer;
@@ -102,28 +102,29 @@ export class ManagedProcess {
   }
 
   get pid(): number | undefined {
-    return this.process?.pid;
+    return this.running ? this.process?.pid : undefined;
   }
 
   get running(): boolean {
-    return this._running;
+    return this.pendingCompletion || this.process?.isAlive() === true;
   }
 
   get exitCode(): number | null {
-    return this._exitCode;
+    return this.leaderExit?.code ?? null;
   }
 
   get exitSignal(): string | null {
-    return this._exitSignal;
+    return this.leaderExit?.signal ?? null;
   }
 
   get info(): ProcessInfo {
+    const running = this.running;
     return {
       id: this.id,
-      pid: this.pid,
-      running: this._running,
-      exitCode: this._exitCode,
-      exitSignal: this._exitSignal,
+      pid: running ? this.process?.pid : undefined,
+      running,
+      exitCode: this.exitCode,
+      exitSignal: this.exitSignal,
     };
   }
 
@@ -145,29 +146,35 @@ export class ManagedProcess {
     return this.readStream('stderr', options);
   }
 
-  /** Kill the process. */
+  /** Signal the process group, even if its leader already exited. */
   kill(signal: NodeJS.Signals = 'SIGTERM'): void {
-    if (this.process && this._running) {
-      this.process.kill(signal);
-    }
+    this.process?.kill(signal);
   }
 
-  /** Send a signal and wait up to the timeout for the process to exit. */
+  /** Send a signal and wait up to the timeout for the group to exit, not for its output. */
   async stop(signal: NodeJS.Signals, timeoutMs: number): Promise<boolean> {
     if (!this.running) return true;
-
-    const exited = new Promise<boolean>((resolve) => {
-      const timer = setTimeout(() => {
-        unsubscribe();
-        resolve(false);
-      }, timeoutMs);
-      const unsubscribe = this.onExit(() => {
-        clearTimeout(timer);
-        resolve(true);
-      });
-    });
     this.kill(signal);
-    return exited;
+
+    const stopped = () => this.leaderExit !== undefined && this.process?.isAlive() !== true;
+    return new Promise<boolean>((resolve) => {
+      let poll: ReturnType<typeof setTimeout> | undefined;
+      const finish = (exited: boolean) => {
+        clearTimeout(deadline);
+        clearTimeout(poll);
+        unsubscribe();
+        if (exited) this.pendingCompletion = false;
+        resolve(exited);
+      };
+      const check = () => {
+        clearTimeout(poll);
+        if (stopped()) finish(true);
+        else poll = setTimeout(check, PROCESS_STOP_POLL_MS);
+      };
+      const deadline = setTimeout(() => finish(stopped()), timeoutMs);
+      const unsubscribe = this.onExit(check);
+      check();
+    });
   }
 
   /**
@@ -175,20 +182,27 @@ export class ManagedProcess {
    * @internal
    */
   _start(host: Pick<Host, 'spawn' | 'env'>, options: SpawnOptions): void {
-    if (this._running) return;
+    if (this.running) return;
 
-    const proc = host.spawn(options.command, options.args ?? [], { cwd: options.cwd, env: host.env });
+    const proc = host.spawn(options.command, options.args ?? [], {
+      cwd: options.cwd,
+      env: host.env,
+      processGroup: true,
+    });
 
     this.process = proc;
-    this._running = true;
+    this.pendingCompletion = true;
 
     proc.onOutput('stdout', (data) => this.stdoutBuffer.append(data));
     proc.onOutput('stderr', (data) => this.stderrBuffer.append(data));
+    proc.onExit((code, signal) => {
+      this.leaderExit = { code, signal };
+    });
     proc.onClose((code, signal) => {
       void this.settle(code, signal);
     });
 
-    // A spawn failure emits 'error' and then 'close' with the negative error number, so 'close' alone reports the exit.
+    // The following 'close' event reports a spawn failure with the negative error number.
     proc.onError((err) => {
       this.stderrBuffer.append(Buffer.from(`spawn error: ${err.message}\n`));
     });
@@ -197,6 +211,8 @@ export class ManagedProcess {
   // The exit handlers notify the model, which may then read a full-output file, so the files are
   // flushed first.
   private async settle(code: number | null, signal: string | null): Promise<void> {
+    this.leaderExit = { code, signal };
+    if (!this.process?.isAlive()) this.process = null;
     this.stdoutBuffer.finish();
     this.stderrBuffer.finish();
     this.outputFilesClosing = Promise.allSettled([
@@ -204,10 +220,7 @@ export class ManagedProcess {
       this.stderrBuffer.closeTempFile(),
     ]);
     await this.outputFilesClosing;
-    this._running = false;
-    this._exitCode = code;
-    this._exitSignal = signal;
-    this.process = null;
+    this.pendingCompletion = false;
     for (const handler of this.exitHandlers) handler(code, signal);
     this.exitHandlers.clear();
   }
@@ -252,23 +265,20 @@ export class ProcessManager {
   constructor(private readonly options: ProcessManagerOptions) {}
 
   /**
-   * Spawn a new managed process. Throws if a process with this ID is still running.
-   * If a prior process with this ID has already exited, its entry is replaced —
-   * exit (however it happened, including an external kill) always frees the ID
-   * for reuse.
+   * Spawn a new managed process. Its ID remains in use until the previous process and its group exit.
    */
   spawn(options: SpawnOptions): ManagedProcess {
     if (this.processes.get(options.id)?.running) {
       throw new Error(`Process "${options.id}" is already running. Wait for it to exit or use a different ID.`);
     }
 
-    const managed = new ManagedProcess(options.id, this.options.createOutputBuffer);
-    managed._start(this.options.host, options);
-    this.processes.set(options.id, managed);
-    // Pi can force process exit before its asynchronous shutdown completes.
+    // Register cleanup before starting a group that won't receive the CLI's signals.
     this.removeExitHook ??= this.options.host.onExit(() => {
       for (const proc of this.processes.values()) proc.kill('SIGKILL');
     });
+    const managed = new ManagedProcess(options.id, this.options.createOutputBuffer);
+    managed._start(this.options.host, options);
+    this.processes.set(options.id, managed);
     return managed;
   }
 
@@ -277,7 +287,7 @@ export class ProcessManager {
     return this.processes.get(id);
   }
 
-  /** Stop all managed children in parallel, then force-kill any that did not exit. */
+  /** Stop all managed groups in parallel, then force-kill any that did not exit. */
   async shutdown(): Promise<void> {
     await Promise.all(
       Array.from(this.processes.values(), async (proc) => {

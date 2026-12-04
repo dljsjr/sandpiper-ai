@@ -31,16 +31,16 @@ export type CheckBackgroundProcessResult =
 export interface StopBackgroundProcessRequest {
   readonly id: string;
   readonly signal: NodeJS.Signals;
-  /** How long to wait for the process to exit after the signal. */
+  /** How long to wait for the process group to exit after the signal. */
   readonly timeoutMs: number;
 }
 
 export type StopBackgroundProcessResult =
   | {
       readonly found: true;
-      /** Whether the process was running when the stop was requested; only then is it signalled. */
+      /** Whether the managed process or its group was still running when stop was requested. */
       readonly wasRunning: boolean;
-      /** Whether the process has exited by the time the result returns. */
+      /** Whether the process group is gone by the time the result returns. */
       readonly exited: boolean;
       readonly process: ProcessInfo;
     }

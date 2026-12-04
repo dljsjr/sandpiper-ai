@@ -163,6 +163,7 @@ export function createTestHost(options: TestHostOptions = {}) {
 export function createTestChild(pid: number | undefined) {
   const listeners = {
     spawn: [] as Array<() => void>,
+    exit: [] as Array<(code: number | null, signal: NodeJS.Signals | null) => void>,
     close: [] as Array<(code: number | null, signal: NodeJS.Signals | null) => void>,
     error: [] as Array<(error: Error) => void>,
     stdout: [] as Array<(data: Buffer) => void>,
@@ -170,6 +171,7 @@ export function createTestChild(pid: number | undefined) {
   };
   const signals: NodeJS.Signals[] = [];
   let referenced = true;
+  let alive = pid !== undefined;
   const child: SpawnedProcess = {
     pid,
     onOutput: (stream, handler) => {
@@ -178,13 +180,18 @@ export function createTestChild(pid: number | undefined) {
     onSpawn: (handler) => {
       listeners.spawn.push(handler);
     },
+    onExit: (handler) => {
+      listeners.exit.push(handler);
+    },
     onClose: (handler) => {
       listeners.close.push(handler);
     },
     onError: (handler) => {
       listeners.error.push(handler);
     },
+    isAlive: () => alive,
     kill: (signal) => {
+      if (!alive) return false;
       signals.push(signal);
       return true;
     },
@@ -209,6 +216,10 @@ export function createTestChild(pid: number | undefined) {
       for (const handler of listeners.error) handler(error);
     },
     close(code: number | null, signal: NodeJS.Signals | null = null) {
+      if (alive) {
+        alive = false;
+        for (const handler of listeners.exit.splice(0)) handler(code, signal);
+      }
       for (const handler of listeners.close.splice(0)) handler(code, signal);
     },
   };

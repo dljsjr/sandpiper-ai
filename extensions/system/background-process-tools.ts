@@ -242,9 +242,9 @@ export function registerBackgroundProcessTools(
     label: 'Stop Background Process',
     exposure: 'deferred',
     description:
-      `Stop a background process started with start_background_process. Sends SIGTERM unless told otherwise and waits up to ${PROCESS_STOP_GRACE_MS / 1000} seconds for the process to exit. ` +
-      'The result reports the exit, and no exit notification follows. ' +
-      'If the process is still running after the wait, call again with signal SIGKILL.',
+      `Stop a background process started with start_background_process. Sends SIGTERM to its process group unless told otherwise and waits up to ${PROCESS_STOP_GRACE_MS / 1000} seconds for the group to exit. ` +
+      'The result reports the exit of the original command, and no exit notification follows. ' +
+      'If the group is still running after the wait, call again with signal SIGKILL.',
     promptSnippet: 'Stop a background process started with start_background_process',
     parameters: Type.Object({
       id: Type.String({ description: 'Process ID to stop' }),

@@ -4,6 +4,8 @@ export interface SpawnOptions {
   readonly cwd?: string;
   readonly env?: HostEnvironment;
   readonly stdio?: 'pipe' | 'ignore';
+  /** Give this child its own process group on POSIX. Signal and probe the group through the returned handle. */
+  readonly processGroup?: boolean;
 }
 
 export interface RunOptions {
@@ -26,8 +28,10 @@ export interface SpawnedProcess {
   readonly pid: number | undefined;
   onOutput(stream: 'stdout' | 'stderr', handler: (data: Buffer) => void): void;
   onSpawn(handler: () => void): void;
+  onExit(handler: (code: number | null, signal: NodeJS.Signals | null) => void): void;
   onClose(handler: (code: number | null, signal: NodeJS.Signals | null) => void): void;
   onError(handler: (error: Error) => void): void;
+  isAlive(): boolean;
   kill(signal: NodeJS.Signals): boolean;
   unref(): void;
 }

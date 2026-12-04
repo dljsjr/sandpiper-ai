@@ -93,12 +93,45 @@ it('exposes live environment changes and process liveness', () => {
   expect(host.isProcessAlive(2 ** 31 - 1)).toBe(false);
 });
 
-it('can dispose an exit hook before it runs', () => {
-  const before = process.listenerCount('exit');
-  const dispose = host.onExit(() => {
-    throw new Error('disposed callback');
-  });
-  expect(process.listenerCount('exit')).toBe(before + 1);
-  dispose();
-  expect(process.listenerCount('exit')).toBe(before);
+it.each(['SIGINT', 'SIGHUP', 'SIGTERM'] as const)(
+  'runs exit hooks before an unhandled %s ends the runtime',
+  async (signal) => {
+    const result = await host.run(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `import { writeSync } from 'node:fs';
+       import { createNodeHost } from ${JSON.stringify(new URL('node-host.ts', import.meta.url).href)};
+       createNodeHost().onExit(() => writeSync(1, 'cleaned up\\n'));
+       process.kill(process.pid, ${JSON.stringify(signal)});
+       setInterval(() => {}, 1000);`,
+      ],
+      { env: {}, timeoutMs: 3000 },
+    );
+
+    expect(result).toMatchObject({ signal, stdout: 'cleaned up\n' });
+  },
+);
+
+it('leaves a handled signal to its listener and runs only registered hooks on explicit exit', async () => {
+  const result = await host.run(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `import { writeSync } from 'node:fs';
+       import { createNodeHost } from ${JSON.stringify(new URL('node-host.ts', import.meta.url).href)};
+       const host = createNodeHost();
+       const remove = host.onExit(() => writeSync(1, 'removed hook\\n'));
+       remove();
+       host.onExit(() => writeSync(1, 'exit hook\\n'));
+       process.on('SIGTERM', () => { writeSync(1, 'signal handler\\n'); process.exit(17); });
+       process.kill(process.pid, 'SIGTERM');
+       setInterval(() => {}, 1000);`,
+    ],
+    { env: {}, timeoutMs: 3000 },
+  );
+
+  expect(result).toMatchObject({ exitCode: 17, signal: null, stdout: 'signal handler\nexit hook\n' });
 });

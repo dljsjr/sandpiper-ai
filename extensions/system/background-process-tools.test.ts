@@ -54,7 +54,11 @@ it('starts the child in the session directory with the current exported environm
 
   expect(model.requests[0]?.toolNames).toEqual(expect.arrayContaining([START, CHECK, STOP]));
   expect(fake.spawns).toEqual([
-    { command: request.command, args: request.args, options: { cwd: box.cwd, env: { EXPORTED_TOKEN: 'updated' } } },
+    {
+      command: request.command,
+      args: request.args,
+      options: { cwd: box.cwd, env: { EXPORTED_TOKEN: 'updated' }, processGroup: true },
+    },
   ]);
   expect(proc.toolResults()[0]).toMatchObject({
     isError: false,

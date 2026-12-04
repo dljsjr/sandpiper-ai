@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { constants, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { stopBackgroundProcess } from './background-process-capability.js';
 import { createNodeHost } from './node-host.js';
 import { ManagedProcess, ProcessManager, type ProcessOutputBuffer } from './process-manager.js';
 import { recordingOutputBuffers } from './test-output-buffer.js';
@@ -31,6 +32,42 @@ async function waitFor(assertion: () => void, options: WaitForOptions = {}): Pro
   }
 
   throw lastError instanceof Error ? lastError : new Error(`waitFor timed out after ${timeout}ms`);
+}
+
+async function isRunning(pid: number): Promise<boolean> {
+  // A killed grandchild may remain a zombie until its new parent reaps it.
+  const { stdout } = await createNodeHost().run('ps', ['-o', 'stat=', '-p', String(pid)]);
+  const state = stdout.trim();
+  return state !== '' && !state.startsWith('Z');
+}
+
+async function cleanUpGrandchild(pid: number) {
+  if (!(await isRunning(pid))) return;
+  try {
+    process.kill(pid, 'SIGKILL');
+  } catch (error) {
+    if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH')) throw error;
+  }
+  await vi.waitFor(async () => expect(await isRunning(pid)).toBe(false), { timeout: 2000 });
+}
+
+async function withGrandchild(
+  pm: ProcessManager,
+  script: string,
+  run: (grandchildPid: number, child: ManagedProcess) => Promise<void>,
+) {
+  const proc = pm.spawn({ id: 'family', command: '/bin/sh', args: ['-c', script] });
+  async function readPid() {
+    return Number((await proc.readStdout()).text);
+  }
+  try {
+    await vi.waitFor(async () => expect(await readPid()).toBeGreaterThan(0), { timeout: 2000 });
+    await run(await readPid(), proc);
+  } finally {
+    proc.kill('SIGKILL');
+    const pid = await readPid();
+    if (pid > 0) await cleanUpGrandchild(pid);
+  }
 }
 
 describe('ProcessManager', () => {
@@ -105,6 +142,29 @@ describe('ProcessManager', () => {
       expect(b.running).toBe(false);
     });
 
+    it('force-kills a grandchild that inherits SIGTERM immunity', async () => {
+      await withGrandchild(pm, 'trap "" TERM; sleep 60 & printf "%s\\n" "$!"; wait', async (pid) => {
+        expect(await isRunning(pid)).toBe(true);
+        await pm.shutdown();
+        await vi.waitFor(async () => expect(await isRunning(pid)).toBe(false), { timeout: 1000 });
+      });
+    });
+
+    it('returns promptly when the group leader is gone but a grandchild holds the pipes open', async () => {
+      await withGrandchild(pm, 'sleep 60 & printf "%s\\n" "$!"; exit 0', async (pid, leader) => {
+        const leaderPid = leader.pid;
+        if (leaderPid === undefined) throw new Error('Missing leader PID');
+        await vi.waitFor(async () => expect(await isRunning(leaderPid)).toBe(false), { timeout: 2000 });
+        expect(await isRunning(pid)).toBe(true);
+
+        const started = performance.now();
+        await pm.shutdown();
+
+        expect(performance.now() - started).toBeLessThan(2000);
+        expect(await isRunning(pid)).toBe(false);
+      });
+    });
+
     it('force-kills a real child that ignores SIGTERM', async () => {
       const fixture = mkdtempSync(join(tmpdir(), 'sandpiper-term-'));
       const ready = join(fixture, 'ready');
@@ -127,6 +187,24 @@ describe('ProcessManager', () => {
         proc.kill('SIGKILL');
         rmSync(fixture, { recursive: true, force: true });
       }
+    });
+  });
+
+  it('stops a grandchild even after the leader and its pipes close', async () => {
+    const script = 'sleep 60 </dev/null >/dev/null 2>&1 & printf "%s\\n" "$!"; exit 0';
+    await withGrandchild(pm, script, async (pid, leader) => {
+      await vi.waitFor(() => {
+        expect(buffers.created.map(({ buffer }) => buffer.events)).toEqual([
+          ['finish', 'closeTempFile'],
+          ['finish', 'closeTempFile'],
+        ]);
+      });
+      expect(await isRunning(pid)).toBe(true);
+
+      const result = await stopBackgroundProcess(pm, { id: leader.id, signal: 'SIGTERM', timeoutMs: 2000 });
+
+      expect(result).toMatchObject({ found: true, wasRunning: true, exited: true, process: { running: false } });
+      expect(await isRunning(pid)).toBe(false);
     });
   });
 

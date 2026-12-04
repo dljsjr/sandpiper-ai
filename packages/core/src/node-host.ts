@@ -1,10 +1,12 @@
 import { execFile, spawn } from 'node:child_process';
 import { homedir, tmpdir } from 'node:os';
 import { promisify } from 'node:util';
+import { onExit } from 'signal-exit';
 import type { Host, RunOptions, RunResult } from './host.js';
 
 const execute = promisify(execFile);
 const MAX_TIMEOUT_MS = 2 ** 31 - 1;
+const GROUP_MONITOR_INTERVAL_MS = 250;
 
 function errorCode(error: unknown): unknown {
   return error instanceof Error && 'code' in error ? error.code : undefined;
@@ -47,6 +49,17 @@ async function run(command: string, args: readonly string[], options: RunOptions
   }
 }
 
+function signalProcess(pid: number, signal: NodeJS.Signals | 0): boolean {
+  try {
+    return process.kill(pid, signal);
+  } catch (error) {
+    const code = errorCode(error);
+    if (code === 'ESRCH') return false;
+    if (signal === 0 && code === 'EPERM') return true;
+    throw error;
+  }
+}
+
 export function createNodeHost(): Host {
   return {
     env: process.env,
@@ -60,8 +73,32 @@ export function createNodeHost(): Host {
     now: () => Date.now(),
     fetch: (input, init) => globalThis.fetch(input, init),
     run,
-    spawn(command, args, options) {
-      const child = spawn(command, [...args], { ...options, stdio: options.stdio ?? 'pipe' });
+    spawn(command, args, { processGroup, stdio = 'pipe', ...options }) {
+      const detached = processGroup === true && process.platform !== 'win32';
+      const child = spawn(command, [...args], { ...options, stdio, detached });
+      let groupId = child.pid;
+      let groupMonitor: ReturnType<typeof setInterval> | undefined;
+      function signalGroup(signal: NodeJS.Signals | 0): boolean {
+        // On macOS a dying child can wake its shell before the shell receives the group signal.
+        if (signal === 'SIGKILL' && process.platform === 'darwin') signalGroup('SIGSTOP');
+        if (groupId === undefined) return false;
+        try {
+          if (signalProcess(-groupId, signal)) return true;
+          groupId = undefined;
+          clearInterval(groupMonitor);
+          return false;
+        } catch (error) {
+          // macOS returns EPERM for a group containing only zombies. Keep probing until it is reaped.
+          if (errorCode(error) === 'EPERM') return false;
+          throw error;
+        }
+      }
+      if (detached) {
+        child.once('exit', () => {
+          // Probe groups that outlive their leaders to limit the window for process group ID reuse.
+          if (signalGroup(0)) groupMonitor = setInterval(() => signalGroup(0), GROUP_MONITOR_INTERVAL_MS).unref();
+        });
+      }
       return {
         get pid() {
           return child.pid;
@@ -72,35 +109,28 @@ export function createNodeHost(): Host {
         onSpawn: (handler) => {
           child.once('spawn', handler);
         },
+        onExit: (handler) => {
+          child.once('exit', (code, signal) => handler(code, signal ?? null));
+        },
         onClose: (handler) => {
           child.once('close', (code, signal) => handler(code, signal ?? null));
         },
         onError: (handler) => {
           child.on('error', handler);
         },
-        kill: (signal) => child.kill(signal),
+        isAlive: () =>
+          detached ? signalGroup(0) : child.pid !== undefined && child.exitCode == null && child.signalCode == null,
+        kill: (signal) => (detached ? signalGroup(signal) : child.kill(signal)),
         unref: () => {
           child.unref();
         },
       };
     },
-    isProcessAlive(pid) {
-      try {
-        process.kill(pid, 0);
-        return true;
-      } catch (error) {
-        const code = errorCode(error);
-        if (code === 'ESRCH') return false;
-        if (code === 'EPERM') return true;
-        throw error;
-      }
-    },
-    onExit(handler) {
-      process.once('exit', handler);
-      return () => {
-        process.off('exit', handler);
-      };
-    },
+    isProcessAlive: (pid) => signalProcess(pid, 0),
+    onExit: (handler) =>
+      onExit(() => {
+        handler();
+      }),
     setExitCode(code) {
       process.exitCode = code;
     },
