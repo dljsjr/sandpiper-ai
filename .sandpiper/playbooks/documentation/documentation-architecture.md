@@ -70,12 +70,7 @@ When mentioning optional capabilities that may exist in a particular agent sessi
 
 Keep `AGENTS.md` short and complete enough for always-loaded context. Put details in `.sandpiper/playbooks/` when guidance is conditional, procedural, path-specific, or long.
 
-Local playbooks live only at the project root:
-
-```text
-.sandpiper/playbooks/<layer>/index.md
-.sandpiper/playbooks/<layer>/<topic>.md
-```
+Local playbooks live only at the project root, as `.sandpiper/playbooks/<layer>/<topic>.md`. The routing table in `AGENTS.md` is their only index: give each new playbook a row there. Do not add a per-layer `index.md`; it would repeat the table and drift from it.
 
 Do not create nested `.sandpiper` playbook trees under subdirectories.
 
@@ -93,4 +88,4 @@ When a doc mixes categories, extract sections instead of moving the whole file b
 - Scratch notes, handoffs, and review reports → `.sandpiper/notes/` (ignored)
 - Historical plans, specs, and deep dives → `.sandpiper/archive/`
 
-After moving content, update links, `AGENTS.md`, playbook indexes, and relevant READMEs.
+After moving content, update links, the `AGENTS.md` routing table, and relevant READMEs.
