@@ -88,5 +88,6 @@ bun run check:biome-check --write
 2. Keep changes surgical.
 3. Update docs when behavior changes.
 4. Run the relevant checks and include them in the PR notes.
-5. When the change belongs to a task, put its key in the commits (`Refs: AGENT-123`) or the PR description. Use `Closes: AGENT-123` when the change finishes the task.
-6. If you find work that needs tracking, describe it in the PR description. A maintainer decides whether to track it.
+5. Write commit subjects as `type(scope): Capitalized summary`, for example `fix(background-process): Stop managed process groups`.
+6. When the change belongs to a task, put its key in the commits (`Refs: AGENT-123`) or the PR description. Use `Closes: AGENT-123` when the change finishes the task.
+7. If you find work that needs tracking, describe it in the PR description. A maintainer decides whether to track it.
