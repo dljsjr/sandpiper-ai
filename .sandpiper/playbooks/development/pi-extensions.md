@@ -1,6 +1,6 @@
 ---
 name: Pi Extension Development
-read_when: Pi extension, extension lifecycle, pi.events, tool registration, custom tools, TUI, registerMessageRenderer, providers, ExtensionAPI, getFlag, SDK, extensions/system
+read_when: Pi extension, extension lifecycle, pi.events, tool registration, custom tools, TUI, extension UI, registerMessageRenderer, registerEntryRenderer, providers, ExtensionAPI, getFlag, SDK, extensions/system
 ---
 
 # Pi Extension Development
@@ -15,7 +15,9 @@ Read this before changing Pi extensions, custom tools, TUI behavior, provider ad
 - Do not use dynamic imports except for optional dependencies.
 - Use host-neutral package seams where available before adding Sandpiper-specific logic.
 - Store every flag a Sandpiper extension registers with the session so `sandpiper --session <id>` restores it. Flags that apply only to `sandpiper-system-prompt` are exempt. Classify each flag in the [resource adapter test](../../../packages/cli/sandpiper_resources.test.ts).
-- For TUI work, load the `tui` skill before changing extension UI.
+- For extension UI, start from "Choose an integration point" in Pi's `docs/tui.md`. Prefer `ctx.ui` methods. For rich chat content the model should not see, use `pi.appendEntry()` with `pi.registerEntryRenderer()`. Do not reach into Pi's component tree, such as the chat container behind a widget factory's `tui`; it changes between Pi versions.
+- Send user notices through the shared reporter, not `ctx.ui.notify` directly. "Outcomes and messages" in `docs/dev/testing.md` has the rule.
+- Built-in extensions and the core modules they import are bundled into `dist/`. After changing them, run `bun run build` and restart Sandpiper; `/reload` does not replace the bundle.
 - Do not return `systemPrompt` from `before_agent_start`: on Pi 1.0 it forces that text for one run and is not recorded. Add prompt text through `systemPromptOptions.sections` or Sandpiper's prompt contribution channel. See `.sandpiper/docs/specs/sandpiper-system-prompt.md`.
 
 ## Current Extension Surfaces
@@ -33,4 +35,3 @@ Read this before changing Pi extensions, custom tools, TUI behavior, provider ad
 - Pi examples: `$PI_CODING_AGENT_PACKAGE/examples/`
 - Sandpiper extension overview: `extensions/README.md`
 - Sandpiper extension guide: `docs/dev/pi-extension-development.md`
-- TUI skill: `.sandpiper/skills/tui/SKILL.md`
