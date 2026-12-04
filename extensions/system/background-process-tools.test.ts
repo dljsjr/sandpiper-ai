@@ -19,18 +19,23 @@ const CHECK = 'check_background_process';
 const STOP = 'stop_background_process';
 const request = { id: 'dev-server', command: 'server', args: ['--dev'] };
 
-async function open(model: ReturnType<typeof createModelScript>, { exitsOnSignal = true } = {}) {
-  const box = await testSandbox();
-  const fake = createTestHost({ env: { EXPORTED_TOKEN: 'fixture' } });
-  const child = createTestChild(42);
+function scriptChild(fake: ReturnType<typeof createTestHost>, pid: number, ignoresTerm = false) {
+  const child = createTestChild(pid);
   fake.child(request.command, request.args, {
     ...child.process,
     kill(signal) {
       const accepted = child.process.kill(signal);
-      if (exitsOnSignal) queueMicrotask(() => child.close(null, signal));
+      if (signal !== 'SIGTERM' || !ignoresTerm) queueMicrotask(() => child.close(null, signal));
       return accepted;
     },
   });
+  return child;
+}
+
+async function open(model: ReturnType<typeof createModelScript>, { ignoresTerm = false } = {}) {
+  const box = await testSandbox();
+  const fake = createTestHost({ env: { EXPORTED_TOKEN: 'fixture' } });
+  const child = scriptChild(fake, 42, ignoresTerm);
   const buffers = recordingOutputBuffers();
   const proc = await testSession(box, model, {
     extensions: [createBackgroundProcessExtension({ host: fake.host, createOutputBuffer: buffers.create })],
@@ -134,7 +139,7 @@ it('reports a stop timeout as a tool failure', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   try {
     const model = createModelScript(start, { toolCall: STOP, arguments: { id: request.id } }, { text: 'done' });
-    const { proc, child } = await open(model, { exitsOnSignal: false });
+    const { proc, child } = await open(model, { ignoresTerm: true });
     const turn = proc.prompt('run');
     await vi.waitFor(() => expect(child.signals).toEqual(['SIGTERM']));
     await vi.advanceTimersByTimeAsync(5_000);
@@ -165,6 +170,59 @@ it('kills the owned child on session shutdown', async () => {
   expect(child.signals).toEqual(['SIGTERM']);
 });
 
+it('gives a TERM-ignoring child five seconds before force-killing it at shutdown', async () => {
+  const model = createModelScript(start, { text: 'done' });
+  const { proc, child } = await open(model, { ignoresTerm: true });
+  await proc.prompt('run');
+
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    let disposed = false;
+    const disposal = proc.dispose().then(() => {
+      disposed = true;
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(child.signals).toEqual(['SIGTERM']);
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(child.signals).toEqual(['SIGTERM']);
+    expect(disposed).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(child.signals).toEqual(['SIGTERM', 'SIGKILL']);
+    await disposal;
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('force-kills a child synchronously if the CLI exits during the grace period', async () => {
+  const model = createModelScript(start, { text: 'done' });
+  const { proc, fake, child } = await open(model, { ignoresTerm: true });
+  await proc.prompt('run');
+
+  const disposal = proc.dispose();
+  await vi.waitFor(() => expect(child.signals).toEqual(['SIGTERM']));
+  fake.exit();
+  expect(child.signals).toEqual(['SIGTERM', 'SIGKILL']);
+  await disposal;
+});
+
+it.each(['new', 'reload'] as const)('/%s forgets old processes and lets their IDs be reused', async (transition) => {
+  const model = createModelScript(start, { text: 'started' });
+  const { proc, fake } = await open(model);
+  scriptChild(fake, 43);
+  await proc.prompt('start');
+
+  if (transition === 'new') await proc.newSession();
+  else await proc.reload();
+  model.enqueue({ toolCall: CHECK, arguments: { id: request.id } }, start, { text: 'started again' });
+  await proc.prompt('start again');
+
+  expect(proc.toolResults().slice(-2)).toMatchObject([
+    { isError: true, result: { details: { domain: 'background-process', kind: 'not-found', id: request.id } } },
+    { isError: false, result: { details: { id: request.id, pid: 43, status: 'running' } } },
+  ]);
+});
+
 it('does not notify the print session when the child exits after disposal', async () => {
   const box = await testSandbox();
   const fake = createTestHost();
@@ -175,32 +233,39 @@ it('does not notify the print session when the child exits after disposal', asyn
   const model = createModelScript(start, { text: 'done' });
   const notices: SandpiperSystemNotification[] = [];
   let sessionManager: ExtensionContext['sessionManager'] | undefined;
-  const result = await runPrint(
-    box,
-    model,
-    {
-      extensions: [
-        {
-          name: 'background-process',
-          factory(pi) {
-            registerBackgroundProcessTools(pi, processManager, (notice) => {
-              notices.push(notice);
-              sendSystemNotification(pi, notice);
-            });
-            pi.on('session_start', (_event, ctx) => {
-              sessionManager = ctx.sessionManager;
-            });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    const printing = runPrint(
+      box,
+      model,
+      {
+        extensions: [
+          {
+            name: 'background-process',
+            factory(pi) {
+              registerBackgroundProcessTools(pi, processManager, (notice) => {
+                notices.push(notice);
+                sendSystemNotification(pi, notice);
+              });
+              pi.on('session_start', (_event, ctx) => {
+                sessionManager = ctx.sessionManager;
+              });
+            },
           },
-        },
-      ],
-      tools: [START],
-    },
-    { initialMessage: 'run' },
-  );
-  expect(result.exitCode).toBe(0);
-  expect(child.signals).toEqual(['SIGTERM']);
+        ],
+        tools: [START],
+      },
+      { initialMessage: 'run' },
+    );
+    await vi.waitFor(() => expect(child.signals).toEqual(['SIGTERM']));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(child.signals).toEqual(['SIGTERM', 'SIGKILL']);
+    expect((await printing).exitCode).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
 
-  child.close(null, 'SIGTERM');
+  child.close(null, 'SIGKILL');
   // Give the asynchronous exit handlers a turn to run.
   await new Promise<void>((resolve) => setImmediate(resolve));
 

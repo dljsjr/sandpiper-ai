@@ -40,17 +40,16 @@ export function createClockExtension(now: () => number, timeZone: string): Exten
 }
 
 export interface BackgroundProcessExtensionOptions {
-  readonly host: Pick<Host, 'spawn' | 'env'>;
+  readonly host: Pick<Host, 'spawn' | 'env' | 'onExit'>;
   readonly createOutputBuffer?: CreateProcessOutputBuffer;
 }
 
 export function createBackgroundProcessExtension(options: BackgroundProcessExtensionOptions): ExtensionFactory {
-  const processManager = new ProcessManager({
-    host: options.host,
-    createOutputBuffer: options.createOutputBuffer ?? createBackgroundProcessOutputBuffer,
-  });
-
   return (pi: ExtensionAPI) => {
+    const processManager = new ProcessManager({
+      host: options.host,
+      createOutputBuffer: options.createOutputBuffer ?? createBackgroundProcessOutputBuffer,
+    });
     registerBackgroundProcessTools(pi, processManager, (notification) => sendSystemNotification(pi, notification));
   };
 }

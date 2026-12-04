@@ -90,17 +90,7 @@ export async function stopBackgroundProcess(
   if (process === undefined) {
     return { found: false, id: request.id };
   }
-  if (!process.running) {
-    return { found: true, wasRunning: false, exited: true, process: process.info };
-  }
-
-  const exited = new Promise<boolean>((resolve) => {
-    const timer = setTimeout(() => resolve(false), request.timeoutMs);
-    process.onExit(() => {
-      clearTimeout(timer);
-      resolve(true);
-    });
-  });
-  process.kill(request.signal);
-  return { found: true, wasRunning: true, exited: await exited, process: process.info };
+  const wasRunning = process.running;
+  const exited = await process.stop(request.signal, request.timeoutMs);
+  return { found: true, wasRunning, exited, process: process.info };
 }

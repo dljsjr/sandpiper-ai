@@ -45,9 +45,7 @@ describe('background process capability operations', () => {
     });
   });
 
-  afterEach(() => {
-    processManager.killAll();
-  });
+  afterEach(() => processManager.shutdown());
 
   it('starts a background process through the package-owned operation', () => {
     const result = startBackgroundProcess(processManager, {
@@ -155,13 +153,24 @@ setInterval(() => {}, 1000);`,
     });
 
     it('reports a process that is still running when the wait ends', async () => {
-      const started = processManager.spawn({ id: 'stubborn', command: 'sh', args: ['-c', 'trap "" TERM; sleep 30'] });
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      const started = processManager.spawn({
+        id: 'stubborn',
+        command: 'sh',
+        args: ['-c', 'trap "" TERM; exec sleep 30'],
+      });
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 100));
 
-      const result = await stopBackgroundProcess(processManager, { id: 'stubborn', signal: 'SIGTERM', timeoutMs: 200 });
-
-      expect(result).toMatchObject({ found: true, wasRunning: true, exited: false });
-      expect(started.running).toBe(true);
+        const result = await stopBackgroundProcess(processManager, {
+          id: 'stubborn',
+          signal: 'SIGTERM',
+          timeoutMs: 200,
+        });
+        expect(result).toMatchObject({ found: true, wasRunning: true, exited: false });
+        expect(started.running).toBe(true);
+      } finally {
+        started.kill('SIGKILL');
+      }
     });
 
     it('reports an already exited process without signalling it', async () => {

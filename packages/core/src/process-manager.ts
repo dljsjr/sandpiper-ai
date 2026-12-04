@@ -2,14 +2,15 @@
  * Background process manager.
  *
  * Manages long-lived child processes with lifecycle control, output buffering,
- * and exit tracking. Framework-independent — no pi/sandpiper imports: the caller
- * supplies the output buffers.
+ * and exit tracking. Callers supply the host operations and output buffers.
  *
  * Consumers register callbacks for exit events and can read
  * buffered output on demand.
  */
 
 import type { Host, SpawnedProcess } from './host.js';
+
+export const PROCESS_STOP_GRACE_MS = 5_000;
 
 // ─── Types ──────────────────────────────────────────────────────
 
@@ -52,7 +53,7 @@ export interface ProcessOutputBuffer {
 export type CreateProcessOutputBuffer = (processId: string, stream: ProcessOutputStream) => ProcessOutputBuffer;
 
 export interface ProcessManagerOptions {
-  readonly host: Pick<Host, 'spawn' | 'env'>;
+  readonly host: Pick<Host, 'spawn' | 'env' | 'onExit'>;
   readonly createOutputBuffer: CreateProcessOutputBuffer;
 }
 
@@ -151,6 +152,24 @@ export class ManagedProcess {
     }
   }
 
+  /** Send a signal and wait up to the timeout for the process to exit. */
+  async stop(signal: NodeJS.Signals, timeoutMs: number): Promise<boolean> {
+    if (!this.running) return true;
+
+    const exited = new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => {
+        unsubscribe();
+        resolve(false);
+      }, timeoutMs);
+      const unsubscribe = this.onExit(() => {
+        clearTimeout(timer);
+        resolve(true);
+      });
+    });
+    this.kill(signal);
+    return exited;
+  }
+
   /**
    * Start the process. Called by ProcessManager — not intended for direct use.
    * @internal
@@ -227,7 +246,8 @@ function readOutput(buffer: ProcessOutputBuffer, options?: ReadOutputOptions): P
 // ─── ProcessManager ─────────────────────────────────────────────
 
 export class ProcessManager {
-  private processes = new Map<string, ManagedProcess>();
+  private readonly processes = new Map<string, ManagedProcess>();
+  private removeExitHook?: () => void;
 
   constructor(private readonly options: ProcessManagerOptions) {}
 
@@ -245,6 +265,10 @@ export class ProcessManager {
     const managed = new ManagedProcess(options.id, this.options.createOutputBuffer);
     managed._start(this.options.host, options);
     this.processes.set(options.id, managed);
+    // Pi can force process exit before its asynchronous shutdown completes.
+    this.removeExitHook ??= this.options.host.onExit(() => {
+      for (const proc of this.processes.values()) proc.kill('SIGKILL');
+    });
     return managed;
   }
 
@@ -253,10 +277,14 @@ export class ProcessManager {
     return this.processes.get(id);
   }
 
-  /** Kill all managed processes. */
-  killAll(signal?: NodeJS.Signals): void {
-    for (const proc of this.processes.values()) {
-      proc.kill(signal);
-    }
+  /** Stop all managed children in parallel, then force-kill any that did not exit. */
+  async shutdown(): Promise<void> {
+    await Promise.all(
+      Array.from(this.processes.values(), async (proc) => {
+        if (!(await proc.stop('SIGTERM', PROCESS_STOP_GRACE_MS))) proc.kill('SIGKILL');
+      }),
+    );
+    this.removeExitHook?.();
+    this.removeExitHook = undefined;
   }
 }

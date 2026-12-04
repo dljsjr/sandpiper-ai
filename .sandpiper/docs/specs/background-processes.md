@@ -65,7 +65,8 @@ Both tools carry a guideline that tells the model not to poll in a loop and to w
 
 ## Lifecycle
 
-- On `session_shutdown`, the extension unsubscribes its exit notifications, then sends `SIGTERM` to each running process. A child can finish closing after Pi disposes the session. The extension does not notify the ended session or restore its processes on resume.
+- On `session_shutdown`, the extension removes its exit notifications before the manager stops the children. The manager sends `SIGTERM` to all running children in parallel. After the same 5-second wait as the stop tool, it sends `SIGKILL` to any children that did not exit. It does not wait for their output to finish closing after that signal.
+- Pi can force the CLI to exit before shutdown completes. For example, Pi 1.8 allows 5 seconds for cleanup if the terminal goes away. A synchronous CLI exit hook sends `SIGKILL` to any remaining children in that case.
 - `stop_background_process` stops one process. Code can call `ManagedProcess.kill()` or `stopBackgroundProcess()` in `background-process-capability.ts`.
 
 ## Output buffers
@@ -80,17 +81,18 @@ Each stream has its own Pi `OutputAccumulator`, the buffer behind Pi's `bash` to
 
 ## `ProcessManager`
 
-`packages/core/src/process-manager.ts` imports nothing from Pi or Sandpiper. `new ProcessManager({ createOutputBuffer })` takes a factory that makes one buffer per process and stream; the system extension passes `createBackgroundProcessOutputBuffer` from `background-process-tools.ts`, which returns Pi's `OutputAccumulator`.
+`packages/core/src/process-manager.ts` is independent of Pi. `new ProcessManager({ host, createOutputBuffer })` takes a Host for process operations and a factory that makes one buffer per process and stream. The system extension passes `createBackgroundProcessOutputBuffer` from `background-process-tools.ts`, which returns Pi's `OutputAccumulator`.
 
 | Member                                                                  | Meaning                                                                                                                                |
 | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `ProcessManager.spawn({ id, command, args, cwd })`                      | Starts a process and returns its `ManagedProcess`. Throws if `id` is running                                                           |
 | `ProcessManager.get(id)`                                                | The `ManagedProcess` for `id`, running or exited                                                                                       |
-| `ProcessManager.killAll(signal?)`                                       | Sends `signal`, default `SIGTERM`, to every running process                                                                            |
+| `ProcessManager.shutdown()`                                             | Stops all children in parallel, with a `SIGKILL` after the stop grace period if needed                                                 |
 | `ManagedProcess.id`, `pid`, `running`, `exitCode`, `exitSignal`, `info` | State. `info` is a plain `ProcessInfo` snapshot                                                                                        |
 | `ManagedProcess.onExit(handler)`                                        | Calls `handler(code, signal)` when the process closes or fails to start. Returns a function that removes the handler.                  |
 | `ManagedProcess.readStdout(options?)`, `readStderr(options?)`           | `Promise<ProcessOutput>`. `tail` keeps the last N lines of `text`; `clear` swaps in a fresh buffer and waits for the old file to close |
 | `ManagedProcess.kill(signal?)`                                          | Sends `signal`, default `SIGTERM`, if the process is running                                                                           |
+| `ManagedProcess.stop(signal, timeoutMs)`                                | Signals a running child and reports whether it exited before the wait ended                                                            |
 
 `ProcessOutput` contains `text`, `totalLines`, `totalBytes`, `truncated`, and optional `fullOutputFile`. The file result is `{ kind: "saved", path }` or `{ kind: "failed", error }`. For a live read without `clear`, a saved path is provisional until the file closes.
 
@@ -103,8 +105,10 @@ Each stream has its own Pi `OutputAccumulator`, the buffer behind Pi's `bash` to
 | No restart  | A process that exits stays exited; start the same `id` again. Not planned: AGENT-46 was closed in the 2026-11-19 triage                          |
 | No terminal | Pipes, not a PTY. Programs that check for a terminal can behave differently. Not planned: AGENT-65 was closed in the 2026-11-19 triage           |
 | One reader  | `clear_buffer` empties the buffer for every later reader. AGENT-47 dropped a broadcast design when its second consumer, Shell Relay, was removed |
+| Child only  | Signals go to the directly managed child, not to processes that it starts. Descendants can survive shutdown and keep inherited pipes open.       |
 
 ## Design notes
 
+- Each session, including a `/reload` of the same session, gets its own manager. Process IDs and buffers belong to the session that started them. A new manager makes old processes invisible even if their output is still closing. Process IDs can be reused immediately in the next session.
 - The exit notification uses a system notification with `triggerTurn` instead of the original design's `context` injection. A `context` injection waits for the next model call, so an idle agent would not learn of the exit until the user spoke again.
 - Both tools stay `direct` rather than `deferred`: Pi lists a tool's guidelines only while the tool is declared, and the guideline to prefer `start_background_process` over `&` or `nohup` steers ordinary coding work.

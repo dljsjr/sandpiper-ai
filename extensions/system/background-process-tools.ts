@@ -11,12 +11,13 @@ import {
   startBackgroundProcess,
   stopBackgroundProcess,
 } from '../../packages/core/src/background-process-capability.js';
-import type {
-  CreateProcessOutputBuffer,
-  ManagedProcess,
-  ProcessInfo,
-  ProcessManager,
-  ProcessOutput,
+import {
+  type CreateProcessOutputBuffer,
+  type ManagedProcess,
+  PROCESS_STOP_GRACE_MS,
+  type ProcessInfo,
+  type ProcessManager,
+  type ProcessOutput,
 } from '../../packages/core/src/process-manager.js';
 import {
   type SandpiperSystemNotification,
@@ -48,7 +49,6 @@ export const createBackgroundProcessOutputBuffer: CreateProcessOutputBuffer = (p
     tempFilePrefix: `sandpiper-bg-${processId.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 40)}-${stream}`,
   });
 
-const STOP_WAIT_MS = 5_000;
 const STOP_SIGNALS = ['SIGTERM', 'SIGINT', 'SIGKILL'] as const;
 
 function describeExit(process: ProcessInfo): string {
@@ -95,7 +95,7 @@ export function registerBackgroundProcessTools(
     // A child can close after Pi invalidates this extension API.
     for (const unsubscribe of exitNotifications) unsubscribe();
     exitNotifications.clear();
-    processManager.killAll();
+    return processManager.shutdown();
   });
 
   pi.registerTool({
@@ -242,7 +242,7 @@ export function registerBackgroundProcessTools(
     label: 'Stop Background Process',
     exposure: 'deferred',
     description:
-      `Stop a background process started with start_background_process. Sends SIGTERM unless told otherwise and waits up to ${STOP_WAIT_MS / 1000} seconds for the process to exit. ` +
+      `Stop a background process started with start_background_process. Sends SIGTERM unless told otherwise and waits up to ${PROCESS_STOP_GRACE_MS / 1000} seconds for the process to exit. ` +
       'The result reports the exit, and no exit notification follows. ' +
       'If the process is still running after the wait, call again with signal SIGKILL.',
     promptSnippet: 'Stop a background process started with start_background_process',
@@ -258,7 +258,11 @@ export function registerBackgroundProcessTools(
       const signal = STOP_SIGNALS.find((name) => name === params.signal) ?? 'SIGTERM';
       const managed = processManager.get(params.id);
       if (managed?.running) stopRequested.add(managed);
-      const result = await stopBackgroundProcess(processManager, { id: params.id, signal, timeoutMs: STOP_WAIT_MS });
+      const result = await stopBackgroundProcess(processManager, {
+        id: params.id,
+        signal,
+        timeoutMs: PROCESS_STOP_GRACE_MS,
+      });
 
       if (!result.found) return notFound(result.id);
       if (!result.exited) {
@@ -268,7 +272,7 @@ export function registerBackgroundProcessTools(
           level: 'error',
           id: params.id,
           signal,
-          timeoutMs: STOP_WAIT_MS,
+          timeoutMs: PROCESS_STOP_GRACE_MS,
         });
       }
 

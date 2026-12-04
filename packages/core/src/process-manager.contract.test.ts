@@ -1,4 +1,6 @@
-import { constants } from 'node:os';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { constants, tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createNodeHost } from './node-host.js';
 import { ManagedProcess, ProcessManager, type ProcessOutputBuffer } from './process-manager.js';
@@ -40,9 +42,7 @@ describe('ProcessManager', () => {
     pm = new ProcessManager({ host: createNodeHost(), createOutputBuffer: buffers.create });
   });
 
-  afterEach(() => {
-    pm.killAll();
-  });
+  afterEach(() => pm.shutdown());
 
   // ─── spawn ──────────────────────────────────────────────────────
 
@@ -94,18 +94,39 @@ describe('ProcessManager', () => {
     });
   });
 
-  describe('killAll', () => {
+  // ─── shutdown ──────────────────────────────────────────────────
+
+  describe('shutdown', () => {
     it('should kill all running processes', async () => {
       const a = pm.spawn({ id: 'a', command: 'sleep', args: ['60'] });
       const b = pm.spawn({ id: 'b', command: 'sleep', args: ['60'] });
-      pm.killAll();
-      await waitFor(
-        () => {
-          expect(a.running).toBe(false);
-          expect(b.running).toBe(false);
-        },
-        { timeout: 2000 },
-      );
+      await pm.shutdown();
+      expect(a.running).toBe(false);
+      expect(b.running).toBe(false);
+    });
+
+    it('force-kills a real child that ignores SIGTERM', async () => {
+      const fixture = mkdtempSync(join(tmpdir(), 'sandpiper-term-'));
+      const ready = join(fixture, 'ready');
+      const proc = pm.spawn({
+        id: 'stubborn',
+        command: 'sh',
+        args: ['-c', 'trap "" TERM; : > "$1"; exec sleep 30', 'sh', ready],
+      });
+      try {
+        const pid = proc.pid;
+        if (pid === undefined) throw new Error('Missing child PID');
+        await waitFor(() => expect(existsSync(ready)).toBe(true), { timeout: 2000 });
+
+        await pm.shutdown();
+
+        await waitFor(() => expect(proc.running).toBe(false), { timeout: 2000 });
+        expect(proc.exitSignal).toBe('SIGKILL');
+        expect(createNodeHost().isProcessAlive(pid)).toBe(false);
+      } finally {
+        proc.kill('SIGKILL');
+        rmSync(fixture, { recursive: true, force: true });
+      }
     });
   });
 
