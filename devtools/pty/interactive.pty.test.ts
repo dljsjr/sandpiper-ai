@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Terminal } from '@xterm/headless';
@@ -44,6 +44,16 @@ it.for(['Node', 'Bun'])('runs the fullscreen CLI under %s', async (runtime, { si
   writeFileSync(join(box.agentDir, 'settings.json'), JSON.stringify({ quietStartup: 'header' }));
   const sessionDir = join(box.root, 'sessions');
   mkdirSync(sessionDir);
+  const runtimeProbe = join(box.root, 'runtime-probe.mjs');
+  const runtimeRecord = join(box.root, 'runtime.json');
+  writeFileSync(
+    runtimeProbe,
+    `import { writeFileSync } from 'node:fs';
+export default (pi) => pi.on('session_start', () => {
+  writeFileSync(${JSON.stringify(runtimeRecord)}, JSON.stringify(process.versions.bun === undefined ? 'Node' : 'Bun'));
+});
+`,
+  );
 
   let readClosed = false;
   const child = spawn(
@@ -54,6 +64,8 @@ it.for(['Node', 'Bun'])('runs the fullscreen CLI under %s', async (runtime, { si
       '--session-dir',
       sessionDir,
       ...mockProviderArgs(),
+      '-e',
+      runtimeProbe,
     ],
     {
       cwd: box.cwd,
@@ -137,6 +149,7 @@ it.for(['Node', 'Bun'])('runs the fullscreen CLI under %s', async (runtime, { si
 
   pty.write('First session prompt\r');
   await expect.poll(text, poll).toContain(freshReply);
+  expect(JSON.parse(readFileSync(runtimeRecord, 'utf8'))).toBe(runtime);
   expect(text()).toContain('First session prompt');
   pty.write('/new\r');
   await expect
