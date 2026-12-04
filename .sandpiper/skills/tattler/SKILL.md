@@ -62,7 +62,7 @@ Cover the cases your change can affect, in tests or by hand:
 - A session that exits without `session_shutdown` leaves no socket, and session start sweeps old dead sockets and identity files.
 - Startup never leaves a half-alive session: a listening socket without its identity file or registered tools.
 
-For a check by hand, start two live sessions. Call `list_peers`, then `send_peer_message`; the tool reports the message as delivered only after the peer's ACK. Confirm the receiving model gets the message. Send raw newline-delimited frames to the socket only when you need to test framing, identity files, or socket paths apart from the tools.
+For a check by hand, start two live sessions in an isolated environment: their own home, agent directory, and short runtime directory, so they neither touch real configuration nor appear as peers to real sessions. `devtools/e2e/README.md` describes how its harness builds that environment, including the mock provider for model turns. Call `list_peers`, then `send_peer_message`; the tool reports the message as delivered only after the peer's ACK. Confirm the receiving model gets the message. Send raw newline-delimited frames to the socket only when you need to test framing, identity files, or socket paths apart from the tools.
 
 ## Verification
 
