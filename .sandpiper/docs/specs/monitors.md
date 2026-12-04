@@ -83,7 +83,8 @@ Monitor scripts do not get the session's agent tools, unlike `codemode`. Those t
 
 1. **Load.** Run the script with no event. The handlers it registers must match the trigger: `every` needs `tick`.
 2. **Test runs.** Run each handler through `sandbox.start()`, which lets Sandpiper answer every call itself with a fixed clock and seed. Feed it success, non-zero exit, timeout, and malformed output. Each handler must return a valid result or throw within its limits. If an unchanged input notifies twice in a row, warn.
-3. **One real run.** The proposed activation check runs the handler once for real and returns its result to the agent. Its timing for delayed and event-driven scripts still needs a decision: at registration, `exec` or `http` could perform an action before the scheduled time, or before the first real event. See AGENT-365.
+
+Registration never calls a live I/O function on behalf of a script. The first timer tick or real source event starts the first live run. A delayed command does not execute once during registration and again at its scheduled time.
 
 Test runs can expose crashes, malformed results, infinite loops, and repeated notifications for the inputs they exercise. A live run can also expose mistakes in a real command or response, but it cannot prove the script will behave correctly on future inputs.
 
