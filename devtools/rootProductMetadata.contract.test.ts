@@ -59,6 +59,7 @@ describe('root Sandpiper product', () => {
     expect(product.dependencies).toEqual({
       '@1password/sdk': '0.6.0',
       '@earendil-works/pi-ai': '1.8.0',
+      '@earendil-works/pi-codemode': '1.8.0',
       '@earendil-works/pi-coding-agent': '1.8.0',
       '@earendil-works/pi-mcp': '1.8.0',
       '@earendil-works/pi-tui': '1.8.0',

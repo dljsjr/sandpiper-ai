@@ -52,6 +52,7 @@
   "dependencies": {
     "@1password/sdk": "0.6.0",
     "@earendil-works/pi-ai": "1.8.0",
+    "@earendil-works/pi-codemode": "1.8.0",
     "@earendil-works/pi-coding-agent": "1.8.0",
     "@earendil-works/pi-mcp": "1.8.0",
     "@earendil-works/pi-tui": "1.8.0",
@@ -60,6 +61,7 @@
   "bundledDependencies": [
     "@1password/sdk",
     "@earendil-works/pi-ai",
+    "@earendil-works/pi-codemode",
     "@earendil-works/pi-coding-agent",
     "@earendil-works/pi-mcp",
     "@earendil-works/pi-tui",
