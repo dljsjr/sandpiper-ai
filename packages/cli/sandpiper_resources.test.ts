@@ -43,6 +43,7 @@ it.each([true, false])('loads neutral tools with their intended exposure (diagno
     'web_search',
     'tattler_receive',
     'stop_background_process',
+    'start_monitor',
     'list_monitors',
     'stop_monitor',
   ])
@@ -51,7 +52,6 @@ it.each([true, false])('loads neutral tools with their intended exposure (diagno
     expect(definition(name)).toBeDefined();
     expect(definition(name)?.exposure).not.toBe('deferred');
   }
-  expect(definition('start_monitor')).toBeUndefined();
   expect(definition('send_chorus_reply')).toBeUndefined();
   expect(proc.session.extensionRunner.getCommand('chorus')).toBeUndefined();
   expect(proc.session.extensionRunner.getFlags().has('identity')).toBe(false);
@@ -72,6 +72,7 @@ it('offers set_reminder directly and loads management tools through tool_search'
 
   const [initial, loaded] = model.requests;
   expect(initial?.toolNames).toContain('set_reminder');
+  expect(initial?.toolNames).not.toContain('start_monitor');
   expect(initial?.toolNames).not.toContain('list_monitors');
   expect(initial?.toolNames).not.toContain('stop_monitor');
   expect(loaded?.toolNames).toContain('list_monitors');

@@ -8,6 +8,7 @@ import {
   type ModelScript,
   type ProcessOptions,
 } from '../../devtools/testing/session-harness.js';
+import { createTestHost } from '../../devtools/testing/test-host.js';
 import { testSandbox, testSession } from '../../devtools/testing/test-session.js';
 import { SANDPIPER_SYSTEM_NOTIFICATION_CUSTOM_TYPE } from '../../packages/core/src/system-notification.js';
 import { createMonitorExtension } from './extension-factories.js';
@@ -29,7 +30,10 @@ async function open(model: ModelScript, options: ProcessOptions = {}) {
   return testSession(box, model, {
     tools: ['set_reminder', 'list_monitors', 'stop_monitor'],
     ...options,
-    extensions: [createMonitorExtension(() => Date.now()), ...(options.extensions ?? [])],
+    extensions: [
+      createMonitorExtension({ ...createTestHost({ cwd: box.cwd }).host, now: () => Date.now() }),
+      ...(options.extensions ?? []),
+    ],
   });
 }
 

@@ -57,7 +57,7 @@ export function createBackgroundProcessExtension(options: BackgroundProcessExten
   };
 }
 
-export function createMonitorExtension(now: () => number): ExtensionFactory {
+export function createMonitorExtension(host: Host): ExtensionFactory {
   return (pi: ExtensionAPI) => {
     let isIdle = () => false;
     const notifications = createMonitorNotifications(
@@ -67,7 +67,13 @@ export function createMonitorExtension(now: () => number): ExtensionFactory {
     let scheduler: MonitorScheduler | undefined;
     registerMonitorTools(pi, {
       // The prompt diagnostic loads the schemas without running the scheduler.
-      scheduler: () => (scheduler ??= new MonitorScheduler({ now, notify: notifications.send })),
+      host,
+      scheduler: () =>
+        (scheduler ??= new MonitorScheduler({
+          now: () => host.now(),
+          notify: notifications.send,
+          onActivate: notifications.discard,
+        })),
       discard: notifications.discard,
     });
     pi.on('session_start', (_event, ctx) => {

@@ -2,9 +2,10 @@ import { execFileSync } from 'node:child_process';
 import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { ToolResultMessage } from '@earendil-works/pi-ai';
 import { expect, it, onTestFinished } from 'vitest';
 import { createIsolatedEnvironment, mockProviderArgs, OFFLINE_SESSION_ARGS } from './e2e/harness.js';
-import { encodeMockScript, MOCK_SCRIPT_ENV_VAR } from './e2e/mock-provider.js';
+import { encodeMockScript, MOCK_RECORD_ENV_VAR, MOCK_SCRIPT_ENV_VAR } from './e2e/mock-provider.js';
 import { runCli } from './e2e/run-cli.js';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
@@ -39,8 +40,22 @@ interface Diagnostic {
 
 it('installs offline and runs both shipped commands from a read-only installation under Node and Bun', () => {
   const reply = 'Reply from the packed CLI.';
+  const marker = 'Packed monitor handler ran with simulated I/O';
   const box = createIsolatedEnvironment({
-    [MOCK_SCRIPT_ENV_VAR]: encodeMockScript([{ type: 'text', text: reply }]),
+    [MOCK_SCRIPT_ENV_VAR]: encodeMockScript([
+      { type: 'toolCall', toolName: 'tool_search', arguments: { query: 'start_monitor' } },
+      {
+        type: 'toolCall',
+        toolName: 'start_monitor',
+        arguments: {
+          id: 'packed-monitor',
+          after: '10m',
+          deadline: '11m',
+          code: `on('tick', async () => { await read('fake-file'); throw new Error(${JSON.stringify(marker)}); });`,
+        },
+      },
+      { type: 'text', text: reply },
+    ]),
   });
   onTestFinished(box.cleanup);
   const product = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as ProductManifest;
@@ -71,8 +86,10 @@ it('installs offline and runs both shipped commands from a read-only installatio
       'package/CONTRIBUTING.md',
       'package/docs/README.md',
       'package/node_modules/@1password/sdk-core/nodejs/core_bg.wasm',
+      'package/node_modules/@earendil-works/pi-codemode/dist/runtime/worker.js',
       'package/node_modules/@earendil-works/pi-mcp/package.json',
       'package/node_modules/@earendil-works/pi-coding-agent/dist/core/export-html/template.html',
+      'package/node_modules/quickjs-wasi/quickjs.wasm',
     ]),
   );
   expect(
@@ -121,9 +138,11 @@ export default (pi) => pi.on('session_start', () => {
   }
 
   for (const runtime of ['node', 'bun'] as const) {
+    const recordPath = join(box.root, `model-${runtime}.jsonl`);
+    const cliEnvironment = { ...box, env: { ...box.env, [MOCK_RECORD_ENV_VAR]: recordPath } };
     function run(name: string, ...args: string[]) {
       const [command, ...argv] = runtime === 'node' ? [bin(name), ...args] : [bun, bin(name), ...args];
-      const result = runCli(box, command, argv);
+      const result = runCli(cliEnvironment, command, argv);
       expect(result.status, `${runtime}, ${name}: ${result.stderr}`).toBe(0);
       return result.stdout.trimEnd();
     }
@@ -132,6 +151,19 @@ export default (pi) => pi.on('session_start', () => {
     expect(run('sandpiper', ...OFFLINE_SESSION_ARGS, ...mockProviderArgs(mock), '-e', probe, '-p', 'Reply.')).toBe(
       reply,
     );
+    const modelRequests = readFileSync(recordPath, 'utf8').trimEnd().split('\n');
+    const finalRequest = JSON.parse(modelRequests.at(-1) ?? '{}') as { messages?: readonly ToolResultMessage[] };
+    expect(
+      finalRequest.messages?.find(({ role, toolName }) => role === 'toolResult' && toolName === 'start_monitor'),
+    ).toMatchObject({
+      isError: false,
+      details: {
+        domain: 'monitor',
+        kind: 'registered',
+        monitor: { id: 'packed-monitor' },
+        warnings: expect.arrayContaining([`Preflight (success): ${marker}`]),
+      },
+    });
     expect(JSON.parse(readFileSync(runtimePath, 'utf8'))).toEqual(runtime === 'node' ? null : expect.any(String));
     const diagnostic = JSON.parse(run('sandpiper-system-prompt', '--json', '--approve')) as Diagnostic;
     const templates = join(installed, 'packages', 'core', 'system-prompt');

@@ -63,7 +63,14 @@ describe('MonitorScheduler', () => {
     vi.advanceTimersByTime(1);
 
     expect(notices).toEqual([
-      { id: 'tea', kind: 'reminder', atMs: startMs + 5_000, scheduledAtMs: startMs + 5_000, message: 'Tea' },
+      {
+        id: 'tea',
+        kind: 'reminder',
+        atMs: startMs + 5_000,
+        scheduledAtMs: startMs + 5_000,
+        message: 'Tea',
+        terminal: true,
+      },
     ]);
     expect(scheduler.listMonitors('tea')).toMatchObject({
       status: 'completed',

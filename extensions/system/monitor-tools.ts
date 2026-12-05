@@ -1,5 +1,7 @@
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
+import type { Host } from '../../packages/core/src/host.js';
+import { createMonitorIO } from '../../packages/core/src/monitor-io.js';
 import {
   MAX_MONITOR_ID_LENGTH,
   MAX_MONITOR_MESSAGE_LENGTH,
@@ -8,9 +10,16 @@ import {
   MonitorInputError,
   type MonitorScheduler,
 } from '../../packages/core/src/monitor-scheduler.js';
+import { createMonitorSourceOpener } from '../../packages/core/src/monitor-source.js';
+import {
+  createMonitorProgram,
+  MAX_MONITOR_CODE_LENGTH,
+  MONITOR_SCRIPT_API,
+} from '../../packages/core/src/monitor-vm.js';
 import { type MonitorToolOutcome, renderMonitorToolOutcome } from './monitor-outcome.js';
 
 interface MonitorTools {
+  readonly host: Host;
   readonly scheduler: () => MonitorScheduler;
   readonly discard: (id: string) => void;
 }
@@ -18,11 +27,15 @@ interface MonitorTools {
 const idSchema = Type.String({ minLength: 1, maxLength: MAX_MONITOR_ID_LENGTH });
 const timeOptions = { minLength: 1, maxLength: MAX_MONITOR_TIME_LENGTH };
 
-function monitorToolResult(signal: AbortSignal | undefined, id: string | undefined, run: () => MonitorToolOutcome) {
+async function monitorToolResult(
+  signal: AbortSignal | undefined,
+  id: string | undefined,
+  run: () => MonitorToolOutcome | Promise<MonitorToolOutcome>,
+) {
   signal?.throwIfAborted();
   let outcome: MonitorToolOutcome;
   try {
-    outcome = run();
+    outcome = await run();
   } catch (error) {
     if (!(error instanceof MonitorInputError)) throw error;
     const boundedId = id !== undefined && id.length <= MAX_MONITOR_ID_LENGTH && id.trim() ? id : undefined;
@@ -36,11 +49,55 @@ function monitorToolResult(signal: AbortSignal | undefined, id: string | undefin
   return {
     content: [{ type: 'text' as const, text: renderMonitorToolOutcome(outcome) }],
     details: outcome,
-    isError: outcome.kind === 'invalid' || outcome.kind === 'not-found' || outcome.kind === 'not-active',
+    isError:
+      outcome.kind === 'invalid' ||
+      outcome.kind === 'not-found' ||
+      outcome.kind === 'not-active' ||
+      outcome.kind === 'stop-failed',
   };
 }
 
-export function registerMonitorTools(pi: ExtensionAPI, { scheduler, discard }: MonitorTools): void {
+const timerFields = {
+  after: Type.Optional(Type.String({ ...timeOptions, description: 'Delay before the first and only run' })),
+  at: Type.Optional(Type.String({ ...timeOptions, description: 'Absolute ISO timestamp with a time zone' })),
+  every: Type.Optional(
+    Type.String({ ...timeOptions, description: `Repeat interval of at least ${MIN_MONITOR_INTERVAL_MS}ms` }),
+  ),
+  deadline: Type.String({ ...timeOptions, description: 'Duration limit, such as 30m. Units: ms, s, m, h, d.' }),
+};
+
+const sourceSchema = Type.Union([
+  Type.Object({ type: Type.Literal('file'), path: Type.String({ minLength: 1 }) }, { additionalProperties: false }),
+  Type.Object(
+    {
+      type: Type.Literal('process'),
+      command: Type.String({ minLength: 1 }),
+      args: Type.Optional(Type.Array(Type.String())),
+    },
+    { additionalProperties: false },
+  ),
+  Type.Object(
+    {
+      type: Type.Literal('sse'),
+      url: Type.String({ minLength: 1 }),
+      headers: Type.Optional(
+        Type.Record(
+          Type.String(),
+          Type.Union([
+            Type.String(),
+            Type.Object(
+              { env: Type.String({ minLength: 1 }), prefix: Type.Optional(Type.String()) },
+              { additionalProperties: false },
+            ),
+          ]),
+        ),
+      ),
+    },
+    { additionalProperties: false },
+  ),
+]);
+
+export function registerMonitorTools(pi: ExtensionAPI, { host, scheduler, discard }: MonitorTools): void {
   pi.registerTool({
     name: 'set_reminder',
     label: 'Set Reminder',
@@ -51,18 +108,7 @@ export function registerMonitorTools(pi: ExtensionAPI, { scheduler, discard }: M
     parameters: Type.Object(
       {
         id: idSchema,
-        after: Type.Optional(Type.String({ ...timeOptions, description: 'Delay before one reminder' })),
-        at: Type.Optional(Type.String({ ...timeOptions, description: 'Absolute ISO timestamp with a time zone' })),
-        every: Type.Optional(
-          Type.String({
-            ...timeOptions,
-            description: `Interval between repeating reminders, at least ${MIN_MONITOR_INTERVAL_MS}ms`,
-          }),
-        ),
-        deadline: Type.String({
-          ...timeOptions,
-          description: 'Duration from now to expiry; must not be earlier than the first reminder',
-        }),
+        ...timerFields,
         message: Type.Optional(Type.String({ maxLength: MAX_MONITOR_MESSAGE_LENGTH })),
       },
       { additionalProperties: false },
@@ -70,8 +116,42 @@ export function registerMonitorTools(pi: ExtensionAPI, { scheduler, discard }: M
     async execute(_toolCallId, input, signal) {
       return monitorToolResult(signal, input.id, () => {
         const monitor = scheduler().setReminder(input);
-        discard(monitor.id);
         return { domain: 'monitor', kind: 'registered', monitor };
+      });
+    },
+  });
+
+  pi.registerTool({
+    name: 'start_monitor',
+    label: 'Start Monitor',
+    exposure: 'deferred',
+    promptSnippet:
+      'Run an inline, bounded JavaScript handler when a timer fires or a process, file, or SSE stream emits events',
+    description:
+      'Start a monitor in this session with exactly one trigger: after, at, every, or source. ' +
+      'Supply JavaScript inline, not a shell command or a file. Registration tests the handler with simulated I/O only. ' +
+      'Each trigger gets a fresh QuickJS VM; only handler state persists. No agent tools, Node APIs, or ambient timers. ' +
+      'Use set_reminder instead for a timer that needs no script. Inspect with list_monitors or cancel with stop_monitor.\n\n' +
+      MONITOR_SCRIPT_API,
+    parameters: Type.Object(
+      {
+        id: idSchema,
+        ...timerFields,
+        source: Type.Optional(sourceSchema),
+        code: Type.String({ minLength: 1, maxLength: MAX_MONITOR_CODE_LENGTH }),
+      },
+      { additionalProperties: false },
+    ),
+    async execute(_toolCallId, { code, ...input }, signal, _onUpdate, ctx) {
+      return monitorToolResult(signal, input.id, async () => {
+        const program = createMonitorProgram(code, createMonitorIO(host, ctx.cwd));
+        const { monitor, warnings } = await scheduler().startMonitor(
+          input,
+          program,
+          createMonitorSourceOpener(host, ctx.cwd),
+          signal,
+        );
+        return { domain: 'monitor', kind: 'registered', monitor, warnings };
       });
     },
   });
@@ -80,8 +160,8 @@ export function registerMonitorTools(pi: ExtensionAPI, { scheduler, discard }: M
     name: 'list_monitors',
     label: 'List Monitors',
     description:
-      'List active and recently finished reminders, or pass an ID to see one reminder and its recent events.',
-    promptSnippet: 'List reminders or inspect a reminder by ID',
+      'List active and recently finished reminders and scripted monitors. Pass an ID for its results and recent events.',
+    promptSnippet: 'List reminders and monitors or inspect recent runs by ID',
     exposure: 'deferred',
     parameters: Type.Object({ id: Type.Optional(idSchema) }, { additionalProperties: false }),
     async execute(_toolCallId, { id }, signal) {
@@ -98,8 +178,9 @@ export function registerMonitorTools(pi: ExtensionAPI, { scheduler, discard }: M
   pi.registerTool({
     name: 'stop_monitor',
     label: 'Stop Monitor',
-    description: 'Cancel an active reminder by ID. It will not wake you up again.',
-    promptSnippet: 'Cancel an active reminder by ID',
+    description:
+      'Stop a monitor or cancel a reminder by ID. Its timer, event source and any running handler are cancelled.',
+    promptSnippet: 'Stop an active monitor or reminder by ID',
     exposure: 'deferred',
     parameters: Type.Object({ id: idSchema }, { additionalProperties: false }),
     async execute(_toolCallId, { id }, signal) {
@@ -107,7 +188,7 @@ export function registerMonitorTools(pi: ExtensionAPI, { scheduler, discard }: M
         const monitor = scheduler().stopMonitor(id);
         if (monitor === undefined) return { domain: 'monitor', kind: 'not-active', id };
         discard(monitor.id);
-        return { domain: 'monitor', kind: 'stopped', monitor };
+        return { domain: 'monitor', kind: monitor.status === 'failed' ? 'stop-failed' : 'stopped', monitor };
       });
     },
   });

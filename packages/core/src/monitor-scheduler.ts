@@ -1,55 +1,63 @@
-export const MAX_MONITOR_ID_LENGTH = 64;
-export const MAX_MONITOR_MESSAGE_LENGTH = 1_024;
-export const MAX_MONITOR_TIME_LENGTH = 64;
+import { MonitorEventBuffer } from './monitor-event-buffer.js';
+import {
+  buildPlan,
+  MAX_MONITOR_MESSAGE_LENGTH,
+  MonitorInputError,
+  type MonitorPlan,
+  preflightSample,
+  type ReminderInput,
+  type ScriptMonitorInput,
+  validateId,
+} from './monitor-plan.js';
+import type {
+  MonitorInvocation,
+  MonitorProgram,
+  MonitorResult,
+  MonitorState,
+  OpenMonitorSource,
+} from './monitor-script.js';
+import { errorMessage } from './utils.js';
+
+export {
+  MAX_MONITOR_ID_LENGTH,
+  MAX_MONITOR_MESSAGE_LENGTH,
+  MAX_MONITOR_TIME_LENGTH,
+  MIN_MONITOR_INTERVAL_MS,
+  MonitorInputError,
+  type ReminderInput,
+} from './monitor-plan.js';
+
 export const MAX_ACTIVE_MONITORS = 64;
-export const MIN_MONITOR_INTERVAL_MS = 1_000;
 const MAX_ENDED_MONITORS = 64;
 const MAX_MONITOR_HISTORY = 16;
+const MAX_HISTORY_PAYLOAD_BYTES = 32 * 1_024;
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
-const MAX_DATE_MS = 8_640_000_000_000_000;
-const DURATION_UNITS = new Map([
-  ['ms', 1],
-  ['s', 1_000],
-  ['m', 60_000],
-  ['h', 3_600_000],
-  ['d', 86_400_000],
-]);
-
-export interface ReminderInput {
-  readonly id: string;
-  readonly after?: string;
-  readonly at?: string;
-  readonly every?: string;
-  readonly deadline: string;
-  readonly message?: string;
-}
 
 export interface MonitorNotice {
   readonly id: string;
-  readonly kind: 'reminder' | 'expired';
+  readonly kind: 'reminder' | 'expired' | 'notify' | 'quiet' | 'completed' | 'failure';
   readonly message?: string;
+  readonly dataJson?: string;
   readonly atMs: number;
   readonly scheduledAtMs: number;
   readonly missedTicks?: number;
+  readonly dropped?: number;
+  readonly failuresInRow?: number;
+  readonly terminal?: boolean;
+  readonly sourceError?: string;
+  readonly cleanupError?: string;
+  readonly endedBy?: EndedStatus;
+  readonly handlerResult?: MonitorResult['kind'] | 'failure';
 }
 
-type Trigger =
-  | { readonly kind: 'after' | 'every'; readonly durationMs: number }
-  | { readonly kind: 'at'; readonly atMs: number };
+type NoticeDraft = Omit<MonitorNotice, 'id' | 'atMs'>;
+type NoticeFields = Omit<MonitorNotice, 'id' | 'kind' | 'scheduledAtMs' | 'atMs'>;
 
-type EndedStatus = 'completed' | 'expired' | 'stopped';
+type EndedStatus = 'completed' | 'expired' | 'stopped' | 'failed';
 
-interface ReminderPlan {
-  readonly id: string;
-  readonly trigger: Trigger;
-  readonly message?: string;
-  readonly registeredAtMs: number;
-  readonly deadlineAtMs: number;
-}
-
-export interface MonitorSnapshot extends ReminderPlan {
+export interface MonitorSnapshot extends MonitorPlan {
   readonly nextRunAtMs: number | null;
-  readonly status: 'active' | EndedStatus;
+  readonly status: 'active' | 'validating' | EndedStatus;
   readonly lastResult: MonitorNotice | null;
   readonly failuresInRow: number;
 }
@@ -62,107 +70,44 @@ type ScheduleWake = (delayMs: number, wake: () => void) => () => void;
 
 export interface MonitorSchedulerOptions {
   readonly notify: (notice: MonitorNotice) => void;
+  readonly onActivate?: (id: string) => void;
   readonly now?: () => number;
   /** Schedule an asynchronous wake and return a cancellation function. */
   readonly schedule?: ScheduleWake;
 }
 
-interface ActiveReminder {
-  readonly plan: ReminderPlan;
+interface Script {
+  readonly program: MonitorProgram;
+  readonly controller: AbortController;
+  readonly source?: MonitorEventBuffer;
+  close?: () => string | undefined;
+  running: boolean;
+  state: MonitorState;
+  missedTicks: number;
+}
+
+interface Entry {
+  readonly plan: MonitorPlan;
   readonly history: MonitorNotice[];
-  nextRunAtMs: number;
+  readonly script?: Script;
+  status: MonitorSnapshot['status'];
+  nextRunAtMs: number | null;
+  failuresInRow: number;
   cancelWake?: () => void;
 }
 
-export class MonitorInputError extends Error {
-  override readonly name = 'MonitorInputError';
+function withoutPayload({ dataJson: _payload, ...metadata }: MonitorNotice): MonitorNotice {
+  return metadata;
 }
 
-function validateId(id: string): void {
-  if (typeof id !== 'string' || id.length > MAX_MONITOR_ID_LENGTH || !id.trim()) {
-    throw new MonitorInputError(`id must be non-blank and at most ${MAX_MONITOR_ID_LENGTH} characters`);
-  }
-}
-
-function parseDuration(value: unknown, field: string): number {
-  const match =
-    typeof value === 'string' && value.length <= MAX_MONITOR_TIME_LENGTH ? /^(\d+)(ms|s|m|h|d)$/.exec(value) : null;
-  const unitMs = match?.[2] && DURATION_UNITS.get(match[2]);
-  const durationMs = match?.[0] === value && unitMs ? Number(match[1]) * unitMs : 0;
-  if (!Number.isSafeInteger(durationMs) || durationMs <= 0) {
-    throw new MonitorInputError(`${field} must be a positive integer duration in ms, s, m, h, or d`);
-  }
-  return durationMs;
-}
-
-function parseAbsoluteTime(value: string): number {
-  const match =
-    typeof value === 'string' && value.length <= MAX_MONITOR_TIME_LENGTH
-      ? /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)$/.exec(
-          value,
-        )
-      : null;
-  if (!match || match[0] !== value || !match[1]) {
-    throw new MonitorInputError('at must be an ISO date and time with a time zone');
-  }
-  const midnight = new Date(`${match[1]}T00:00:00Z`);
-  const atMs = Date.parse(value);
-  if (!Number.isFinite(atMs) || !Number.isFinite(midnight.getTime()) || !midnight.toISOString().startsWith(match[1])) {
-    throw new MonitorInputError('at must be a valid ISO date and time');
-  }
-  return atMs;
-}
-
-function buildReminder(input: ReminderInput, now: number): ActiveReminder {
-  const { id, after, at, every, deadline, message } = input;
-  validateId(id);
-  if (message !== undefined && (typeof message !== 'string' || message.length > MAX_MONITOR_MESSAGE_LENGTH)) {
-    throw new MonitorInputError(`message must be at most ${MAX_MONITOR_MESSAGE_LENGTH} characters`);
-  }
-  const triggers = [
-    { kind: 'after', value: after },
-    { kind: 'at', value: at },
-    { kind: 'every', value: every },
-  ] as const;
-  const [selected, extra] = triggers.filter(({ value }) => value !== undefined);
-  if (!selected || selected.value === undefined || extra) {
-    throw new MonitorInputError('Specify exactly one trigger: after, at, or every');
-  }
-  const { kind, value } = selected;
-  const trigger: Trigger =
-    kind === 'at' ? { kind, atMs: parseAbsoluteTime(value) } : { kind, durationMs: parseDuration(value, kind) };
-  if (trigger.kind === 'every' && trigger.durationMs < MIN_MONITOR_INTERVAL_MS) {
-    throw new MonitorInputError(`every must be at least ${MIN_MONITOR_INTERVAL_MS}ms`);
-  }
-  const nextRunAtMs = trigger.kind === 'at' ? trigger.atMs : now + trigger.durationMs;
-  const deadlineAtMs = now + parseDuration(deadline, 'deadline');
-  if (nextRunAtMs < now) throw new MonitorInputError('at must not be in the past');
-  if (deadlineAtMs > MAX_DATE_MS) throw new MonitorInputError('deadline is out of range');
-  if (nextRunAtMs > deadlineAtMs) throw new MonitorInputError('deadline must not be earlier than the first run');
-  const plan = {
-    id,
-    trigger: Object.freeze(trigger),
-    registeredAtMs: now,
-    deadlineAtMs,
-    ...(message === undefined ? {} : { message }),
-  };
-  return { plan, nextRunAtMs, history: [] };
-}
-
-function nextRunAt(entry: ActiveReminder): number | null {
-  const { nextRunAtMs, plan, history } = entry;
-  return nextRunAtMs < plan.deadlineAtMs || (nextRunAtMs === plan.deadlineAtMs && history.length === 0)
-    ? nextRunAtMs
-    : null;
-}
-
-function activeSnapshot(entry: ActiveReminder): MonitorSnapshot {
+function snapshot(entry: Entry): MonitorSnapshot {
+  const last = entry.history.at(-1);
   return {
     ...entry.plan,
-    nextRunAtMs: nextRunAt(entry),
-    status: 'active',
-    lastResult: entry.history.at(-1) ?? null,
-    failuresInRow: 0,
+    nextRunAtMs: entry.nextRunAtMs,
+    status: entry.status,
+    lastResult: last ? Object.freeze(withoutPayload(last)) : null,
+    failuresInRow: entry.failuresInRow,
   };
 }
 
@@ -175,27 +120,120 @@ function scheduleTimer(delayMs: number, wake: () => void): () => void {
 export class MonitorScheduler {
   private readonly now: () => number;
   private readonly schedule: ScheduleWake;
-  private readonly notify: MonitorSchedulerOptions['notify'];
-  private readonly active = new Map<string, ActiveReminder>();
+  private readonly active = new Map<string, Entry>();
   private readonly ended = new Map<string, MonitorDetails>();
   private closed = false;
 
-  constructor(options: MonitorSchedulerOptions) {
+  constructor(private readonly options: MonitorSchedulerOptions) {
     this.now = options.now ?? (() => Date.now());
     this.schedule = options.schedule ?? scheduleTimer;
-    this.notify = options.notify;
+  }
+
+  private reserve(entry: Entry): void {
+    const { id } = entry.plan;
+    if (this.closed) throw new MonitorInputError('Monitor scheduler is closed');
+    if (this.active.has(id)) throw new MonitorInputError('A monitor with this id is already active');
+    if (this.active.size >= MAX_ACTIVE_MONITORS) throw new MonitorInputError('Too many active monitors');
+    this.active.set(id, entry);
+  }
+
+  private activate(entry: Entry): void {
+    this.ended.delete(entry.plan.id);
+    this.options.onActivate?.(entry.plan.id);
+    this.arm(entry);
   }
 
   setReminder(input: ReminderInput): MonitorSnapshot {
-    if (this.closed) throw new MonitorInputError('Reminder scheduler is closed');
-    const entry = buildReminder(input, this.now());
-    const { id } = entry.plan;
-    if (this.active.has(id)) throw new MonitorInputError('A reminder with this id is already active');
-    if (this.active.size >= MAX_ACTIVE_MONITORS) throw new MonitorInputError('Too many active reminders');
-    this.ended.delete(id);
-    this.active.set(id, entry);
-    this.arm(entry);
-    return activeSnapshot(entry);
+    const entry: Entry = {
+      ...buildPlan('reminder', input, this.now()),
+      status: 'active',
+      history: [],
+      failuresInRow: 0,
+    };
+    this.reserve(entry);
+    this.activate(entry);
+    return snapshot(entry);
+  }
+
+  async startMonitor(
+    input: ScriptMonitorInput,
+    program: MonitorProgram,
+    openSource: OpenMonitorSource,
+    signal?: AbortSignal,
+  ): Promise<{ monitor: MonitorSnapshot; warnings: readonly string[] }> {
+    signal?.throwIfAborted();
+    const source = input.source && new MonitorEventBuffer();
+    const script: Script = {
+      program,
+      controller: new AbortController(),
+      source,
+      running: false,
+      missedTicks: 0,
+      state: {},
+    };
+    const entry: Entry = {
+      ...buildPlan('script', input, this.now()),
+      script,
+      status: 'validating',
+      history: [],
+      failuresInRow: 0,
+    };
+    this.reserve(entry);
+    const controller = script.controller;
+    const cancel = () => this.remove(entry);
+    signal?.addEventListener('abort', cancel, { once: true });
+    const aborted = Promise.withResolvers<never>();
+    const reject = () => aborted.reject(controller.signal.reason);
+    controller.signal.addEventListener('abort', reject, { once: true });
+    try {
+      this.arm(entry);
+      const warnings = await Promise.race([
+        aborted.promise,
+        program.preflight(preflightSample(entry.plan.trigger), controller.signal),
+      ]);
+      const ensureReserved = () => {
+        controller.signal.throwIfAborted();
+        if (this.now() >= entry.plan.deadlineAtMs)
+          throw new MonitorInputError('Monitor deadline elapsed during registration');
+      };
+      ensureReserved();
+      if (input.source && source) {
+        const close = openSource(
+          input.source,
+          {
+            event: (event) => {
+              if (this.active.get(entry.plan.id) !== entry || source.ended) return;
+              source.push(event);
+              if (entry.status === 'active') this.pump(entry, script, source);
+            },
+            end: (error) => {
+              if (this.active.get(entry.plan.id) !== entry || source.ended) return;
+              source.ended = { error: error?.slice(0, MAX_MONITOR_MESSAGE_LENGTH) };
+              if (entry.status === 'active') this.pump(entry, script, source);
+            },
+          },
+          controller.signal,
+        );
+        if (close) {
+          if (controller.signal.aborted) close();
+          else script.close = close;
+        }
+        ensureReserved();
+      }
+      entry.status = 'active';
+      this.activate(entry);
+      if (source) this.pump(entry, script, source);
+      return { monitor: snapshot(entry), warnings };
+    } catch (error) {
+      controller.signal.removeEventListener('abort', reject);
+      const cleanupError = this.remove(entry);
+      signal?.throwIfAborted();
+      const diagnostic = errorMessage(error).slice(0, MAX_MONITOR_MESSAGE_LENGTH);
+      throw new MonitorInputError(cleanupError ? `${diagnostic}; ${cleanupError}` : diagnostic);
+    } finally {
+      signal?.removeEventListener('abort', cancel);
+      controller.signal.removeEventListener('abort', reject);
+    }
   }
 
   listMonitors(): MonitorSnapshot[];
@@ -204,12 +242,14 @@ export class MonitorScheduler {
     if (id !== undefined) {
       validateId(id);
       const active = this.active.get(id);
-      if (active) return { ...activeSnapshot(active), history: active.history.slice() };
+      if (active) return { ...snapshot(active), history: active.history.slice() };
       const ended = this.ended.get(id);
       return ended && { ...ended, history: ended.history.slice() };
     }
-    const active = Array.from(this.active.values(), activeSnapshot).reverse();
-    const ended = Array.from(this.ended.values(), ({ history: _history, ...snapshot }) => snapshot).reverse();
+    const active = Array.from(this.active.values(), snapshot).reverse();
+    const ended = Array.from(this.ended.values(), ({ history: _history, ...row }) => row)
+      .filter((row) => !this.active.has(row.id))
+      .reverse();
     return [...active, ...ended].sort((a, b) => b.registeredAtMs - a.registeredAtMs);
   }
 
@@ -221,83 +261,201 @@ export class MonitorScheduler {
 
   shutdown(): void {
     this.closed = true;
-    for (const entry of this.active.values()) entry.cancelWake?.();
-    this.active.clear();
+    for (const entry of this.active.values()) this.remove(entry);
     this.ended.clear();
   }
 
-  private arm(entry: ActiveReminder): void {
-    const dueAt = nextRunAt(entry) ?? entry.plan.deadlineAtMs;
+  private arm(entry: Entry): void {
+    entry.cancelWake?.();
+    const dueAt = (entry.status === 'validating' ? null : entry.nextRunAtMs) ?? entry.plan.deadlineAtMs;
     // Node and Bun cannot schedule a single delay beyond the signed 32-bit range.
     const delayMs = Math.min(Math.max(0, dueAt - this.now()), MAX_TIMER_DELAY_MS);
-    entry.cancelWake = this.schedule(delayMs, () => this.wake(entry));
+    const cancel = this.schedule(delayMs, () => {
+      if (entry.cancelWake !== cancel) return;
+      entry.cancelWake = undefined;
+      this.wake(entry);
+    });
+    entry.cancelWake = cancel;
   }
 
-  private wake(entry: ActiveReminder): void {
+  private wake(entry: Entry): void {
     if (this.active.get(entry.plan.id) !== entry) return;
-    entry.cancelWake = undefined;
     const now = this.now();
     const { deadlineAtMs, trigger } = entry.plan;
-    const runAt = nextRunAt(entry);
-    if (now >= deadlineAtMs && runAt !== deadlineAtMs) {
-      this.expire(entry, now);
+    if (entry.status === 'validating') {
+      if (now >= deadlineAtMs) this.remove(entry, new MonitorInputError('Monitor deadline elapsed during validation'));
+      else this.arm(entry);
+      return;
+    }
+    const runAt = entry.nextRunAtMs;
+    if (now >= deadlineAtMs && (entry.script || runAt !== deadlineAtMs)) {
+      this.expire(entry);
       return;
     }
     if (runAt === null || now < runAt) {
       this.arm(entry);
       return;
     }
-    if (trigger.kind !== 'every') {
-      const notice = this.record(entry, 'reminder', now, runAt);
-      this.finish(entry, 'completed');
-      this.notify(notice);
+    const missed =
+      trigger.kind === 'every' && runAt !== deadlineAtMs ? Math.floor((now - runAt) / trigger.durationMs) : 0;
+    const scheduledAtMs = trigger.kind === 'every' ? runAt + missed * trigger.durationMs : runAt;
+    const next = trigger.kind === 'every' ? scheduledAtMs + trigger.durationMs : deadlineAtMs;
+    entry.nextRunAtMs = next < deadlineAtMs ? next : null;
+    if (entry.script) {
+      this.arm(entry);
+      const { script } = entry;
+      if (script.running) {
+        script.missedTicks += missed + 1;
+        return;
+      }
+      const missedTicks = missed + script.missedTicks;
+      script.missedTicks = 0;
+      void this.run(entry, script, { kind: 'tick', scheduledAtMs, missedTicks });
+    } else {
+      const event: NoticeDraft = { kind: 'reminder', scheduledAtMs, ...(missed ? { missedTicks: missed } : {}) };
+      if (trigger.kind === 'every') {
+        this.arm(entry);
+        this.options.notify(this.record(entry, event));
+      } else this.finish(entry, 'completed', { ...event, terminal: true });
+    }
+  }
+
+  private expire(entry: Entry): void {
+    this.finish(entry, 'expired', {
+      kind: 'expired',
+      scheduledAtMs: entry.plan.deadlineAtMs,
+      ...(entry.script ? { terminal: true } : {}),
+    });
+  }
+
+  private live(entry: Entry): boolean {
+    if (this.active.get(entry.plan.id) !== entry) return false;
+    if (this.now() < entry.plan.deadlineAtMs) return true;
+    this.expire(entry);
+    return false;
+  }
+
+  private pump(entry: Entry, script: Script, source: MonitorEventBuffer): void {
+    if (!this.live(entry) || script.running) return;
+    if (source.pending) {
+      void this.run(entry, script, source.take());
       return;
     }
-    const missed = runAt === deadlineAtMs ? 0 : Math.floor((now - runAt) / trigger.durationMs);
-    const scheduledAtMs = runAt + missed * trigger.durationMs;
-    entry.nextRunAtMs = scheduledAtMs + trigger.durationMs;
-    const notice = this.record(entry, 'reminder', now, scheduledAtMs, missed);
-    this.arm(entry);
-    this.notify(notice);
+    if (!source.ended) return;
+    const { error } = source.ended;
+    this.finish(entry, error === undefined ? 'completed' : 'failed', {
+      kind: error === undefined ? 'completed' : 'failure',
+      scheduledAtMs: this.now(),
+      terminal: true,
+      ...(error === undefined ? {} : { message: error }),
+    });
   }
 
-  private expire(entry: ActiveReminder, now: number): void {
-    const notice = this.record(entry, 'expired', now, entry.plan.deadlineAtMs);
-    this.finish(entry, 'expired');
-    this.notify(notice);
+  private async run(entry: Entry, script: Script, input: MonitorInvocation): Promise<void> {
+    script.running = true;
+    const atMs = input.kind === 'tick' ? input.scheduledAtMs : this.now();
+    const fields: NoticeFields =
+      input.kind === 'tick' && input.missedTicks
+        ? { missedTicks: input.missedTicks }
+        : input.kind === 'event' && input.dropped
+          ? { dropped: input.dropped }
+          : {};
+    const oneShot = entry.plan.trigger.kind === 'after' || entry.plan.trigger.kind === 'at';
+    let result: MonitorResult | { kind: 'failure'; summary: string };
+    let state: MonitorState | undefined;
+    try {
+      ({ result, state } = await script.program.run(input, structuredClone(script.state), script.controller.signal));
+    } catch (error) {
+      result = { kind: 'failure', summary: errorMessage(error).slice(0, MAX_MONITOR_MESSAGE_LENGTH) };
+    }
+    if (!this.live(entry)) return;
+    script.running = false;
+    if (state !== undefined) script.state = state;
+    entry.failuresInRow = result.kind === 'failure' ? entry.failuresInRow + 1 : 0;
+    const drained = script.source?.ended !== undefined && !script.source.pending;
+    const terminal = result.kind === 'done' || oneShot || drained || entry.failuresInRow >= 3;
+    const sourceError = terminal ? script.source?.ended?.error : undefined;
+    const failed = result.kind === 'failure' || sourceError !== undefined;
+    const kind = failed ? 'failure' : terminal ? 'completed' : result.kind === 'quiet' ? 'quiet' : 'notify';
+    const event: NoticeDraft = {
+      kind,
+      scheduledAtMs: atMs,
+      ...fields,
+      ...(result.kind === 'quiet' ? {} : { message: result.summary }),
+      ...('data' in result && result.data !== undefined ? { dataJson: JSON.stringify(result.data) } : {}),
+      ...(entry.failuresInRow ? { failuresInRow: entry.failuresInRow } : {}),
+      ...(sourceError === undefined ? {} : { sourceError, handlerResult: result.kind }),
+      ...(terminal ? { terminal: true } : {}),
+    };
+    if (terminal) this.finish(entry, failed ? 'failed' : 'completed', event);
+    else {
+      const notice = this.record(entry, event);
+      if (kind === 'notify') this.options.notify(notice);
+      if (script.source) this.pump(entry, script, script.source);
+    }
   }
 
-  private record(
-    entry: ActiveReminder,
-    kind: MonitorNotice['kind'],
-    atMs: number,
-    scheduledAtMs: number,
-    missedTicks = 0,
-  ): MonitorNotice {
+  private record(entry: Entry, event: NoticeDraft): MonitorNotice {
     const { id, message } = entry.plan;
     const notice = Object.freeze({
       id,
-      kind,
-      atMs,
-      scheduledAtMs,
+      atMs: this.now(),
       ...(message === undefined ? {} : { message }),
-      ...(missedTicks > 0 ? { missedTicks } : {}),
+      ...event,
     });
     entry.history.push(notice);
     if (entry.history.length > MAX_MONITOR_HISTORY) entry.history.shift();
+    const payloadBytes = (event: MonitorNotice) =>
+      Buffer.byteLength(event.dataJson ?? '') + Buffer.byteLength(event.message ?? '');
+    let bytes = entry.history.reduce((total, event) => total + payloadBytes(event), 0);
+    while (bytes > MAX_HISTORY_PAYLOAD_BYTES) {
+      const oldest = entry.history.shift();
+      if (!oldest) break;
+      bytes -= payloadBytes(oldest);
+    }
     return notice;
   }
 
-  private finish(entry: ActiveReminder, status: EndedStatus): MonitorSnapshot {
-    const snapshot = { ...activeSnapshot(entry), status, nextRunAtMs: null };
-    const { id } = entry.plan;
+  private remove(entry: Entry, reason?: Error): string | undefined {
+    if (this.active.get(entry.plan.id) !== entry) return;
+    this.active.delete(entry.plan.id);
     entry.cancelWake?.();
-    this.active.delete(id);
-    this.ended.set(id, { ...snapshot, history: entry.history });
+    entry.cancelWake = undefined;
+    try {
+      return entry.script?.close?.()?.slice(0, MAX_MONITOR_MESSAGE_LENGTH);
+    } catch {
+      return 'Could not close monitor source';
+    } finally {
+      entry.script?.controller.abort(reason);
+    }
+  }
+
+  private finish(entry: Entry, status: EndedStatus, event?: NoticeDraft): MonitorSnapshot {
+    const cleanupError = this.remove(entry);
+    entry.nextRunAtMs = null;
+    entry.status = cleanupError === undefined ? status : 'failed';
+    const finalEvent: NoticeDraft | undefined =
+      cleanupError === undefined
+        ? event
+        : {
+            scheduledAtMs: this.now(),
+            ...event,
+            kind: 'failure',
+            terminal: true,
+            endedBy: status,
+            cleanupError,
+            message: event?.message ?? cleanupError,
+          };
+    const notice = finalEvent && this.record(entry, finalEvent);
+    const result = snapshot(entry);
+    const { id } = entry.plan;
+    this.ended.delete(id);
+    this.ended.set(id, { ...result, history: entry.history });
     if (this.ended.size > MAX_ENDED_MONITORS) {
       const oldest = this.ended.keys().next();
       if (!oldest.done) this.ended.delete(oldest.value);
     }
-    return snapshot;
+    if (event && notice) this.options.notify(notice);
+    return result;
   }
 }

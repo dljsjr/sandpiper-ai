@@ -16,6 +16,7 @@ Sandpiper is a local coding-agent workspace built on Pi. It adds AutoTOON conver
 - [GitHub identity](features/github-identity.md) - set up a GitHub App and signing key for an agent.
 - [Journal](features/journal.md) - optional standalone continuation notes.
 - [Reminders](features/reminders.md) - wake the agent at a set time or interval.
+- [Scripted monitors](features/monitors.md) - run a check on a timer or react to process, file, or stream events.
 
 ## Development
 

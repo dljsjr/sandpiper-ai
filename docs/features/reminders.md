@@ -1,6 +1,6 @@
 # Reminders
 
-A reminder wakes the agent at a time you choose. It runs no command. For example, ask: “In five minutes, check whether the credential refresh took effect.” The agent can set the reminder and keep working without polling.
+A reminder wakes the agent at a time you choose. It runs no command. For a wakeup based on a check or an event, use a [scripted monitor](monitors.md). For example, ask: “In five minutes, check whether the credential refresh took effect.” The agent can set the reminder and keep working without polling.
 
 ## Set a reminder
 

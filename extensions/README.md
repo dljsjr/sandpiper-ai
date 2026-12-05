@@ -15,7 +15,7 @@ Pi extensions that extend the coding agent with custom tools, lifecycle hooks, a
 
 ### system/
 
-`system/` owns Sandpiper identity and startup behavior, prompt assembly, session continuity, the model-callable `skill` tool, background process tools, [reminders](../docs/features/reminders.md), completion hooks, context usage notices, and the clock.
+`system/` owns Sandpiper identity and startup behavior, prompt assembly, session continuity, the model-callable `skill` tool, background process tools, [reminders](../docs/features/reminders.md) and [scripted monitors](../docs/features/monitors.md), completion hooks, context usage notices, and the clock.
 
 The clock (`system/clock.ts`) adds a hidden message at the start of every run: a bare `<clock currentTime="…" timeSinceLastMessage="…" previousTurnDuration="…"/>` element. It is not wrapped in a system notification, to save about 100 characters per run; the `<system_notification_protocol>` prompt section says what it is.
 

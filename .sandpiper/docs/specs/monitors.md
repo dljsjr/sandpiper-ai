@@ -1,7 +1,7 @@
 # Monitors: design notes
 
 - **Diátaxis mode**: Explanation / working design notes
-- **Status**: Implementation in progress. [Reminders](../../../docs/features/reminders.md) are the first working slice. Scripted monitors are not implemented.
+- **Status**: Implemented; awaiting acceptance. See [Reminders](../../../docs/features/reminders.md) and [Scripted monitors](../../../docs/features/monitors.md) for the tool contracts.
 - **Task**: AGENT-362
 - **Related**: [Background processes](background-processes.md), Pi's `docs/codemode.md` (under `$PI_CODING_AGENT_PACKAGE`), the `@earendil-works/pi-codemode` package README
 
@@ -42,7 +42,7 @@ The agent writes the script in the tool call, as with `codemode`. Nothing is wri
 
 The script is a short event handler, not a long-running program. Each event, or batch of events, runs in a fresh VM and returns a result. QuickJS has no timers and no ambient I/O, so a script cannot sleep, loop on a poll, or hang on a socket. Sandpiper keeps the interval, process, or connection alive and calls the handler.
 
-A sketch of the contract, not final:
+For example:
 
 ```js
 // trigger set in tool args: { every: "2m", deadline: "1h" }
@@ -61,7 +61,7 @@ on("tick", async ({ state }) => {
 });
 ```
 
-Results are `quiet()`, `notify(summary, data?)`, and `done(summary, data?)`. A throw is a failure. `state` persists between events through the sandbox store.
+Results are `quiet()`, `notify(summary, data?)`, and `done(summary, data?)`. A throw is a failure. The scheduler saves the returned `state` after each successful run. Registration checks and failed runs cannot change the live state.
 
 ### Sandpiper provides the I/O
 
@@ -91,7 +91,7 @@ Test runs can expose crashes, malformed results, infinite loops, and repeated no
 ### Limits at run time
 
 - Each run has a time limit and a 32 MiB heap limit. Handlers are small; Pi's `codemode` allows 256 MiB.
-- After a set number of failures in a row, the monitor is disabled and the agent is notified with the error.
+- A one-shot failure or three consecutive failures of a repeating handler stop the monitor and notify the agent with the error.
 - Notifications are rate-limited, and notifications that arrive while the agent is busy are merged.
 - Payload sizes are capped.
 

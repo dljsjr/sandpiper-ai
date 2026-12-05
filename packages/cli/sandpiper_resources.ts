@@ -64,10 +64,7 @@ export function createNeutralCapabilityExtensionFactories(
       createClockExtension(() => host.now(), Intl.DateTimeFormat().resolvedOptions().timeZone),
     ),
     inlineExtension('background-process', createBackgroundProcessExtension({ host })),
-    inlineExtension(
-      'monitor',
-      createMonitorExtension(() => host.now()),
-    ),
+    inlineExtension('monitor', createMonitorExtension(host)),
     inlineExtension('web-fetch', (pi) => webFetchExtension(pi, { ...webFetch, host, fetchAndExtract })),
     inlineExtension('web-fetch-lightpanda', createLightpandaExtension(host.env)),
     inlineExtension('web-fetch-obscura', createObscuraExtension(host.env)),
