@@ -388,6 +388,12 @@ async function buildRuntime(
   return runtime;
 }
 
+export function buildUnboundRuntime(box: Sandbox, model: ModelScript, options: SessionOptions) {
+  return buildRuntime(box, model, options, (error) => {
+    throw error;
+  });
+}
+
 export async function startProcess(box: Sandbox, model: ModelScript, options: ProcessOptions): Promise<HarnessProcess> {
   const failure = createFailureChannel();
   const ui: UiEvent[] = [];

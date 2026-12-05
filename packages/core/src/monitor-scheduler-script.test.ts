@@ -4,12 +4,12 @@ import type { MonitorProgram, OpenMonitorSource } from './monitor-script.js';
 
 const start = Date.UTC(2026, 11, 4, 20);
 
-function setup() {
+function setup(onChange?: () => void) {
   vi.useFakeTimers();
   vi.setSystemTime(start);
   const notices: MonitorNotice[] = [];
   const onActivate = vi.fn();
-  const scheduler = new MonitorScheduler({ notify: (notice) => notices.push(notice), onActivate });
+  const scheduler = new MonitorScheduler({ notify: (notice) => notices.push(notice), onActivate, onChange });
   const preflight = vi.fn<MonitorProgram['preflight']>().mockResolvedValue(['advisory']);
   const run = vi.fn<MonitorProgram['run']>().mockResolvedValue({ result: { kind: 'quiet' }, state: {} });
   return { scheduler, notices, onActivate, program: { preflight, run } };
@@ -18,6 +18,22 @@ function setup() {
 afterEach(() => vi.useRealTimers());
 
 describe('script runs', () => {
+  it('publishes changes to the next run and last result even when a handler stays quiet', async () => {
+    const onChange = vi.fn(() => scheduler.listMonitors('poll'));
+    const { scheduler, program, notices } = setup(onChange);
+    await scheduler.startMonitor({ id: 'poll', every: '1s', deadline: '10s' }, program, vi.fn());
+    onChange.mockClear();
+
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(onChange.mock.results.at(-1)?.value).toMatchObject({
+      status: 'active',
+      nextRunAtMs: start + 2_000,
+      lastResult: { kind: 'quiet' },
+    });
+    expect(notices).toEqual([]);
+  });
+
   it('coalesces occupied ticks, preserves cadence and sends just one final notice for done()', async () => {
     const { scheduler, program, notices } = setup();
     const first = Promise.withResolvers<Awaited<ReturnType<MonitorProgram['run']>>>();

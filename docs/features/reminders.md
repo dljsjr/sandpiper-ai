@@ -27,6 +27,8 @@ Durations use a positive whole number and one unit: `ms`, `s`, `m`, `h`, or `d`.
 
 ## Inspect or cancel a reminder
 
+The [monitor panel](monitors.md#view-active-monitors-and-reminders) shows when each pending reminder will fire.
+
 `list_monitors` lists active and recently finished reminders. Pass an `id` to see the recent events for one reminder. `stop_monitor` cancels an active reminder by ID. An active ID cannot be reused.
 
 If the agent is busy, Sandpiper groups nearby reminders into one notification. A notification does not interrupt a tool call already in progress. Quitting, reloading, starting a new session, resuming a session, or forking clears the reminders. Compaction and navigation in the session tree leave them running.

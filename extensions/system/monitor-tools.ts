@@ -17,6 +17,7 @@ import {
   MONITOR_SCRIPT_API,
 } from '../../packages/core/src/monitor-vm.js';
 import { type MonitorToolOutcome, renderMonitorToolOutcome } from './monitor-outcome.js';
+import { renderStartMonitorCall, renderStartMonitorResult } from './monitor-tool-rendering.js';
 
 interface MonitorTools {
   readonly host: Host;
@@ -145,6 +146,8 @@ export function registerMonitorTools(pi: ExtensionAPI, { host, scheduler, discar
       },
       { additionalProperties: false },
     ),
+    renderCall: renderStartMonitorCall,
+    renderResult: renderStartMonitorResult,
     async execute(_toolCallId, { code, ...input }, signal, _onUpdate, ctx) {
       return monitorToolResult(signal, input.id, async () => {
         const program = createMonitorProgram(code, createMonitorIO(host, ctx.cwd));

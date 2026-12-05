@@ -6,6 +6,8 @@ A monitor runs a JavaScript handler on a timer or when a source produces events.
 
 `start_monitor` takes an `id`, a `deadline`, inline `code`, and exactly one trigger. IDs are shared with reminders. `start_monitor`, `stop_monitor`, and `list_monitors` are available through `tool_search`.
 
+In the terminal, `start_monitor` shows the highlighted script and whether registration succeeded. If the script takes more than ten screen lines, expand the tool output to see the rest (`Ctrl+O` by default).
+
 | Trigger                                       | Handler | Input                                           |
 | --------------------------------------------- | ------- | ----------------------------------------------- |
 | `after` or `at`                               | `tick`  | One run after a delay or at an absolute time    |
@@ -45,6 +47,10 @@ on("tick", async ({ state }) => {
 Each run gets a fresh QuickJS virtual machine. `state` is a small JSON object that persists between successful runs of this monitor. Timers provide `scheduledAtMs` and `missedTicks`. Event handlers receive an `events` array and a `dropped` count. Sandpiper runs one handler at a time per monitor. Missed ticks do not start parallel runs. If events arrive during a run, the next run gets a batch. When the queue fills, the oldest events are dropped.
 
 Return `quiet()` for no notification, `notify(summary, data?)` for a notification, or `done(summary, data?)` to notify and stop. `data` is JSON. A one-shot check or a source reaching end-of-stream reports completion even if its last result was quiet. A one-shot failure, three consecutive failures of a repeating handler, or a terminal source error stops the monitor and wakes the agent. `list_monitors({ id })` shows the last result, consecutive failures, and recent runs. `stop_monitor({ id })` cancels the handler, its timer, and its event source.
+
+## View active monitors and reminders
+
+The row below the editor counts live monitors and reminders. Press `Alt+M` or enter `/monitors` to open the panel with their schedules, deadlines, and last results. Press `Alt+M` again to close it. When the last entry ends, the row disappears and the panel closes.
 
 ## I/O
 

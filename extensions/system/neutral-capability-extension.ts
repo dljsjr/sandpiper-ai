@@ -8,6 +8,7 @@ import { registerClockHooks } from './clock.js';
 import { registerContextManagementHooks } from './context-management.js';
 import { createMonitorNotifications } from './monitor-notifications.js';
 import { registerMonitorTools } from './monitor-tools.js';
+import { registerMonitorUi } from './monitor-ui.js';
 import {
   createSkillLoadingOperations,
   registerSkillLoadingTool,
@@ -65,6 +66,10 @@ export function createMonitorExtension(host: Host): ExtensionFactory {
       () => isIdle(),
     );
     let scheduler: MonitorScheduler | undefined;
+    const refreshUi = registerMonitorUi(
+      pi,
+      () => scheduler?.listMonitors().filter(({ status }) => status === 'active') ?? [],
+    );
     registerMonitorTools(pi, {
       // The prompt diagnostic loads the schemas without running the scheduler.
       host,
@@ -73,6 +78,7 @@ export function createMonitorExtension(host: Host): ExtensionFactory {
           now: () => host.now(),
           notify: notifications.send,
           onActivate: notifications.discard,
+          onChange: refreshUi,
         })),
       discard: notifications.discard,
     });

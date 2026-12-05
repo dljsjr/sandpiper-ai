@@ -71,6 +71,8 @@ type ScheduleWake = (delayMs: number, wake: () => void) => () => void;
 export interface MonitorSchedulerOptions {
   readonly notify: (notice: MonitorNotice) => void;
   readonly onActivate?: (id: string) => void;
+  /** Live entries, schedules, or results changed. Preflight reservations are not live. */
+  readonly onChange?: () => void;
   readonly now?: () => number;
   /** Schedule an asynchronous wake and return a cancellation function. */
   readonly schedule?: ScheduleWake;
@@ -141,6 +143,7 @@ export class MonitorScheduler {
     this.ended.delete(entry.plan.id);
     this.options.onActivate?.(entry.plan.id);
     this.arm(entry);
+    this.options.onChange?.();
   }
 
   setReminder(input: ReminderInput): MonitorSnapshot {
@@ -263,6 +266,7 @@ export class MonitorScheduler {
     this.closed = true;
     for (const entry of this.active.values()) this.remove(entry);
     this.ended.clear();
+    this.options.onChange?.();
   }
 
   private arm(entry: Entry): void {
@@ -303,6 +307,7 @@ export class MonitorScheduler {
     entry.nextRunAtMs = next < deadlineAtMs ? next : null;
     if (entry.script) {
       this.arm(entry);
+      this.options.onChange?.();
       const { script } = entry;
       if (script.running) {
         script.missedTicks += missed + 1;
@@ -315,7 +320,9 @@ export class MonitorScheduler {
       const event: NoticeDraft = { kind: 'reminder', scheduledAtMs, ...(missed ? { missedTicks: missed } : {}) };
       if (trigger.kind === 'every') {
         this.arm(entry);
-        this.options.notify(this.record(entry, event));
+        const notice = this.record(entry, event);
+        this.options.onChange?.();
+        this.options.notify(notice);
       } else this.finish(entry, 'completed', { ...event, terminal: true });
     }
   }
@@ -390,6 +397,7 @@ export class MonitorScheduler {
     if (terminal) this.finish(entry, failed ? 'failed' : 'completed', event);
     else {
       const notice = this.record(entry, event);
+      this.options.onChange?.();
       if (kind === 'notify') this.options.notify(notice);
       if (script.source) this.pump(entry, script, script.source);
     }
@@ -455,6 +463,7 @@ export class MonitorScheduler {
       const oldest = this.ended.keys().next();
       if (!oldest.done) this.ended.delete(oldest.value);
     }
+    this.options.onChange?.();
     if (event && notice) this.options.notify(notice);
     return result;
   }
