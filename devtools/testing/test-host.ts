@@ -171,6 +171,8 @@ export function createTestChild(pid: number | undefined) {
   };
   const signals: NodeJS.Signals[] = [];
   let referenced = true;
+  let disposed = false;
+  let stdioClosed = false;
   let alive = pid !== undefined;
   const child: SpawnedProcess = {
     pid,
@@ -189,11 +191,18 @@ export function createTestChild(pid: number | undefined) {
     onError: (handler) => {
       listeners.error.push(handler);
     },
-    isAlive: () => alive,
+    isAlive: () => alive && !disposed,
     kill: (signal) => {
-      if (!alive) return false;
+      if (!alive || disposed) return false;
       signals.push(signal);
       return true;
+    },
+    closeStdio: () => {
+      stdioClosed = true;
+    },
+    dispose: () => {
+      disposed = true;
+      stdioClosed = true;
     },
     unref: () => {
       referenced = false;
@@ -202,6 +211,12 @@ export function createTestChild(pid: number | undefined) {
   return {
     process: child,
     signals,
+    get disposed() {
+      return disposed;
+    },
+    get stdioClosed() {
+      return stdioClosed;
+    },
     get referenced() {
       return referenced;
     },

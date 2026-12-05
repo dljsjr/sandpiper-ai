@@ -7,6 +7,7 @@ import type { Host, RunOptions, RunResult } from './host.js';
 const execute = promisify(execFile);
 const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 const GROUP_MONITOR_INTERVAL_MS = 250;
+let exiting = false;
 
 function errorCode(error: unknown): unknown {
   return error instanceof Error && 'code' in error ? error.code : undefined;
@@ -73,9 +74,13 @@ export function createNodeHost(): Host {
     now: () => Date.now(),
     fetch: (input, init) => globalThis.fetch(input, init),
     run,
-    spawn(command, args, { processGroup, stdio = 'pipe', ...options }) {
+    spawn(command, args, { processGroup, stdin, stdio = 'pipe', ...options }) {
       const detached = processGroup === true && process.platform !== 'win32';
-      const child = spawn(command, [...args], { ...options, stdio, detached });
+      const child = spawn(command, [...args], {
+        ...options,
+        stdio: stdio === 'pipe' && stdin === 'ignore' ? ['ignore', 'pipe', 'pipe'] : stdio,
+        detached,
+      });
       let groupId = child.pid;
       let groupMonitor: ReturnType<typeof setInterval> | undefined;
       function signalGroup(signal: NodeJS.Signals | 0): boolean {
@@ -89,9 +94,14 @@ export function createNodeHost(): Host {
           return false;
         } catch (error) {
           // macOS returns EPERM for a group containing only zombies. Keep probing until it is reaped.
-          if (errorCode(error) === 'EPERM') return false;
+          if (process.platform === 'darwin' && errorCode(error) === 'EPERM') return false;
           throw error;
         }
+      }
+      function closeStdio(): void {
+        child.stdin?.destroy();
+        child.stdout?.destroy();
+        child.stderr?.destroy();
       }
       if (detached) {
         child.once('exit', () => {
@@ -121,16 +131,31 @@ export function createNodeHost(): Host {
         isAlive: () =>
           detached ? signalGroup(0) : child.pid !== undefined && child.exitCode == null && child.signalCode == null,
         kill: (signal) => (detached ? signalGroup(signal) : child.kill(signal)),
+        closeStdio,
+        dispose: () => {
+          groupId = undefined;
+          clearInterval(groupMonitor);
+          closeStdio();
+        },
         unref: () => {
           child.unref();
         },
       };
     },
     isProcessAlive: (pid) => signalProcess(pid, 0),
-    onExit: (handler) =>
-      onExit(() => {
-        handler();
-      }),
+    onExit(handler) {
+      let active = true;
+      const unsubscribe = onExit(() => {
+        exiting = true;
+        if (active) handler();
+      });
+      return () => {
+        if (!active) return;
+        active = false;
+        // Unsubscribing splices the live list that signal-exit is iterating.
+        if (!exiting) unsubscribe();
+      };
+    },
     setExitCode(code) {
       process.exitCode = code;
     },

@@ -4,6 +4,7 @@ export interface SpawnOptions {
   readonly cwd?: string;
   readonly env?: HostEnvironment;
   readonly stdio?: 'pipe' | 'ignore';
+  readonly stdin?: 'ignore';
   /** Give this child its own process group on POSIX. Signal and probe the group through the returned handle. */
   readonly processGroup?: boolean;
 }
@@ -33,6 +34,10 @@ export interface SpawnedProcess {
   onError(handler: (error: Error) => void): void;
   isAlive(): boolean;
   kill(signal: NodeJS.Signals): boolean;
+  /** Release the parent's pipe handles without forgetting the child or its group. */
+  closeStdio(): void;
+  /** Stop tracking the process and release all pipes. Does not kill the child. */
+  dispose(): void;
   unref(): void;
 }
 
