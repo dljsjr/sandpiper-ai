@@ -105,6 +105,7 @@ export function registerMonitorTools(pi: ExtensionAPI, { host, scheduler, discar
       'Schedule an automatic reminder in this session. Set exactly one of after, at, or every. ' +
       'Durations are positive integers with ms, s, m, h, or d (for example 5m). Cancel with stop_monitor.',
     promptSnippet: 'Schedule a one-time or repeating reminder that wakes you up',
+    promptGuidelines: ['Use set_reminder instead of sleeping when you only need a timed wakeup.'],
     parameters: Type.Object(
       {
         id: idSchema,
@@ -127,11 +128,13 @@ export function registerMonitorTools(pi: ExtensionAPI, { host, scheduler, discar
     exposure: 'deferred',
     promptSnippet:
       'Run an inline, bounded JavaScript handler when a timer fires or a process, file, or SSE stream emits events',
+    promptGuidelines: [
+      'In start_monitor handlers, return quiet() for unchanged input and done() when monitoring should stop.',
+    ],
     description:
-      'Start a monitor in this session with exactly one trigger: after, at, every, or source. ' +
-      'Supply JavaScript inline, not a shell command or a file. Registration tests the handler with simulated I/O only. ' +
-      'Each trigger gets a fresh QuickJS VM; only handler state persists. No agent tools, Node APIs, or ambient timers. ' +
-      'Use set_reminder instead for a timer that needs no script. Inspect with list_monitors or cancel with stop_monitor.\n\n' +
+      "Choose one trigger and register one inline JavaScript handler: on('tick', ...) for after, at, or every; on('event', ...) for a source. " +
+      'Registration uses simulated I/O. Each run gets a fresh QuickJS VM; only state persists. ' +
+      'Use the API below. No Node APIs, agent tools, or timers.\n\n' +
       MONITOR_SCRIPT_API,
     parameters: Type.Object(
       {

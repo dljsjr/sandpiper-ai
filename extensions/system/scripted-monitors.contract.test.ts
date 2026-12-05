@@ -45,6 +45,23 @@ async function waitForLookup(proc: HarnessProcess) {
   return proc.toolResults().at(-1);
 }
 
+it('shows the reminder guideline immediately and the monitor guideline only after discovery', async () => {
+  const model = createModelScript(
+    { toolCall: 'tool_search', arguments: { query: 'start_monitor' } },
+    { text: 'Found the monitor tool' },
+  );
+  const { proc } = await open(model, { discoverTools: true });
+  await proc.prompt('Find the scripted monitor tool.');
+
+  const reminderRule = 'Use set_reminder instead of sleeping when you only need a timed wakeup.';
+  const monitorRule =
+    'In start_monitor handlers, return quiet() for unchanged input and done() when monitoring should stop.';
+  const [initial, discovered] = model.requests;
+  expect(initial?.systemPrompt).toContain(reminderRule);
+  expect(initial?.systemPrompt).not.toContain(monitorRule);
+  expect(discovered?.systemPrompt).toContain(monitorRule);
+});
+
 it('loads a deferred delayed monitor and performs live I/O only once, after registration', async () => {
   let requests = 0;
   const server = createServer((_request, response) => response.end(String(++requests)));
