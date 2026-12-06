@@ -89,16 +89,28 @@ function createOverlay(
       else if (keys.matches(data, 'tui.select.down')) scroll++;
     },
     render(width) {
-      const lines = body.render(width);
-      const capacity = Math.max(1, Math.floor(tui.terminal.rows * 0.8) - 2);
+      const rows = tui.terminal.rows;
+      const framed = width >= 3 && rows >= 5;
+      const innerWidth = width - (framed ? 2 : 0);
+      const lines = body.render(innerWidth);
+      const capacity = Math.max(1, Math.floor(rows * 0.8) - (framed ? 4 : 2));
       const bottom = Math.max(0, lines.length - capacity);
       scroll = Math.max(0, Math.min(scroll, bottom));
       const title = ` ${theme.fg('accent', theme.bold('Active monitors and reminders'))}`;
       const footer = ` ${theme.fg('dim', `${SHORTCUT} to close${bottom > 0 ? ' · ↑/↓ to scroll' : ''}`)}`;
-      return [title, ...lines.slice(scroll, scroll + capacity), footer].map((line) => {
-        const text = truncateToWidth(line, width);
-        return theme.bg('toolPendingBg', text + ' '.repeat(Math.max(0, width - visibleWidth(text))));
+      const border = (line: string) => theme.fg('borderAccent', line);
+      const edge = framed ? border('│') : '';
+      const panel = [title, ...lines.slice(scroll, scroll + capacity), footer].map((line) => {
+        const text = truncateToWidth(line, innerWidth);
+        const padding = ' '.repeat(Math.max(0, innerWidth - visibleWidth(text)));
+        return `${edge}${text}${padding}${edge}`;
       });
+      if (framed) {
+        const bar = '─'.repeat(innerWidth);
+        panel.unshift(border(`╭${bar}╮`));
+        panel.push(border(`╰${bar}╯`));
+      }
+      return panel.map((line) => theme.bg('toolPendingBg', line));
     },
   };
 }

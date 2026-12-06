@@ -104,6 +104,8 @@ it('toggles the live details overlay with Alt+M and closes it when the last entr
   await terminal.prompt('Schedule a reminder and a monitor.');
   terminal.press(shortcut);
   await expect.poll(grid, { message: 'Shortcut opens the overlay' }).toContain(title);
+  expect(grid()).toMatch(/╭─+╮[^\n]*\n[^\n]*│ Active monitors and reminders +│/);
+  expect(grid()).toMatch(/│ alt\+m to close +│[^\n]*\n[^\n]*╰─+╯/);
   expect(grid()).toMatch(/1 monitor active.*1 reminder pending/);
   expect(grid()).toMatch(/quiet-probe[\s\S]*build-ready[\s\S]*Check CI|build-ready[\s\S]*Check CI[\s\S]*quiet-probe/);
   expect(grid()).toContain('Next run:');
