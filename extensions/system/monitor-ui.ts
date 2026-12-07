@@ -43,16 +43,18 @@ function triggerLabel(trigger: MonitorSnapshot['trigger']): string {
 }
 
 function monitorText(monitor: MonitorSnapshot, theme: Theme): string {
-  const { id, type, trigger, nextRunAtMs, deadlineAtMs, message, lastResult } = monitor;
+  const { id, type, trigger, nextRunAtMs, expiresAtMs, message, lastResult } = monitor;
   const name = theme.fg('accent', theme.bold(replaceControlCharacters(id)));
   const kind = type === 'reminder' ? 'Reminder' : 'Monitor';
-  const nextRun = nextRunAtMs !== null ? `Next run: ${clock.format(nextRunAtMs)}\n` : '';
-  const last = lastResult === null ? '' : `\nLast result: ${lastResult.kind} at ${clock.format(lastResult.atMs)}`;
+  const nextLabel = type === 'reminder' ? 'Next reminder' : 'Next run';
   const detail = message ?? lastResult?.message;
-  return (
-    `${name} · ${kind} · ${triggerLabel(trigger)}\n${nextRun}Deadline: ${clock.format(deadlineAtMs)}${last}` +
-    (detail ? `\n${replaceControlCharacters(detail)}` : '')
-  );
+  return [
+    `${name} · ${kind} · ${triggerLabel(trigger)}`,
+    ...(nextRunAtMs === null ? [] : [`${nextLabel}: ${clock.format(nextRunAtMs)}`]),
+    ...(expiresAtMs === null ? [] : [`Expires: ${clock.format(expiresAtMs)}`]),
+    ...(lastResult === null ? [] : [`Last result: ${lastResult.kind} at ${clock.format(lastResult.atMs)}`]),
+    ...(detail ? [replaceControlCharacters(detail)] : []),
+  ].join('\n');
 }
 
 interface MonitorOverlay extends Component {

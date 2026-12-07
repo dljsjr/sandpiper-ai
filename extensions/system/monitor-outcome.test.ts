@@ -19,7 +19,7 @@ it('includes the result payload and dropped-event count in the text the agent re
       type: 'script',
       trigger: { kind: 'source', type: 'process' },
       registeredAtMs: 1,
-      deadlineAtMs: 10,
+      expiresAtMs: 10,
       nextRunAtMs: null,
       status: 'completed',
       lastResult: notice,
@@ -31,12 +31,18 @@ it('includes the result payload and dropped-event count in the text the agent re
   expect(text).toContain('(dropped events: 4): "Ready" {"exit":0}');
 });
 
-const failures: readonly MonitorToolOutcome[] = [
-  { domain: 'monitor', kind: 'invalid', id: 'build', reason: 'A reminder with this id is already active' },
-  { domain: 'monitor', kind: 'not-found', id: 'build' },
-];
+it('reports a rejected schedule without telling the agent to cancel it', () => {
+  const outcome: MonitorToolOutcome = {
+    domain: 'monitor',
+    kind: 'invalid',
+    id: 'build',
+    reason: 'Omit repeat_for with after or at',
+  };
+  expect(renderMonitorToolOutcome(outcome)).toBe('"build": Omit repeat_for with after or at');
+});
 
-it.each(failures)('names the reminder and stop tool for a $kind failure with a known ID', (outcome) => {
+it('names the reminder and stop tool when a reminder is not found', () => {
+  const outcome: MonitorToolOutcome = { domain: 'monitor', kind: 'not-found', id: 'build' };
   const message = renderMonitorToolOutcome(outcome);
   expect(message).toContain('"build"');
   expect(message).toContain('stop_monitor');

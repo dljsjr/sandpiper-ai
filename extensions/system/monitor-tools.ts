@@ -59,12 +59,11 @@ async function monitorToolResult(
 }
 
 const timerFields = {
-  after: Type.Optional(Type.String({ ...timeOptions, description: 'Delay before the first and only run' })),
+  after: Type.Optional(Type.String({ ...timeOptions, description: 'Delay from now for a one-time trigger' })),
   at: Type.Optional(Type.String({ ...timeOptions, description: 'Absolute ISO timestamp with a time zone' })),
   every: Type.Optional(
     Type.String({ ...timeOptions, description: `Repeat interval of at least ${MIN_MONITOR_INTERVAL_MS}ms` }),
   ),
-  deadline: Type.String({ ...timeOptions, description: 'Duration limit, such as 30m. Units: ms, s, m, h, d.' }),
 };
 
 const sourceSchema = Type.Union([
@@ -103,7 +102,7 @@ export function registerMonitorTools(pi: ExtensionAPI, { host, scheduler, discar
     name: 'set_reminder',
     label: 'Set Reminder',
     description:
-      'Schedule an automatic reminder in this session. Set exactly one of after, at, or every. ' +
+      'Schedule an automatic reminder in this session. Use after or at alone for a one-time reminder, or use every with repeat_for for a repeating reminder. ' +
       'Durations are positive integers with ms, s, m, h, or d (for example 5m). Cancel with stop_monitor.',
     promptSnippet: 'Schedule a one-time or repeating reminder that wakes you up',
     promptGuidelines: ['Use set_reminder instead of sleeping when you only need a timed wakeup.'],
@@ -111,6 +110,12 @@ export function registerMonitorTools(pi: ExtensionAPI, { host, scheduler, discar
       {
         id: idSchema,
         ...timerFields,
+        repeat_for: Type.Optional(
+          Type.String({
+            ...timeOptions,
+            description: 'Total time to repeat from now, such as 30m. Use only with every.',
+          }),
+        ),
         message: Type.Optional(Type.String({ maxLength: MAX_MONITOR_MESSAGE_LENGTH })),
       },
       { additionalProperties: false },
@@ -141,6 +146,11 @@ export function registerMonitorTools(pi: ExtensionAPI, { host, scheduler, discar
       {
         id: idSchema,
         ...timerFields,
+        expires_after: Type.String({
+          ...timeOptions,
+          description:
+            'Total monitor lifetime from now, including any wait before the first run. Not a per-run timeout. Use ms, s, m, h, or d (e.g. 1h).',
+        }),
         source: Type.Optional(sourceSchema),
         code: Type.String({ minLength: 1, maxLength: MAX_MONITOR_CODE_LENGTH }),
       },

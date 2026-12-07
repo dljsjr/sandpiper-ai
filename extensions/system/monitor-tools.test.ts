@@ -1,4 +1,4 @@
-import { fauxAssistantMessage, fauxToolCall } from '@earendil-works/pi-ai';
+import { fauxAssistantMessage, fauxToolCall, getCurrentTools } from '@earendil-works/pi-ai';
 import type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
 import { expect, it, onTestFinished, vi } from 'vitest';
@@ -17,7 +17,7 @@ const NOW = Date.parse('2026-12-04T22:00:00Z');
 const ID = 'check-build';
 const oneShot = {
   toolCall: 'set_reminder',
-  arguments: { id: ID, after: '20ms', deadline: '20ms', message: 'Check the build' },
+  arguments: { id: ID, after: '20ms', message: 'Check the build' },
 };
 const lookup = { toolCall: 'list_monitors', arguments: { id: ID } };
 
@@ -45,7 +45,7 @@ function monitorNotices(proc: HarnessProcess) {
     );
 }
 
-it('schedules a one-shot reminder and wakes an idle agent at its deadline', async () => {
+it('schedules a one-shot reminder and wakes an idle agent at its scheduled time', async () => {
   const model = createModelScript(oneShot, { text: 'Scheduled' }, { text: 'Received' });
   const proc = await open(model);
   await proc.prompt('Remind me to check the build.');
@@ -55,7 +55,7 @@ it('schedules a one-shot reminder and wakes an idle agent at its deadline', asyn
       details: {
         domain: 'monitor',
         kind: 'registered',
-        monitor: { id: ID, status: 'active', nextRunAtMs: NOW + 20, deadlineAtMs: NOW + 20 },
+        monitor: { id: ID, status: 'active', nextRunAtMs: NOW + 20, expiresAtMs: null },
       },
     },
   });
@@ -68,6 +68,33 @@ it('schedules a one-shot reminder and wakes an idle agent at its deadline', asyn
   expect(monitorNotices(proc)).toMatchObject([
     { details: { sourceId: 'monitor', data: { notice1: { id: ID, kind: 'reminder', message: 'Check the build' } } } },
   ]);
+});
+
+it('schedules an absolute reminder for tomorrow with no expiry field', async () => {
+  const at = '2026-12-05T17:42:00-06:00';
+  const model = createModelScript(
+    { toolCall: 'set_reminder', arguments: { id: ID, at, message: 'Check the build' } },
+    { text: 'Scheduled' },
+    { text: 'Received' },
+  );
+  const proc = await open(model);
+  await proc.prompt('Remind me tomorrow at 5:42 PM Central.');
+
+  const tool = getCurrentTools(model.requests[0]?.messages ?? []).find(({ name }) => name === 'set_reminder');
+  expect(tool?.parameters).toMatchObject({ required: ['id'], properties: { repeat_for: { type: 'string' } } });
+  expect(tool?.parameters).not.toHaveProperty('properties.deadline');
+  expect(proc.toolResults()[0]).toMatchObject({
+    isError: false,
+    result: { details: { kind: 'registered', monitor: { nextRunAtMs: Date.parse(at), expiresAtMs: null } } },
+  });
+  expect(proc.toolResults()[0]?.result.content[0]).toMatchObject({
+    text: expect.stringMatching(/Scheduled for 2026-12-05T23:42:00\.000Z\./),
+  });
+  await vi.advanceTimersByTimeAsync(Date.parse(at) - NOW - 1);
+  expect(monitorNotices(proc)).toHaveLength(0);
+  await vi.advanceTimersByTimeAsync(1);
+  await proc.session.waitForIdle();
+  expect(monitorNotices(proc)).toMatchObject([{ details: { data: { notice1: { id: ID, kind: 'reminder' } } } }]);
 });
 
 it('steers exactly once at the completed turn boundary when a reminder fires during a run', async () => {
@@ -98,7 +125,7 @@ it('steers exactly once at the completed turn boundary when a reminder fires dur
 
 it('returns schedule validation failures as tool errors without retaining a reminder', async () => {
   const model = createModelScript(
-    { toolCall: 'set_reminder', arguments: { id: ID, after: '10ms', at: '2026-12-04T22:01:00Z', deadline: '2m' } },
+    { toolCall: 'set_reminder', arguments: { id: ID, after: '10ms', at: '2026-12-04T22:01:00Z' } },
     lookup,
     { text: 'Done' },
   );
@@ -112,10 +139,26 @@ it('returns schedule validation failures as tool errors without retaining a remi
   ]);
 });
 
+it.each([
+  [{ every: '1m' }, 'every requires repeat_for, the total time to repeat from now'],
+  [{ at: '2026-12-05T17:42:00-06:00', repeat_for: '30m' }, 'Omit repeat_for with after or at'],
+] as const)('explains which reminder modes use repeat_for (%j)', async (schedule, reason) => {
+  const model = createModelScript(
+    { toolCall: 'set_reminder', arguments: { id: ID, ...schedule } },
+    { text: 'Invalid schedule' },
+  );
+  const proc = await open(model);
+  await proc.prompt('Schedule a reminder.');
+
+  expect(proc.toolResults()).toMatchObject([
+    { isError: true, result: { details: { domain: 'monitor', kind: 'invalid', id: ID, reason } } },
+  ]);
+});
+
 it('rejects a duplicate active ID and retains the original reminder', async () => {
   const model = createModelScript(
     oneShot,
-    { toolCall: 'set_reminder', arguments: { id: ID, after: '2s', deadline: '2s', message: 'Replacement' } },
+    { toolCall: 'set_reminder', arguments: { id: ID, after: '2s', message: 'Replacement' } },
     lookup,
     { text: 'Done' },
   );
@@ -144,7 +187,7 @@ it('discards all occurrences of a repeating reminder canceled within a long-runn
     });
   };
   const model = createModelScript(
-    { toolCall: 'set_reminder', arguments: { id: ID, every: '1s', deadline: '4s' } },
+    { toolCall: 'set_reminder', arguments: { id: ID, every: '1s', repeat_for: '4s' } },
     { toolCall: 'cancel_after_work' },
     lookup,
     { text: 'Canceled' },
@@ -184,10 +227,9 @@ it('discards a queued one-shot notification when its completed ID is reused', as
     oneShot,
     () => {
       vi.advanceTimersByTime(20);
-      return fauxAssistantMessage(
-        fauxToolCall('set_reminder', { id: ID, after: '2s', deadline: '2s', message: 'Replacement' }),
-        { stopReason: 'toolUse' },
-      );
+      return fauxAssistantMessage(fauxToolCall('set_reminder', { id: ID, after: '2s', message: 'Replacement' }), {
+        stopReason: 'toolUse',
+      });
     },
     { text: 'Replaced' },
     { text: 'Received' },

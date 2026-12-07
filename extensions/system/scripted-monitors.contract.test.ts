@@ -1,5 +1,6 @@
 import { once } from 'node:events';
 import { createServer } from 'node:http';
+import { getCurrentTools } from '@earendil-works/pi-ai';
 import { createToolSearchExtension } from '@earendil-works/pi-coding-agent';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { createModelScript, type HarnessProcess, type ModelScript } from '../../devtools/testing/session-harness.js';
@@ -60,6 +61,12 @@ it('shows the reminder guideline immediately and the monitor guideline only afte
   expect(initial?.systemPrompt).toContain(reminderRule);
   expect(initial?.systemPrompt).not.toContain(monitorRule);
   expect(discovered?.systemPrompt).toContain(monitorRule);
+  const tool = getCurrentTools(discovered?.messages ?? []).find(({ name }) => name === 'start_monitor');
+  expect(tool?.parameters).toMatchObject({
+    required: expect.arrayContaining(['expires_after']),
+    properties: { expires_after: { description: expect.stringContaining('Total monitor lifetime from now') } },
+  });
+  expect(tool?.parameters).not.toHaveProperty('properties.deadline');
 });
 
 it('loads a deferred delayed monitor and performs live I/O only once, after registration', async () => {
@@ -82,7 +89,7 @@ it('loads a deferred delayed monitor and performs live I/O only once, after regi
       arguments: {
         id,
         after: '20ms',
-        deadline: '1m',
+        expires_after: '1m',
         code: `on('tick', async () => {
           const response = await http(${JSON.stringify(url)});
           return notify('Counter updated', { count: response.body });
@@ -129,7 +136,7 @@ it('preserves script state across periodic ticks and stops when the handler is d
       arguments: {
         id,
         every: '1s',
-        deadline: '30s',
+        expires_after: '30s',
         code: `on('tick', ({ state }) => {
           state.ticks = (state.ticks ?? 0) + 1;
           return state.ticks === 2 ? done('Two ticks', { ticks: state.ticks }) : quiet();
@@ -171,7 +178,7 @@ it('delivers a batch of process lines and closes the source when the woken agent
       arguments: {
         id,
         source: { type: 'process', command: 'producer' },
-        deadline: '1m',
+        expires_after: '1m',
         code: `on('event', ({ events }) => {
           const lines = events.map(event => event.line);
           return lines[0] === 'alpha' ? notify('Batch received', lines) : quiet();
@@ -221,7 +228,7 @@ it('reports failed process cleanup to the stop caller without scheduling a wake'
       arguments: {
         id,
         source: { type: 'process', command: 'producer' },
-        deadline: '1m',
+        expires_after: '1m',
         code: 'on("event", () => quiet())',
       },
     },
@@ -257,7 +264,7 @@ it('rejects a script with the wrong handler before opening its source', async ()
       arguments: {
         id,
         source: { type: 'process', command: 'producer' },
-        deadline: '1m',
+        expires_after: '1m',
         code: `on('tick', () => quiet());`,
       },
     },

@@ -4,13 +4,13 @@ A reminder wakes the agent at a time you choose. It runs no command. For a wakeu
 
 ## Set a reminder
 
-`set_reminder` takes an ID, a deadline, an optional message, and one of these time fields:
+`set_reminder` takes an ID, an optional message, and one of these schedules:
 
 | Field   | When the agent wakes                                                            |
 | ------- | ------------------------------------------------------------------------------- |
 | `after` | Once, after a delay such as `5m`                                                |
 | `at`    | Once, at an ISO timestamp with a time zone, such as `2026-12-10T09:00:00-06:00` |
-| `every` | After each interval, such as `10m`, until cancellation or expiry                |
+| `every` | After each interval, such as `10m`, for the duration set by `repeat_for`        |
 
 For example, this tool call sets the five-minute reminder:
 
@@ -18,12 +18,13 @@ For example, this tool call sets the five-minute reminder:
 {
   "id": "credential-refresh",
   "after": "5m",
-  "deadline": "5m",
   "message": "Check whether the credential refresh took effect."
 }
 ```
 
-Durations use a positive whole number and one unit: `ms`, `s`, `m`, `h`, or `d`. Repeating reminders have a minimum interval of one second. The deadline is a duration from registration, not a calendar time. It cannot precede the first reminder. A one-time reminder completes when it fires. A repeating reminder also tells the agent when it expires.
+Durations use a positive whole number and one unit: `ms`, `s`, `m`, `h`, or `d`. A one-time reminder completes when it fires. Omit `repeat_for` with `after` or `at`.
+
+For a repeating reminder, set `every` to an interval of at least one second and set `repeat_for` to the total duration from now. For example, `every: "10m"` with `repeat_for: "1h"` repeats for one hour. The total duration must be at least as long as the interval. The agent also gets a notification when the reminder expires.
 
 ## Inspect or cancel a reminder
 

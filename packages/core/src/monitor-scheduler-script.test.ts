@@ -21,7 +21,7 @@ describe('script runs', () => {
   it('publishes changes to the next run and last result even when a handler stays quiet', async () => {
     const onChange = vi.fn(() => scheduler.listMonitors('poll'));
     const { scheduler, program, notices } = setup(onChange);
-    await scheduler.startMonitor({ id: 'poll', every: '1s', deadline: '10s' }, program, vi.fn());
+    await scheduler.startMonitor({ id: 'poll', every: '1s', expires_after: '10s' }, program, vi.fn());
     onChange.mockClear();
 
     await vi.advanceTimersByTimeAsync(1_000);
@@ -40,7 +40,7 @@ describe('script runs', () => {
     program.run
       .mockReturnValueOnce(first.promise)
       .mockResolvedValueOnce({ state: {}, result: { kind: 'done', summary: 'complete', data: false } });
-    await scheduler.startMonitor({ id: 'poll', every: '1s', deadline: '10s' }, program, vi.fn());
+    await scheduler.startMonitor({ id: 'poll', every: '1s', expires_after: '10s' }, program, vi.fn());
     await vi.advanceTimersByTimeAsync(3_500);
     expect(program.run).toHaveBeenCalledTimes(1);
     first.resolve({ state: { seen: true }, result: { kind: 'notify', summary: 'changed' } });
@@ -62,7 +62,7 @@ describe('script runs', () => {
     const { scheduler, program, notices } = setup();
     program.run.mockRejectedValue(new Error('invalid input'));
     await scheduler.startMonitor(
-      { id: 'task', at: new Date(start + 1_000).toISOString(), deadline: '2s' },
+      { id: 'task', at: new Date(start + 1_000).toISOString(), expires_after: '2s' },
       program,
       vi.fn(),
     );
@@ -77,7 +77,7 @@ describe('script runs', () => {
     const { scheduler, program } = setup();
     const data = 'x'.repeat(12_000);
     program.run.mockResolvedValue({ result: { kind: 'notify', summary: 'update', data }, state: {} });
-    await scheduler.startMonitor({ id: 'poll', every: '1s', deadline: '1m' }, program, vi.fn());
+    await scheduler.startMonitor({ id: 'poll', every: '1s', expires_after: '1m' }, program, vi.fn());
     await vi.advanceTimersByTimeAsync(5_000);
     expect(
       scheduler.listMonitors('poll')?.history.map((event) => [event.scheduledAtMs - start, event.dataJson]),
@@ -98,7 +98,7 @@ describe('script runs', () => {
       if (attempt !== 2) throw new Error('bad input');
       return { state, result: { kind: 'quiet' } };
     });
-    await scheduler.startMonitor({ id: 'poll', every: '1s', deadline: '20s' }, program, vi.fn());
+    await scheduler.startMonitor({ id: 'poll', every: '1s', expires_after: '20s' }, program, vi.fn());
     await vi.advanceTimersByTimeAsync(10_000);
     expect(states).toEqual([null, null, 2, 2, 2]);
     expect(notices).toMatchObject([{ kind: 'failure', failuresInRow: 3, message: 'bad input', terminal: true }]);
@@ -134,7 +134,7 @@ describe('push monitors', () => {
       });
       program.run.mockResolvedValue({ state: {}, result: { kind: 'done', summary: 'OK', data: 7 } });
       await scheduler.startMonitor(
-        { id: 'watch', source: { type: 'file', path: 'fake' }, deadline: '10ms' },
+        { id: 'watch', source: { type: 'file', path: 'fake' }, expires_after: '10ms' },
         program,
         open,
       );
@@ -169,7 +169,7 @@ describe('push monitors', () => {
     const first = Promise.withResolvers<Awaited<ReturnType<MonitorProgram['run']>>>();
     program.run.mockReturnValueOnce(first.promise);
     await scheduler.startMonitor(
-      { id: 'feed', source: { type: 'sse', url: 'https://unused.test' }, deadline: '1h' },
+      { id: 'feed', source: { type: 'sse', url: 'https://unused.test' }, expires_after: '1h' },
       program,
       open,
     );
@@ -198,7 +198,7 @@ describe('push monitors', () => {
       program.run.mockReturnValue(run.promise);
       const open = vi.fn<OpenMonitorSource>();
       await scheduler.startMonitor(
-        { id: 'stream', source: { type: 'process', command: 'ignored' }, deadline: '1h' },
+        { id: 'stream', source: { type: 'process', command: 'ignored' }, expires_after: '1h' },
         program,
         open,
       );
@@ -239,7 +239,7 @@ describe('push monitors', () => {
       const open = vi.fn<OpenMonitorSource>();
       const controller = new AbortController();
       await scheduler.startMonitor(
-        { id: 'watch', source: { type: 'process', command: 'ignored' }, deadline: '10ms' },
+        { id: 'watch', source: { type: 'process', command: 'ignored' }, expires_after: '10ms' },
         program,
         open,
         controller.signal,
@@ -256,7 +256,7 @@ describe('push monitors', () => {
       if (reason === 'shutdown') scheduler.shutdown();
       expect(signal.aborted).toBe(true);
       expect(program.run.mock.calls[0]?.[2].aborted).toBe(true);
-      if (reason !== 'shutdown') scheduler.setReminder({ id: 'watch', after: '1s', deadline: '1s' });
+      if (reason !== 'shutdown') scheduler.setReminder({ id: 'watch', after: '1s' });
       run.resolve({ state: {}, result: { kind: 'done', summary: 'stale' } });
       sink.event(event);
       sink.end('stale');
@@ -270,7 +270,7 @@ describe('push monitors', () => {
   it.each([undefined, 'Connection failed'])('reports an empty source end exactly once (error=%s)', async (error) => {
     const { scheduler, program, notices } = setup();
     const { monitor } = await scheduler.startMonitor(
-      { id: 'stream', source: { type: 'process', command: 'ignored' }, deadline: '1m' },
+      { id: 'stream', source: { type: 'process', command: 'ignored' }, expires_after: '1m' },
       program,
       (_source, sink) => {
         sink.end(error);
@@ -293,7 +293,7 @@ describe('push monitors', () => {
     const input = {
       id: 'feed',
       source: { type: 'sse', url: 'https://not-used.test', headers: { secret: 'never-show' } } as const,
-      deadline: '1m',
+      expires_after: '1m',
     };
     const registration = scheduler.startMonitor(input, program, open);
     expect(open).not.toHaveBeenCalled();
@@ -332,9 +332,9 @@ describe('push monitors', () => {
 
 describe('script registration', () => {
   it.each([
-    { after: '2s', deadline: '2s' },
-    { every: '500ms', deadline: '10s' },
-    { every: '1s', source: { type: 'file', path: 'both' } as const, deadline: '10s' },
+    { after: '2s', expires_after: '2s' },
+    { every: '500ms', expires_after: '10s' },
+    { every: '1s', source: { type: 'file', path: 'both' } as const, expires_after: '10s' },
   ])('rejects invalid schedules before any preflight or source acquisition', async (fields) => {
     const { scheduler, program } = setup();
     const open = vi.fn<OpenMonitorSource>();
@@ -346,14 +346,14 @@ describe('script registration', () => {
 
   it('discards new source events if acquisition fails, preserving the old generation and its pending wake', async () => {
     const { scheduler, program, onActivate } = setup();
-    scheduler.setReminder({ id: 'reuse', after: '1ms', deadline: '1ms' });
+    scheduler.setReminder({ id: 'reuse', after: '1ms' });
     await vi.advanceTimersByTimeAsync(1);
     const open = vi.fn<OpenMonitorSource>((_source, sink) => {
       sink.event({ type: 'file', event: 'change', path: 'x' });
       throw new Error('Cannot open source');
     });
     await expect(
-      scheduler.startMonitor({ id: 'reuse', source: { type: 'file', path: 'x' }, deadline: '5s' }, program, open),
+      scheduler.startMonitor({ id: 'reuse', source: { type: 'file', path: 'x' }, expires_after: '5s' }, program, open),
     ).rejects.toThrow(MonitorInputError);
     expect(scheduler.listMonitors('reuse')).toMatchObject({ type: 'reminder', status: 'completed' });
     expect(onActivate).toHaveBeenCalledTimes(1);
@@ -363,12 +363,12 @@ describe('script registration', () => {
 
   it('hides but preserves prior terminal history while testing the replacement', async () => {
     const { scheduler, program, onActivate } = setup();
-    const input = { id: 'retry', after: '1ms', deadline: '1s' };
+    const input = { id: 'retry', after: '1ms' };
     scheduler.setReminder(input);
     await vi.advanceTimersByTimeAsync(1);
     const pending = Promise.withResolvers<readonly string[]>();
     program.preflight.mockReturnValueOnce(pending.promise);
-    const registering = scheduler.startMonitor(input, program, vi.fn());
+    const registering = scheduler.startMonitor({ ...input, expires_after: '1s' }, program, vi.fn());
     expect(scheduler.listMonitors().map((row) => [row.id, row.status])).toEqual([['retry', 'validating']]);
     pending.reject(new Error('Invalid handler'));
     await expect(registering).rejects.toThrow(MonitorInputError);
@@ -377,23 +377,23 @@ describe('script registration', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it.each(['stop', 'cancel', 'deadline', 'shutdown'] as const)(
+  it.each(['stop', 'cancel', 'expiry', 'shutdown'] as const)(
     'aborts a stuck preflight on %s without touching its replacement',
     async (reason) => {
       const { scheduler, program, notices, onActivate } = setup();
       const pending = Promise.withResolvers<readonly string[]>();
       program.preflight.mockReturnValue(pending.promise);
       const controller = new AbortController();
-      const input = { id: 'wait', source: { type: 'file', path: 'never-open' } as const, deadline: '50ms' };
+      const input = { id: 'wait', source: { type: 'file', path: 'never-open' } as const, expires_after: '50ms' };
       const open = vi.fn();
       const registration = scheduler.startMonitor(input, program, open, controller.signal);
       const failed = expect(registration).rejects.toThrow(reason === 'cancel' ? DOMException : MonitorInputError);
       if (reason === 'stop') scheduler.stopMonitor(input.id);
       if (reason === 'cancel') controller.abort();
-      if (reason === 'deadline') await vi.advanceTimersByTimeAsync(50);
+      if (reason === 'expiry') await vi.advanceTimersByTimeAsync(50);
       if (reason === 'shutdown') scheduler.shutdown();
       expect(program.preflight.mock.calls[0]?.[1].aborted).toBe(true);
-      if (reason !== 'shutdown') scheduler.setReminder({ id: input.id, after: '1s', deadline: '1s' });
+      if (reason !== 'shutdown') scheduler.setReminder({ id: input.id, after: '1s' });
       await failed;
       pending.resolve([]);
       await Promise.resolve();
@@ -409,14 +409,14 @@ describe('script registration', () => {
     const { scheduler, notices, program, onActivate } = setup();
     const validation = Promise.withResolvers<readonly string[]>();
     program.preflight.mockReturnValue(validation.promise);
-    const registration = scheduler.startMonitor({ id: 'tea', after: '1ms', deadline: '5s' }, program, vi.fn());
+    const registration = scheduler.startMonitor({ id: 'tea', after: '1ms', expires_after: '5s' }, program, vi.fn());
     expect(program.preflight.mock.calls[0]?.[0]).toEqual({
       kind: 'tick',
       scheduledAtMs: 1_700_000_000_000,
       missedTicks: 0,
     });
     expect(scheduler.listMonitors('tea')?.status).toBe('validating');
-    expect(() => scheduler.setReminder({ id: 'tea', after: '1s', deadline: '1s' })).toThrow(MonitorInputError);
+    expect(() => scheduler.setReminder({ id: 'tea', after: '1s' })).toThrow(MonitorInputError);
     await vi.advanceTimersByTimeAsync(50);
     expect(program.run).not.toHaveBeenCalled();
     expect(onActivate).not.toHaveBeenCalled();

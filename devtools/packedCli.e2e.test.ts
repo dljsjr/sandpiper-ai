@@ -50,7 +50,7 @@ it('installs offline and runs both shipped commands from a read-only installatio
         arguments: {
           id: 'packed-monitor',
           after: '10m',
-          deadline: '11m',
+          expires_after: '11m',
           code: `on('tick', async () => { await read('fake-file'); throw new Error(${JSON.stringify(marker)}); });`,
         },
       },

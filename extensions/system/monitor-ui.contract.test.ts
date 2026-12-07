@@ -67,7 +67,7 @@ async function open(model: ModelScript) {
 it('adds one row below the editor for live reminders and removes it when the last one stops', async () => {
   const terminal = await open(
     createModelScript(
-      { toolCall: 'set_reminder', arguments: { id: 'build-ready', after: '5m', deadline: '5m' } },
+      { toolCall: 'set_reminder', arguments: { id: 'build-ready', after: '5m' } },
       { text: 'Scheduled' },
       { toolCall: 'stop_monitor', arguments: { id: 'build-ready' } },
       { text: 'Canceled' },
@@ -86,10 +86,13 @@ it('adds one row below the editor for live reminders and removes it when the las
 it('toggles the live details overlay with Alt+M and closes it when the last entry stops', async () => {
   const terminal = await open(
     createModelScript(
-      { toolCall: 'set_reminder', arguments: { id: 'build-ready', every: '5m', deadline: '1h', message: 'Check CI' } },
+      {
+        toolCall: 'set_reminder',
+        arguments: { id: 'build-ready', every: '5m', repeat_for: '1h', message: 'Check CI' },
+      },
       {
         toolCall: 'start_monitor',
-        arguments: { id: 'quiet-probe', every: '5m', deadline: '1h', code: 'on("tick", quiet);' },
+        arguments: { id: 'quiet-probe', every: '5m', expires_after: '1h', code: 'on("tick", quiet);' },
       },
       { text: 'Scheduled' },
       { toolCall: 'stop_monitor', arguments: { id: 'build-ready' } },
@@ -109,7 +112,7 @@ it('toggles the live details overlay with Alt+M and closes it when the last entr
   expect(grid()).toMatch(/1 monitor active.*1 reminder pending/);
   expect(grid()).toMatch(/quiet-probe[\s\S]*build-ready[\s\S]*Check CI|build-ready[\s\S]*Check CI[\s\S]*quiet-probe/);
   expect(grid()).toContain('Next run:');
-  expect(grid()).toContain('Deadline:');
+  expect(grid()).toContain('Expires:');
 
   terminal.press(shortcut);
   await expect.poll(grid).not.toContain(title);

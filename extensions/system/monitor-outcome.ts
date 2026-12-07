@@ -41,11 +41,13 @@ function formatRow(monitor: MonitorSnapshot): string {
 export function renderMonitorToolOutcome(outcome: MonitorToolOutcome): string {
   switch (outcome.kind) {
     case 'registered': {
-      const { id, nextRunAtMs, deadlineAtMs } = outcome.monitor;
-      const next = nextRunAtMs === null ? '' : ` First run: ${iso(nextRunAtMs)}.`;
-      const label = outcome.monitor.type === 'script' ? 'Monitor' : 'Reminder';
+      const { id, type, nextRunAtMs, expiresAtMs } = outcome.monitor;
+      const nextLabel = type === 'reminder' ? 'Scheduled for' : 'First run:';
+      const next = nextRunAtMs === null ? '' : ` ${nextLabel} ${iso(nextRunAtMs)}.`;
+      const expiry = expiresAtMs === null ? '' : ` Expires at ${iso(expiresAtMs)}.`;
+      const label = type === 'script' ? 'Monitor' : 'Reminder';
       return [
-        `${label} ${JSON.stringify(id)} registered.${next} Deadline: ${iso(deadlineAtMs)}. Cancel it with stop_monitor.`,
+        `${label} ${JSON.stringify(id)} registered.${next}${expiry} Cancel it with stop_monitor.`,
         ...(outcome.warnings ?? []).map((warning) => `Warning: ${warning}`),
       ].join('\n');
     }
@@ -61,7 +63,7 @@ export function renderMonitorToolOutcome(outcome: MonitorToolOutcome): string {
       const { monitor } = outcome;
       return [
         formatRow(monitor),
-        `Deadline: ${iso(monitor.deadlineAtMs)}.`,
+        ...(monitor.expiresAtMs === null ? [] : [`Expires at ${iso(monitor.expiresAtMs)}.`]),
         ...(monitor.message === undefined ? [] : [`Message: ${JSON.stringify(monitor.message)}`]),
         'Recent events:',
         ...(monitor.history.length > 0 ? monitor.history.map((event) => `- ${formatEvent(event)}`) : ['- none']),
@@ -69,9 +71,7 @@ export function renderMonitorToolOutcome(outcome: MonitorToolOutcome): string {
       ].join('\n');
     }
     case 'invalid':
-      return outcome.id === undefined
-        ? outcome.reason
-        : `${JSON.stringify(outcome.id)}: ${outcome.reason}\n${STOP_HINT}`;
+      return outcome.id === undefined ? outcome.reason : `${JSON.stringify(outcome.id)}: ${outcome.reason}`;
     case 'not-found':
       return `No reminder or monitor with ID ${JSON.stringify(outcome.id)}. ${STOP_HINT}`;
     case 'not-active':

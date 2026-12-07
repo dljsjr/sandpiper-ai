@@ -53,9 +53,9 @@ function setupManualClock() {
 afterEach(() => vi.useRealTimers());
 
 describe('MonitorScheduler', () => {
-  it('delivers and completes a one-shot reminder even when its first run equals its deadline', () => {
+  it('delivers and completes a one-shot reminder at the requested time', () => {
     const { notices, scheduler } = setup();
-    const reminder = scheduler.setReminder({ id: 'tea', after: '5s', deadline: '5s', message: 'Tea' });
+    const reminder = scheduler.setReminder({ id: 'tea', after: '5s', message: 'Tea' });
     expect(reminder).toMatchObject({ status: 'active', nextRunAtMs: startMs + 5_000 });
 
     vi.advanceTimersByTime(4_999);
@@ -83,7 +83,7 @@ describe('MonitorScheduler', () => {
 
   it('delivers repeating ticks at their cadence, but not a subsequent tick at expiry', () => {
     const { notices, scheduler } = setup();
-    scheduler.setReminder({ id: 'tea', every: '2s', deadline: '6s' });
+    scheduler.setReminder({ id: 'tea', every: '2s', repeat_for: '6s' });
 
     vi.advanceTimersByTime(6_000);
 
@@ -96,9 +96,9 @@ describe('MonitorScheduler', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('delivers the first repeating tick at its deadline before expiring', () => {
+  it('delivers the first repeating tick at expiry before expiring', () => {
     const { notices, scheduler } = setup();
-    scheduler.setReminder({ id: 'tea', every: '3s', deadline: '3s' });
+    scheduler.setReminder({ id: 'tea', every: '3s', repeat_for: '3s' });
 
     vi.runAllTimers();
 
@@ -110,7 +110,7 @@ describe('MonitorScheduler', () => {
 
   it('coalesces missed ticks and keeps the original cadence after a late wake', () => {
     const { notices, scheduler, takeWake } = setupManualClock();
-    scheduler.setReminder({ id: 'tea', every: '1000ms', deadline: '4200ms' });
+    scheduler.setReminder({ id: 'tea', every: '1000ms', repeat_for: '4200ms' });
 
     takeWake().runAt(3_500);
     expect(notices).toMatchObject([
@@ -124,18 +124,18 @@ describe('MonitorScheduler', () => {
     expect(takeWake().delayMs).toBe(200);
   });
 
-  it('still delivers a first run scheduled at expiry if the runtime wakes a little late', () => {
+  it('still delivers a one-shot reminder if the runtime wakes a little late', () => {
     const { notices, scheduler, takeWake } = setupManualClock();
-    scheduler.setReminder({ id: 'tea', after: '5s', deadline: '5s' });
+    scheduler.setReminder({ id: 'tea', after: '5s' });
 
     takeWake().runAt(5_001);
 
     expect(notices).toMatchObject([{ kind: 'reminder', scheduledAtMs: startMs + 5_000, atMs: startMs + 5_001 }]);
   });
 
-  it('expires a reminder whose earlier run was missed instead of replaying it after the deadline', () => {
+  it('expires a repeating reminder instead of replaying a missed tick after expiry', () => {
     const { notices, scheduler, takeWake } = setupManualClock();
-    scheduler.setReminder({ id: 'tea', after: '4s', deadline: '5s' });
+    scheduler.setReminder({ id: 'tea', every: '4s', repeat_for: '5s' });
 
     takeWake().runAt(5_001);
 
@@ -144,7 +144,7 @@ describe('MonitorScheduler', () => {
 
   it('does not emit before an absolute time with a zone offset', () => {
     const { notices, scheduler } = setup();
-    scheduler.setReminder({ id: 'tea', at: '2026-12-04T14:01:30-06:00', deadline: '2m' });
+    scheduler.setReminder({ id: 'tea', at: '2026-12-04T14:01:30-06:00' });
 
     vi.advanceTimersByTime(89_999);
     expect(notices).toEqual([]);
@@ -155,7 +155,7 @@ describe('MonitorScheduler', () => {
 
   it('supports delays beyond the maximum host timer delay without delivering early', () => {
     const { notices, scheduler } = setup();
-    scheduler.setReminder({ id: 'tea', after: '30d', deadline: '30d' });
+    scheduler.setReminder({ id: 'tea', after: '30d' });
     const duration = 30 * 86_400_000;
 
     vi.advanceTimersByTime(duration - 1);
@@ -167,13 +167,13 @@ describe('MonitorScheduler', () => {
 
   it('rejects duplicate active IDs but allows reuse after stopping without stale delivery', () => {
     const { notices, scheduler, takeWake } = setupManualClock();
-    scheduler.setReminder({ id: 'tea', after: '5s', deadline: '5s', message: 'old' });
+    scheduler.setReminder({ id: 'tea', after: '5s', message: 'old' });
     const previous = takeWake();
-    expect(() => scheduler.setReminder({ id: 'tea', every: '10s', deadline: '10s' })).toThrow(MonitorInputError);
+    expect(() => scheduler.setReminder({ id: 'tea', every: '10s', repeat_for: '10s' })).toThrow(MonitorInputError);
     expect(scheduler.stopMonitor('tea')).toMatchObject({ status: 'stopped' });
     expect(scheduler.stopMonitor('tea')).toBeUndefined();
     expect(previous.cancel).toHaveBeenCalledOnce();
-    scheduler.setReminder({ id: 'tea', after: '10s', deadline: '10s', message: 'new' });
+    scheduler.setReminder({ id: 'tea', after: '10s', message: 'new' });
 
     previous.runAt(5_000);
     expect(notices).toEqual([]);
@@ -185,9 +185,9 @@ describe('MonitorScheduler', () => {
 
   it('clears reminders and their history on shutdown and ignores an already queued timer', () => {
     const { notices, scheduler, takeWake } = setupManualClock();
-    scheduler.setReminder({ id: 'ended', after: '1s', deadline: '1s' });
+    scheduler.setReminder({ id: 'ended', after: '1s' });
     takeWake().runAt(1_000);
-    scheduler.setReminder({ id: 'active', after: '5s', deadline: '5s' });
+    scheduler.setReminder({ id: 'active', after: '5s' });
     const pending = takeWake();
 
     scheduler.shutdown();
@@ -196,18 +196,18 @@ describe('MonitorScheduler', () => {
     expect(pending.cancel).toHaveBeenCalledOnce();
     expect(scheduler.listMonitors()).toEqual([]);
     expect(notices).toMatchObject([{ id: 'ended' }]);
-    expect(() => scheduler.setReminder({ id: 'new', after: '5s', deadline: '5s' })).toThrow(MonitorInputError);
+    expect(() => scheduler.setReminder({ id: 'new', after: '5s' })).toThrow(MonitorInputError);
   });
 
   it('bounds the active registry and terminal records independently', () => {
     const { scheduler } = setup();
     for (let i = 0; i < MAX_ACTIVE_MONITORS; i++) {
-      scheduler.setReminder({ id: `active-${i}`, after: '1s', deadline: '1s' });
+      scheduler.setReminder({ id: `active-${i}`, after: '1s' });
     }
-    expect(() => scheduler.setReminder({ id: 'extra', after: '1s', deadline: '1s' })).toThrow(MonitorInputError);
+    expect(() => scheduler.setReminder({ id: 'extra', after: '1s' })).toThrow(MonitorInputError);
     for (let i = 0; i <= MAX_ACTIVE_MONITORS; i++) {
       scheduler.stopMonitor(`active-${i}`);
-      scheduler.setReminder({ id: `ended-${i}`, after: '1ms', deadline: '1ms' });
+      scheduler.setReminder({ id: `ended-${i}`, after: '1ms' });
       vi.advanceTimersByTime(1);
     }
 
@@ -220,7 +220,7 @@ describe('MonitorScheduler', () => {
 
   it('bounds per-reminder history and does not expose mutable scheduler state', () => {
     const { scheduler } = setup();
-    scheduler.setReminder({ id: 'tea', every: '1s', deadline: '25s' });
+    scheduler.setReminder({ id: 'tea', every: '1s', repeat_for: '25s' });
     vi.advanceTimersByTime(20_000);
     const snapshot = scheduler.listMonitors('tea');
     expect(snapshot?.history).toHaveLength(16);
@@ -249,17 +249,18 @@ describe('MonitorScheduler', () => {
     { after: undefined, at: '2026-11-31T20:00:05Z' },
     { after: undefined, at: '2026-12-04T19:59:59Z' },
     { after: undefined, at: '2026-12-04T20:00:05+24:30' },
-    { deadline: '2s' },
-    { deadline: '9007199254740992ms' },
-    { deadline: '8640000000000000ms' },
+    { after: undefined, every: '1s' },
+    { repeat_for: '5s' },
+    { after: undefined, every: '5s', repeat_for: '2s' },
+    { after: '9007199254740992ms' },
+    { after: '8640000000000000ms' },
+    { after: undefined, every: '1s', repeat_for: '8640000000000000ms' },
   ];
   it.each(invalidInputs.map((fields, index) => [index, fields] as const))(
     'rejects invalid input %i without registering a timer',
     (_, fields) => {
       const { scheduler } = setup();
-      expect(() => scheduler.setReminder({ id: 'tea', after: '5s', deadline: '7s', ...fields })).toThrow(
-        MonitorInputError,
-      );
+      expect(() => scheduler.setReminder({ id: 'tea', after: '5s', ...fields })).toThrow(MonitorInputError);
       expect(scheduler.listMonitors()).toEqual([]);
       expect(vi.getTimerCount()).toBe(0);
     },

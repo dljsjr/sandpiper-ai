@@ -6,7 +6,7 @@ import { createTestHost } from '../../devtools/testing/test-host.js';
 import { testSandbox, testSession } from '../../devtools/testing/test-session.js';
 import { createMonitorExtension } from './extension-factories.js';
 
-const args = { id: 'probe', after: '1m', deadline: '2m' };
+const args = { id: 'probe', after: '1m', expires_after: '2m' };
 const theme = {
   fg: (color: string, text: string) => `${color}(${text})`,
   bold: (text: string) => text,

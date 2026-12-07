@@ -30,7 +30,7 @@ Every monitor is a trigger, an optional script, and limits.
 | `every`      | Repeating reminder       | Periodic check, such as polling a PR      |
 | `source`     | —                        | Reaction to stream events, such as an SSE |
 
-Every monitor has a required deadline. Expiry notifies the agent, so a bounded wait that times out is visible. A wait for an event with a time limit is `every` or `source`, plus a deadline, plus a script that returns `done()`.
+A one-shot reminder ends when it fires. A repeating reminder uses `repeat_for` to set its total lifetime. Every script uses `expires_after` to limit its lifetime from registration, including time spent waiting for a trigger. Expiry notifies the agent, so a bounded wait that times out is visible.
 
 The six task types first proposed (one-shot wakeup, periodic wakeup, delayed script, time-limited event script, periodic script, persistent monitoring script) are all presets of this model, not separate kinds.
 
@@ -45,7 +45,7 @@ The script is a short event handler, not a long-running program. Each event, or 
 For example:
 
 ```js
-// trigger set in tool args: { every: "2m", deadline: "1h" }
+// trigger set in tool args: { every: "2m", expires_after: "1h" }
 on("tick", async ({ state }) => {
   const r = await exec("gh", ["pr", "view", "123", "--json", "state,reviews"], {
     timeoutMs: 10_000,

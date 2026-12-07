@@ -148,7 +148,7 @@ export class MonitorScheduler {
 
   setReminder(input: ReminderInput): MonitorSnapshot {
     const entry: Entry = {
-      ...buildPlan('reminder', input, this.now()),
+      ...buildPlan({ ...input, type: 'reminder' }, this.now()),
       status: 'active',
       history: [],
       failuresInRow: 0,
@@ -175,7 +175,7 @@ export class MonitorScheduler {
       state: {},
     };
     const entry: Entry = {
-      ...buildPlan('script', input, this.now()),
+      ...buildPlan({ ...input, type: 'script' }, this.now()),
       script,
       status: 'validating',
       history: [],
@@ -196,8 +196,9 @@ export class MonitorScheduler {
       ]);
       const ensureReserved = () => {
         controller.signal.throwIfAborted();
-        if (this.now() >= entry.plan.deadlineAtMs)
-          throw new MonitorInputError('Monitor deadline elapsed during registration');
+        const { expiresAtMs } = entry.plan;
+        if (expiresAtMs !== null && this.now() >= expiresAtMs)
+          throw new MonitorInputError('Monitor expired during registration');
       };
       ensureReserved();
       if (input.source && source) {
@@ -271,7 +272,9 @@ export class MonitorScheduler {
 
   private arm(entry: Entry): void {
     entry.cancelWake?.();
-    const dueAt = (entry.status === 'validating' ? null : entry.nextRunAtMs) ?? entry.plan.deadlineAtMs;
+    entry.cancelWake = undefined;
+    const dueAt = (entry.status === 'validating' ? null : entry.nextRunAtMs) ?? entry.plan.expiresAtMs;
+    if (dueAt === null) return;
     // Node and Bun cannot schedule a single delay beyond the signed 32-bit range.
     const delayMs = Math.min(Math.max(0, dueAt - this.now()), MAX_TIMER_DELAY_MS);
     const cancel = this.schedule(delayMs, () => {
@@ -285,15 +288,16 @@ export class MonitorScheduler {
   private wake(entry: Entry): void {
     if (this.active.get(entry.plan.id) !== entry) return;
     const now = this.now();
-    const { deadlineAtMs, trigger } = entry.plan;
+    const { expiresAtMs, trigger } = entry.plan;
+    const expired = expiresAtMs !== null && now >= expiresAtMs;
     if (entry.status === 'validating') {
-      if (now >= deadlineAtMs) this.remove(entry, new MonitorInputError('Monitor deadline elapsed during validation'));
+      if (expired) this.remove(entry, new MonitorInputError('Monitor expired during validation'));
       else this.arm(entry);
       return;
     }
     const runAt = entry.nextRunAtMs;
-    if (now >= deadlineAtMs && (entry.script || runAt !== deadlineAtMs)) {
-      this.expire(entry);
+    if (expired && (entry.script || runAt !== expiresAtMs)) {
+      this.expire(entry, expiresAtMs);
       return;
     }
     if (runAt === null || now < runAt) {
@@ -301,10 +305,10 @@ export class MonitorScheduler {
       return;
     }
     const missed =
-      trigger.kind === 'every' && runAt !== deadlineAtMs ? Math.floor((now - runAt) / trigger.durationMs) : 0;
+      trigger.kind === 'every' && runAt !== expiresAtMs ? Math.floor((now - runAt) / trigger.durationMs) : 0;
     const scheduledAtMs = trigger.kind === 'every' ? runAt + missed * trigger.durationMs : runAt;
-    const next = trigger.kind === 'every' ? scheduledAtMs + trigger.durationMs : deadlineAtMs;
-    entry.nextRunAtMs = next < deadlineAtMs ? next : null;
+    const next = trigger.kind === 'every' ? scheduledAtMs + trigger.durationMs : null;
+    entry.nextRunAtMs = next !== null && expiresAtMs !== null && next < expiresAtMs ? next : null;
     if (entry.script) {
       this.arm(entry);
       this.options.onChange?.();
@@ -327,18 +331,19 @@ export class MonitorScheduler {
     }
   }
 
-  private expire(entry: Entry): void {
+  private expire(entry: Entry, expiresAtMs: number): void {
     this.finish(entry, 'expired', {
       kind: 'expired',
-      scheduledAtMs: entry.plan.deadlineAtMs,
+      scheduledAtMs: expiresAtMs,
       ...(entry.script ? { terminal: true } : {}),
     });
   }
 
   private live(entry: Entry): boolean {
     if (this.active.get(entry.plan.id) !== entry) return false;
-    if (this.now() < entry.plan.deadlineAtMs) return true;
-    this.expire(entry);
+    const { expiresAtMs } = entry.plan;
+    if (expiresAtMs === null || this.now() < expiresAtMs) return true;
+    this.expire(entry, expiresAtMs);
     return false;
   }
 

@@ -4,7 +4,7 @@ A monitor runs a JavaScript handler on a timer or when a source produces events.
 
 ## Registration
 
-`start_monitor` takes an `id`, a `deadline`, inline `code`, and exactly one trigger. IDs are shared with reminders. `start_monitor`, `stop_monitor`, and `list_monitors` are available through `tool_search`.
+`start_monitor` takes an `id`, `expires_after`, inline `code`, and exactly one trigger. IDs are shared with reminders. `start_monitor`, `stop_monitor`, and `list_monitors` are available through `tool_search`.
 
 In the terminal, `start_monitor` shows the highlighted script and whether registration succeeded. If the script takes more than ten screen lines, expand the tool output to see the rest (`Ctrl+O` by default).
 
@@ -16,7 +16,9 @@ In the terminal, `start_monitor` shows the highlighted script and whether regist
 | `source: { type: "file", path }`              | `event` | File change or rename events, not file contents |
 | `source: { type: "sse", url, headers? }`      | `event` | Events from a server-sent events (SSE) stream   |
 
-Durations use one positive integer and `ms`, `s`, `m`, `h`, or `d`. `at` takes an ISO timestamp with a time zone. A script needs time to run before its deadline. The deadline also bounds a wait for an event that never arrives.
+Durations use one positive integer and `ms`, `s`, `m`, `h`, or `d`. `at` takes an ISO timestamp with a time zone.
+
+`expires_after` limits the monitor's total lifetime from registration, not each run. It includes the wait for the first trigger. For example, a check with `after: "5m"` can use `expires_after: "6m"`. If no event arrives, the monitor still expires.
 
 Registration checks the handler with simulated inputs and simulated I/O. It never calls the handler with live I/O. The first timer tick or real event starts the first live run. A malformed return value rejects registration. A handler that throws on simulated I/O can still register with a warning: a real file or service can return a different result.
 
@@ -50,7 +52,7 @@ Return `quiet()` for no notification, `notify(summary, data?)` for a notificatio
 
 ## View active monitors and reminders
 
-The row below the editor counts live monitors and reminders. Press `Alt+M` or enter `/monitors` to open the panel with their schedules, deadlines, and last results. Press `Alt+M` again to close it. When the last entry ends, the row disappears and the panel closes.
+The row below the editor counts live monitors and reminders. Press `Alt+M` or enter `/monitors` to open the panel with their schedules, expiry times, and last results. Press `Alt+M` again to close it. When the last entry ends, the row disappears and the panel closes.
 
 ## I/O
 

@@ -19,15 +19,20 @@ interface TimedInput {
   readonly after?: string;
   readonly at?: string;
   readonly every?: string;
-  readonly deadline: string;
 }
 
 export interface ReminderInput extends TimedInput {
+  readonly repeat_for?: string;
   readonly message?: string;
 }
 export interface ScriptMonitorInput extends TimedInput {
+  readonly expires_after: string;
   readonly source?: MonitorSource;
 }
+
+type Registration =
+  | (ReminderInput & { readonly type: 'reminder' })
+  | (ScriptMonitorInput & { readonly type: 'script' });
 
 type Trigger =
   | { readonly kind: 'after' | 'every'; readonly durationMs: number }
@@ -40,7 +45,7 @@ export interface MonitorPlan {
   readonly trigger: Trigger;
   readonly message?: string;
   readonly registeredAtMs: number;
-  readonly deadlineAtMs: number;
+  readonly expiresAtMs: number | null;
 }
 
 export class MonitorInputError extends Error {
@@ -81,13 +86,15 @@ function parseAbsoluteTime(value: string): number {
   return atMs;
 }
 
-function parseTrigger({ after, at, every, source }: ScriptMonitorInput, type: MonitorPlan['type']): Trigger {
+function parseTrigger(input: Registration): Trigger {
+  const { after, at, every, type } = input;
+  const source = type === 'script' ? input.source : undefined;
   if ([after, at, every, source].filter((value) => value !== undefined).length !== 1) {
     throw new MonitorInputError(
       `Specify exactly one trigger: ${type === 'script' ? 'after, at, every, or source' : 'after, at, or every'}`,
     );
   }
-  if (source !== undefined && type === 'script') return { kind: 'source', type: source.type };
+  if (source !== undefined) return { kind: 'source', type: source.type };
   if (at !== undefined) return { kind: 'at', atMs: parseAbsoluteTime(at) };
   if (every !== undefined) {
     const durationMs = parseDuration(every, 'every');
@@ -98,29 +105,47 @@ function parseTrigger({ after, at, every, source }: ScriptMonitorInput, type: Mo
   return { kind: 'after', durationMs: parseDuration(after, 'after') };
 }
 
-export function buildPlan(
-  type: MonitorPlan['type'],
-  input: ReminderInput & ScriptMonitorInput,
-  now: number,
-): { plan: MonitorPlan; nextRunAtMs: number | null } {
-  const { id, deadline, message } = input;
+function parseExpiry(input: Registration, trigger: Trigger, now: number, nextRunAtMs: number | null): number | null {
+  if (input.type === 'reminder') {
+    if (trigger.kind !== 'every') {
+      if (input.repeat_for !== undefined) throw new MonitorInputError('Omit repeat_for with after or at');
+      return null;
+    }
+    if (input.repeat_for === undefined) {
+      throw new MonitorInputError('every requires repeat_for, the total time to repeat from now');
+    }
+    const duration = parseDuration(input.repeat_for, 'repeat_for');
+    if (duration < trigger.durationMs) throw new MonitorInputError('repeat_for must be at least as long as every');
+    const expiresAtMs = now + duration;
+    if (expiresAtMs > MAX_DATE_MS) throw new MonitorInputError('repeat_for is out of range');
+    return expiresAtMs;
+  }
+
+  const expiresAtMs = now + parseDuration(input.expires_after, 'expires_after');
+  if (expiresAtMs > MAX_DATE_MS) throw new MonitorInputError('expires_after is out of range');
+  if (nextRunAtMs !== null && nextRunAtMs >= expiresAtMs) {
+    throw new MonitorInputError('expires_after is measured from now and must leave time for the first run');
+  }
+  return expiresAtMs;
+}
+
+export function buildPlan(input: Registration, now: number): { plan: MonitorPlan; nextRunAtMs: number | null } {
+  const { id, type } = input;
+  const message = type === 'reminder' ? input.message : undefined;
   validateId(id);
   if (message !== undefined && (typeof message !== 'string' || message.length > MAX_MONITOR_MESSAGE_LENGTH)) {
     throw new MonitorInputError(`message must be at most ${MAX_MONITOR_MESSAGE_LENGTH} characters`);
   }
-  const trigger = Object.freeze(parseTrigger(input, type));
+  const trigger = Object.freeze(parseTrigger(input));
   const nextRunAtMs =
     trigger.kind === 'source' ? null : trigger.kind === 'at' ? trigger.atMs : now + trigger.durationMs;
-  const deadlineAtMs = now + parseDuration(deadline, 'deadline');
-  if (deadlineAtMs > MAX_DATE_MS) throw new MonitorInputError('deadline is out of range');
   if (nextRunAtMs !== null) {
     if (nextRunAtMs < now) throw new MonitorInputError('at must not be in the past');
-    if (nextRunAtMs > deadlineAtMs) throw new MonitorInputError('deadline must not be earlier than the first run');
-    if (nextRunAtMs === deadlineAtMs && type === 'script')
-      throw new MonitorInputError('A script needs time to run before its deadline');
+    if (nextRunAtMs > MAX_DATE_MS) throw new MonitorInputError('Reminder or monitor time is out of range');
   }
+  const expiresAtMs = parseExpiry(input, trigger, now, nextRunAtMs);
   return {
-    plan: { id, type, trigger, registeredAtMs: now, deadlineAtMs, ...(message === undefined ? {} : { message }) },
+    plan: { id, type, trigger, registeredAtMs: now, expiresAtMs, ...(message === undefined ? {} : { message }) },
     nextRunAtMs,
   };
 }
