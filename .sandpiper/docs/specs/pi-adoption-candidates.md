@@ -2,7 +2,7 @@
 
 - **Diátaxis mode**: Reference
 - **Status**: Ideas, not authorized tasks. Each needs Doug's go-ahead before it becomes a task.
-- **Checked against**: Pi 1.8.0 and the source tree on 2026-12-03.
+- **Checked against**: Pi 1.9.0 and the source tree on 2026-12-09.
 - **Related**: [Sandpiper system prompt architecture](sandpiper-system-prompt.md), [Pi system prompt sections](pi-prompt-sections.md)
 
 Pi features that Sandpiper could adopt but has not. They come from the archived Pi 1.0 migration and later Pi update audits. Each entry gives the idea, its current state in the code, and what would make it worth doing.

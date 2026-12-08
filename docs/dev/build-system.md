@@ -49,11 +49,12 @@ One root `vitest.config.ts` defines the test projects. See [Testing](testing.md)
 
 ## Local Pi patch
 
-Sandpiper carries a local patch of `@earendil-works/pi-coding-agent` in `patches/@earendil-works%2Fpi-coding-agent@1.8.0.patch`. `bun install` applies it through `patchedDependencies` in the root `package.json`.
+Sandpiper carries a local patch of `@earendil-works/pi-coding-agent` in `patches/@earendil-works%2Fpi-coding-agent@1.9.0.patch`. `bun install` applies it through `patchedDependencies` in the root `package.json`.
 
-The patch changes twelve JavaScript modules and three TypeScript declaration files:
+The patch changes thirteen JavaScript modules and three TypeScript declaration files:
 
 - `dist/cli/agent-dir-arg.js` keeps `PI_CODING_AGENT_DIR` equal to `SANDPIPER_CODING_AGENT_DIR` when `--agent-dir` sets the profile.
+- `dist/core/model-runtime.js` registers the Google AI Ultra provider only for stock Pi. Google approves its OAuth client for Pi alone. Sandpiper does not offer that sign-in.
 - `dist/core/system-prompt.js` links the default prompt to Pi's README, docs, and examples. It preserves the tools and rules sections when Sandpiper supplies a custom prompt. It also adds a `deferredTools` option. When `tool_search` is declared, the tools section lists the deferred tools that are not loaded yet in a `<deferred_tools>` block. `dist/core/system-prompt.d.ts` declares the option.
 - `dist/index.js` exports `isMcpToolName`, Pi's check for MCP tool names, `OutputAccumulator`, the output buffer of Pi's `bash` tool, and `applyAgentDirArg`, which selects the agent profile before Sandpiper loads 1Password settings. Sandpiper's deferred tools list uses `isMcpToolName` to leave out MCP tools; background processes buffer their output with `OutputAccumulator`. `dist/index.d.ts` declares the exports.
 - `dist/config.js` resolves themes, UI assets, HTML export templates, and Pi's docs and examples from `PI_CODING_AGENT_PACKAGE`. Product metadata and Sandpiper's docs still come from `PI_PACKAGE_DIR`.
@@ -70,7 +71,7 @@ The patch is tied to an exact Pi version. Redo it after each Pi upgrade:
 2. Reapply the changes marked `Sandpiper local patch` in `node_modules/@earendil-works/pi-coding-agent`. Edit the files, or run `patch -p1 --no-backup-if-mismatch` in that directory with the old patch file as input. Without that option, `patch` leaves a `.orig` backup beside each file whose hunks moved, and Bun records the backups in the new patch.
 3. Compare each reapplied block with the Pi code around it. A block that copies Pi's text does not follow a change in Pi.
 4. Run `find node_modules/@earendil-works/pi-coding-agent -name '*.orig' -o -name '*.rej'`. It must print nothing.
-5. Run `bun patch --commit 'node_modules/@earendil-works/pi-coding-agent'`. Delete any `.bun-tag-*` entries from the new patch. Remove the old patch file and its `patchedDependencies` entry in `package.json` if Bun leaves them. Run `grep '^diff' patches/*.patch`. It must list only the 15 files named above: twelve JavaScript modules and three declarations.
+5. Run `bun patch --commit 'node_modules/@earendil-works/pi-coding-agent'`. Delete any `.bun-tag-*` entries from the new patch. Remove the old patch file and its `patchedDependencies` entry in `package.json` if Bun leaves them. Run `grep '^diff' patches/*.patch`. It must list only the files named above.
 6. Run `bun run test:vitest -- devtools/testing/session-harness.test.ts extensions/system/identity-resume.test.ts extensions/system/prompt-ownership.contract.test.ts extensions/system/deferred-tools-prompt.test.ts extensions/system/background-process-tools.test.ts packages/cli/pi_asset_paths.contract.test.ts devtools/e2e/identity-resume.e2e.test.ts`, then run the full checks.
 7. Compare `PI_SUBCOMMANDS` in `packages/cli/standalone_main.ts` with the commands that Pi's `main.js` dispatches before it parses flags. Pi exports no list, so a new Pi subcommand would otherwise lose `--version` to Sandpiper's version output.
 

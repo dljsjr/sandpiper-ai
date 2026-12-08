@@ -15,7 +15,7 @@ type DeferredToolInfo = Pick<ToolInfo, 'name' | 'exposure' | 'reachesTools'>;
 
 /**
  * Names of the deferred tools the tools section lists, sorted so the prompt stays stable. MCP tools
- * are left out: Pi lists their servers under `<mcp_servers>` instead.
+ * are left out: Pi lists their servers under `<codemode>` or `<mcp_servers>` instead.
  */
 function deferredToolNames(tools: readonly DeferredToolInfo[]): string[] {
   return tools

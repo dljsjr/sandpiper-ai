@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
+import { createIsolatedEnvironment } from '../../devtools/e2e/harness.js';
 
 const piPackageDir = dirname(dirname(fileURLToPath(import.meta.resolve('@earendil-works/pi-coding-agent'))));
 const moduleUrl = (...path: readonly string[]) => JSON.stringify(pathToFileURL(join(piPackageDir, ...path)).href);
@@ -86,8 +87,8 @@ describe('local Pi docs-root patch', () => {
         '--input-type=module',
         '-e',
         `import { getProviderLoginHelp } from ${moduleUrl('dist', 'core', 'auth-guidance.js')};
-import { createCodemodeDescription } from ${moduleUrl('dist', 'extensions', 'codemode', 'tool.js')};
-console.log(createCodemodeDescription([], { models: true }));
+import { createCodemodeToolDefinition } from ${moduleUrl('dist', 'extensions', 'codemode', 'tool.js')};
+console.log(createCodemodeToolDefinition({ models: true }).description);
 console.log(getProviderLoginHelp());`,
       ],
       {
@@ -96,7 +97,7 @@ console.log(getProviderLoginHelp());`,
       },
     );
     const codemodeDoc = join(piPackageDir, 'docs', 'codemode.md');
-    expect(hints).toContain(`Read ${codemodeDoc} first.`);
+    expect(hints).toContain(codemodeDoc);
     expect(existsSync(codemodeDoc)).toBe(true);
     for (const name of ['providers.md', 'models.md']) {
       const doc = join(piPackageDir, 'docs', name);
@@ -168,6 +169,28 @@ console.log(JSON.stringify([SANDPIPER_CODING_AGENT_DIR, PI_CODING_AGENT_DIR, PI_
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe('local Pi OAuth client patch', () => {
+  it.each([
+    ['Sandpiper', productPackageDir, false],
+    ['stock Pi', piPackageDir, true],
+  ])('exposes the Pi-approved Google AI Ultra provider only in stock Pi (%s)', (_label, packageDir, expected) => {
+    const box = createIsolatedEnvironment({ PI_PACKAGE_DIR: packageDir, PI_OFFLINE: '1' });
+    onTestFinished(box.cleanup);
+    const hasProvider = execFileSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `import { ModelRuntime } from ${moduleUrl('dist', 'core', 'model-runtime.js')};
+const runtime = await ModelRuntime.create({ modelsPath: null, refreshOnCreate: false });
+console.log(JSON.stringify(runtime.getProvider('google-ai-ultra') !== undefined));`,
+      ],
+      { cwd: box.cwd, encoding: 'utf8', env: box.env },
+    );
+    expect(JSON.parse(hasProvider)).toBe(expected);
   });
 });
 

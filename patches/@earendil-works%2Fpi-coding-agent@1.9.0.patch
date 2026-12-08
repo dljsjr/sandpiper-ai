@@ -98,10 +98,10 @@ index 197bccc805942aa6f2a8d777439df9998bfe0626..393fef82f7afa24972cae069a9acd245
  }
  export function formatNoModelsAvailableMessage() {
 diff --git a/dist/core/client-identity.js b/dist/core/client-identity.js
-index 850c61f398f1018a5a21d9d1f4c7c08c6d033731..b7e84371247b70ce4b0b7ff4c94af7ee4dd83e75 100644
+index 442b580ce288bfef0b073877dfc584cc8cc7655c..327175c925e06735f205febc0333a2b38176210b 100644
 --- a/dist/core/client-identity.js
 +++ b/dist/core/client-identity.js
-@@ -7,7 +7,8 @@ import { VERSION } from "../config.js";
+@@ -17,7 +17,8 @@ export const PI_GOOGLE_AI_ULTRA_CLIENT = {
  export function getClientIdentity() {
      return {
          userAgent: "detailed",
@@ -111,6 +111,36 @@ index 850c61f398f1018a5a21d9d1f4c7c08c6d033731..b7e84371247b70ce4b0b7ff4c94af7ee
          attribution: PI_ATTRIBUTION,
      };
  }
+diff --git a/dist/core/model-runtime.js b/dist/core/model-runtime.js
+index e10d046adfa26f0bfe696bebe409565a5fa3523a..9d5678f338806c2a86ff67d55980490005f16401 100644
+--- a/dist/core/model-runtime.js
++++ b/dist/core/model-runtime.js
+@@ -3,7 +3,7 @@ import { clampThinkingLevel, createModels, getOpenCodeSessionHeaders, lazyStream
+ import * as builtinProviderCatalog from "@earendil-works/pi-ai/providers/all";
+ import { personalizeOpenRouterCatalog } from "@earendil-works/pi-ai/providers/openrouter";
+ import { assertChatModel, assertClassifierInputSupported, assertClassifierModel, assertImageModel, classifierErrorResult, imageErrorResult, } from "@earendil-works/pi-ai/utils/model-operations";
+-import { getAgentDir } from "../config.js";
++import { getAgentDir, PACKAGE_NAME } from "../config.js";
+ import { operationSignal, raceWithAbortSignal } from "../utils/abort.js";
+ import { AuthStorage as DefaultAuthStorage } from "./auth-storage.js";
+ import { PI_GOOGLE_AI_ULTRA_CLIENT } from "./client-identity.js";
+@@ -86,10 +86,12 @@ export class ModelRuntime {
+                 ? new FileModelsStore(options.modelsStorePath ?? join(dirname(modelsPath), "models-store.json"))
+                 : new InMemoryCodingAgentModelsStore());
+         const builtinModelDataGeneratedAt = builtinProviderCatalog.getBuiltinModelDataGeneratedAt();
+-        const providers = [
+-            ...builtinProviderCatalog.builtinProviders(),
+-            builtinProviderCatalog.googleAiUltraProvider(PI_GOOGLE_AI_ULTRA_CLIENT),
+-        ].map((provider) => {
++        const builtins = [...builtinProviderCatalog.builtinProviders()];
++        // Sandpiper local patch: Google approved this OAuth client for stock Pi only.
++        if (PACKAGE_NAME === "@earendil-works/pi-coding-agent") {
++            builtins.push(builtinProviderCatalog.googleAiUltraProvider(PI_GOOGLE_AI_ULTRA_CLIENT));
++        }
++        const providers = builtins.map((provider) => {
+             if (provider.id === "radius")
+                 return provider;
+             // OpenRouter narrows the catalog to the models, limits and prices of the user's key.
 diff --git a/dist/core/system-prompt.d.ts b/dist/core/system-prompt.d.ts
 index 4af86187b69e25f58d4f1959df02629da2c53621..f92d1aa673d577760275fdc00c96a53739ee71da 100644
 --- a/dist/core/system-prompt.d.ts
@@ -212,34 +242,33 @@ index 94c320ec7175265d067891d044d5b37407bdbbb4..f946b58a31d50a2a92ee6456c5cd12ec
  - When asked about: extensions (docs/extensions.md, examples/extensions/), themes (docs/themes.md), skills (docs/skills.md), prompt templates (docs/prompt-templates.md), TUI components (docs/tui.md), keybindings (docs/keybindings.md), SDK integrations (docs/sdk.md), custom providers (docs/custom-provider.md), adding models (docs/models.md), packages (docs/packages.md), environment variables (docs/environment-variables.md), MCP servers (docs/mcp.md), codemode scripts and non-LLM models such as classifiers and image models (docs/codemode.md)
  - Before implementing harness changes, read the relevant docs and examples in full, following related cross-references.`;
 diff --git a/dist/extensions/codemode/tool.js b/dist/extensions/codemode/tool.js
-index 3b2f9558ea44c0abfb73ec32ecd721c7950be976..d5f8dff13eb3a4d45217be81e9f6e39987b44bc8 100644
+index 39ac00c0a7f83b723c665a6482fb3333d0cf8018..68da02f29e64604a458d47bba571771bc7e7ddbb 100644
 --- a/dist/extensions/codemode/tool.js
 +++ b/dist/extensions/codemode/tool.js
-@@ -20,11 +20,11 @@
+@@ -20,12 +20,11 @@
   * calls; successful scripts append their writes to the session as `codemode-store` custom entries,
   * so each branch sees the values written on its own path.
   */
 -import { join } from "node:path";
- import { renderToolOutputType, renderToolSample, resolveSchemaRef, toCodemodeIdentifier, } from "@earendil-works/pi-codemode/declarations";
+ import { describeToolOutput, toCodemodeIdentifier } from "@earendil-works/pi-codemode/declarations";
+ import { CODEMODE_DESCRIPTION, codemodeSection } from "@earendil-works/pi-codemode/discovery";
  import { CODEMODE_SOURCE_GRAMMAR } from "@earendil-works/pi-codemode/source";
  import { Type } from "typebox";
 -import { getDocsPath } from "../../config.js";
-+// Sandpiper local patch: resolve the codemode reference relative to the Pi package.
 +import { resolveCodingAgentPackagePath } from "../../config.js";
  import { SETTINGS_DEFAULTS } from "../../core/settings-defaults.js";
  import { wrapToolDefinition } from "../../core/tools/tool-definition-wrapper.js";
  import { loadCodemodeExecutor } from "./execute.lazy.js";
-@@ -44,8 +44,9 @@ export const codemodeToolSystemPromptContribution = {
-         "Use codemode to batch independent tool calls (Promise.allSettled), chain them, or filter large output, instead of many separate calls.",
+@@ -46,7 +45,8 @@ export const codemodeToolSystemPromptContribution = {
      ],
  };
-+// Sandpiper local patch: the codemode reference ships with Pi.
  /** The reference for scripts: globals, tool results, `store()`, the `models` API, and limits. */
 -export const CODEMODE_DOCS_PATH = join(getDocsPath(), "codemode.md");
++// Sandpiper local patch: the codemode reference ships with Pi, not Sandpiper.
 +export const CODEMODE_DOCS_PATH = resolveCodingAgentPackagePath("docs", "codemode.md");
- const DESCRIPTION_INTRO = `Run JavaScript that calls other tools. The input is raw JavaScript (not JSON, no code fence), run as an async function body in a QuickJS sandbox: top-level \`await\` and \`return\` work. No Node, file system, network, or timers.
- - \`await tools.<name>({ ...args })\` resolves to a string, or an object if the tool's declaration says so, and rejects with an Error on failure. A tool whose declaration returns an object resolves on failure too when it returned that object; check its fields. Calls still running when the script ends are cancelled.
- - Optional first line: \`// @options: {"max_output_tokens": 10000, "timeout_ms": 60000}\``;
+ /** The fixed part of the description; the details live in {@link CODEMODE_DOCS_PATH}. */
+ function describeScripts(models) {
+     const reference = `When a script does not work as described: ${CODEMODE_DOCS_PATH}.`;
 diff --git a/dist/extensions/mcp/runtime.js b/dist/extensions/mcp/runtime.js
 index 2041fff32a8634f18ea095cf613debbe4b92023e..02c3bdd7620726a6f3bae7bb6d6f3b4e68cfbf7e 100644
 --- a/dist/extensions/mcp/runtime.js
@@ -318,7 +347,7 @@ index 203e9bdb75c6645e47db66f763d3a3d4982a4a86..4325d7cbfc800a73fa704e095ce7cc0b
  //# sourceMappingURL=diagnostics-stderr.js.map
 \ No newline at end of file
 diff --git a/dist/modes/interactive/interactive-mode.js b/dist/modes/interactive/interactive-mode.js
-index ef880e8198828e4c4a9e2c5046fd1c4b17ea67fe..3040b44447a7360b79fa22961671ef9c78f1dba4 100644
+index 06385905b1af736aececac2def79677c2160d599..6618b970ff82b75b8aedb2e5d5dec77da8765cab 100644
 --- a/dist/modes/interactive/interactive-mode.js
 +++ b/dist/modes/interactive/interactive-mode.js
 @@ -11,7 +11,8 @@ import * as TuiLayouts from "@earendil-works/pi-tui";
@@ -331,7 +360,7 @@ index ef880e8198828e4c4a9e2c5046fd1c4b17ea67fe..3040b44447a7360b79fa22961671ef9c
  import { parseSkillBlock, resolveTreeNavigationTarget, } from "../../core/agent-session.js";
  import { SessionImportFileNotFoundError } from "../../core/agent-session-runtime.js";
  import { CACHE_TTL_MS, collectCacheMisses, computeCacheWaste, detectCacheMiss, } from "../../core/cache-stats.js";
-@@ -951,7 +952,8 @@ export class InteractiveMode {
+@@ -942,7 +943,8 @@ export class InteractiveMode {
                  .finally(() => clearTimeout(timeout));
          }
          // Start version check asynchronously
@@ -341,7 +370,7 @@ index ef880e8198828e4c4a9e2c5046fd1c4b17ea67fe..3040b44447a7360b79fa22961671ef9c
              if (newRelease) {
                  this.showNewVersionNotification(newRelease);
              }
-@@ -5429,7 +5431,8 @@ export class InteractiveMode {
+@@ -5427,7 +5429,8 @@ export class InteractiveMode {
              dialog.showDetails([
                  theme.fg("text", "You can also use an AWS profile, IAM keys, or role-based credentials."),
                  theme.fg("muted", "See:"),

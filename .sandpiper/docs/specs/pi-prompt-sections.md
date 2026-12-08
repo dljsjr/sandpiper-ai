@@ -1,8 +1,8 @@
 # Pi system prompt sections
 
 - **Diátaxis mode**: Reference
-- **Status**: Current for Pi 1.8.0. Notes mark where Sandpiper's local Pi patch changes the result.
-- **Source**: in `@earendil-works/pi-coding-agent`, `buildSystemPromptSections()` in `dist/core/system-prompt.js`, `formatSkillsForPrompt()` in `dist/core/skills.js`, and `renderServersSection()` in `dist/extensions/mcp/index.js`; in `@earendil-works/pi-ai`, `getSystemMessageText()` and `renderSystemMessageUpdate()` in `dist/utils/text.js`. Pi describes the hook in the `before_agent_start` section of `$PI_CODING_AGENT_PACKAGE/docs/extensions.md`.
+- **Status**: Current for Pi 1.9.0. Notes mark where Sandpiper's local Pi patch changes the result.
+- **Source**: in `@earendil-works/pi-coding-agent`, `buildSystemPromptSections()` in `dist/core/system-prompt.js`, `formatSkillsForPrompt()` in `dist/core/skills.js`, `createCodemodeSection()` in `dist/extensions/codemode/tool.js`, and `renderServersSection()` in `dist/extensions/mcp/index.js`; in `@earendil-works/pi-ai`, `getSystemMessageText()` and `renderSystemMessageUpdate()` in `dist/utils/text.js`. Pi describes the hook in the `before_agent_start` section of `$PI_CODING_AGENT_PACKAGE/docs/extensions.md`.
 - **Related**: [Sandpiper system prompt architecture](sandpiper-system-prompt.md), [Local Pi patch](../../../docs/dev/build-system.md#local-pi-patch)
 
 Pi builds the system prompt from named sections and stores them in the session transcript as system messages. A later system message patches sections by name; `null` removes one.
@@ -33,13 +33,19 @@ A tool is _declared_ when it is in `selectedTools` and not in `hiddenTools`.
 
 Section names must match `^[a-z][a-z0-9_-]*$`, and `preamble` is reserved for Pi. Pi throws an error for a name that breaks either rule. An extension section with empty text is ignored. A non-empty extension section named after a built-in section, such as `cwd`, replaces that section's text in place. Other extension sections follow `cwd`, in the order they were added.
 
+## `codemode`
+
+At prompt start, Pi adds `codemode` if the codemode tool is active and there are tools or namespaces to list. The section names tools with `codemode` exposure and lists namespaces for tools with `codemode` or `deferred` exposure. It does not name individual deferred tools.
+
+Tool declarations count against `codemode.inlineBudget`, which defaults to zero tokens. In `only` mode, the section also includes declarations for the active direct tools that codemode hides, regardless of the budget. Scripts can look up tool APIs with `await api(...)`.
+
 ## `mcp_servers`
 
-The built-in MCP extension sets `mcp_servers` in `before_agent_start`, and removes it when no server qualifies.
+The MCP extension sets `mcp_servers` in `before_agent_start`. It omits servers already listed in `codemode`, and removes the section when no server qualifies.
 
 | Part         | Content                                                                                                                                           |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Present when | An enabled server has tools configured with `codemode` or `deferred` exposure                                                                     |
+| Present when | An enabled server has tools configured with `codemode` or `deferred` exposure and is not listed in `codemode`                                     |
 | Intro line   | `MCP servers whose tools are not declared to you.`, followed by one sentence for each reach method that the listed servers use                    |
 | Server lines | `- <namespace> (<codemode or tool_search>): <summary>`, sorted by server name. A server with any `codemode` tool is listed as `codemode`          |
 | Summary      | The first line of the configured `description`, or of the server's instructions once connected. At most 250 characters, fewer when space is short |
