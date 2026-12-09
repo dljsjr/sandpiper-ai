@@ -139,6 +139,17 @@ describe('lint gate', () => {
     ).toEqual(['3:lint/style/noRestrictedImports', '4:lint/style/noRestrictedGlobals']);
   });
 
+  it('rejects a JSDOM without a virtual console in production code', () => {
+    expect(
+      findings('extensions/probe/dom.ts', [
+        "import { JSDOM, VirtualConsole } from 'jsdom';",
+        "export const bare = new JSDOM('<p></p>');",
+        "export const withOptions = new JSDOM('<p></p>', { url: 'https://example.com/' });",
+        "export const quiet = new JSDOM('<p></p>', { virtualConsole: new VirtualConsole() });",
+      ]),
+    ).toEqual(['2:plugin', '3:plugin']);
+  });
+
   it('accepts a local variable named process and the os constants in production code', () => {
     expect(
       findings('extensions/probe/shadowed.ts', [

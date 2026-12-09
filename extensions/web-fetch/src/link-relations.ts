@@ -3,7 +3,7 @@
  * Framework-independent — no pi imports.
  */
 
-import { JSDOM } from 'jsdom';
+import { parseHtml } from './dom.js';
 import type { PageLink, PageLinks } from './types.js';
 
 export interface LinkRelation {
@@ -69,9 +69,9 @@ export function parseLinkHeader(header: string | undefined, baseUrl: string): re
 }
 
 export function parseHtmlLinks(html: string, baseUrl: string): readonly LinkRelation[] {
-  const dom = new JSDOM(html, { url: baseUrl, runScripts: undefined, resources: undefined, pretendToBeVisual: false });
+  const { document } = parseHtml(html, baseUrl).window;
 
-  return Array.from(dom.window.document.querySelectorAll('link[rel][href]')).flatMap((link) =>
+  return Array.from(document.querySelectorAll('link[rel][href]')).flatMap((link) =>
     linkRelation(
       link.getAttribute('href') ?? '',
       {
@@ -79,7 +79,7 @@ export function parseHtmlLinks(html: string, baseUrl: string): readonly LinkRela
         type: link.getAttribute('type') ?? undefined,
         title: link.getAttribute('title') ?? undefined,
       },
-      dom.window.document.baseURI,
+      document.baseURI,
     ),
   );
 }

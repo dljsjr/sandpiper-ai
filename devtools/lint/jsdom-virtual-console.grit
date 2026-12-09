@@ -1,0 +1,6 @@
+language js
+
+`new JSDOM($...)` where {
+  $match <: not contains `virtualConsole`,
+  register_diagnostic(span=$match, message="Pass a virtualConsole to JSDOM. Its default forwards page output and parser errors to the process console.")
+}

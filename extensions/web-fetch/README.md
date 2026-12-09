@@ -36,7 +36,7 @@ A heading matches when its text equals the requested text. When no heading is an
 
 The response's media type picks the path. A `text/markdown`, `text/x-markdown`, or `text/plain` response is Markdown text and is returned as it is. Every other response is read as HTML:
 
-1. jsdom parses the HTML. It runs no scripts and loads no remote resources.
+1. jsdom parses the HTML. It runs no scripts, loads no remote resources, and drops its console output, such as CSS parse errors.
 2. A `css_selector` filter keeps the matching elements. Without one, Readability extracts the main content and the title, excerpt, byline, and site name. When Readability finds no content, the whole page is converted.
 3. Turndown converts the HTML to Markdown.
 

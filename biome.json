@@ -160,6 +160,10 @@
       "plugins": ["./devtools/lint/no-console.grit"]
     },
     {
+      "includes": ["packages/**/*.ts", "extensions/**/*.ts", "!**/*.test.ts"],
+      "plugins": ["./devtools/lint/jsdom-virtual-console.grit"]
+    },
+    {
       "includes": [
         "packages/**/*.ts",
         "extensions/**/*.ts",

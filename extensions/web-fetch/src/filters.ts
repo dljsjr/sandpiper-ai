@@ -1,6 +1,6 @@
-import { JSDOM } from 'jsdom';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { toString as nodeText } from 'mdast-util-to-string';
+import { parseHtml } from './dom.js';
 import type { WebFetchFilterDetails, WebFetchFilterSpec, WebFetchFilterType } from './types.js';
 
 export type HtmlDocument = string;
@@ -93,12 +93,7 @@ class CssSelectorFilter implements HtmlFilterObject {
   }
 
   filterHtml(html: HtmlDocument, context: WebFetchFilterContext): WebFetchFilterResult<HtmlDocument> {
-    const dom = new JSDOM(html, {
-      url: context.url,
-      runScripts: undefined,
-      resources: undefined,
-      pretendToBeVisual: false,
-    });
+    const dom = parseHtml(html, context.url);
 
     try {
       const matches = Array.from(dom.window.document.querySelectorAll(this.selector));

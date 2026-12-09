@@ -1,13 +1,10 @@
 /**
  * Content extraction using @mozilla/readability + jsdom.
  * Framework-independent — no pi imports.
- *
- * jsdom is configured with no JS execution and no remote resource
- * fetching — we are a parser, not a browser.
  */
 
 import { Readability } from '@mozilla/readability';
-import { JSDOM } from 'jsdom';
+import { parseHtml } from './dom.js';
 import type { ExtractedLink } from './types.js';
 
 export interface DocumentMetadata {
@@ -29,23 +26,12 @@ export interface ExtractedContent {
   readonly links: readonly ExtractedLink[];
 }
 
-function createDom(html: string, url: string): JSDOM {
-  return new JSDOM(html, {
-    url,
-    // Security: do not execute scripts or fetch remote resources
-    runScripts: undefined,
-    resources: undefined,
-    pretendToBeVisual: false,
-  });
-}
-
 function metaContent(document: Document, selector: string): string {
   return document.querySelector(selector)?.getAttribute('content')?.trim() ?? '';
 }
 
 export function extractDocumentMetadata(html: string, url: string): DocumentMetadata {
-  const dom = createDom(html, url);
-  const { document } = dom.window;
+  const { document } = parseHtml(html, url).window;
 
   return {
     title: document.title.trim(),
@@ -57,8 +43,7 @@ export function extractDocumentMetadata(html: string, url: string): DocumentMeta
 }
 
 export function extractLinksFromHtml(html: string, url: string): readonly ExtractedLink[] {
-  const dom = new JSDOM(html, { url });
-  const anchors = dom.window.document.querySelectorAll('a[href]');
+  const anchors = parseHtml(html, url).window.document.querySelectorAll('a[href]');
   const links: ExtractedLink[] = [];
   for (const a of anchors) {
     const href = a.getAttribute('href');
@@ -89,9 +74,7 @@ export function extractLinksFromMarkdown(markdown: string): readonly ExtractedLi
  * (e.g., the page is not an article-like document).
  */
 export function extractContent(html: string, url: string): ExtractedContent | null {
-  const dom = createDom(html, url);
-
-  const reader = new Readability(dom.window.document);
+  const reader = new Readability(parseHtml(html, url).window.document);
   const article = reader.parse();
 
   if (!article?.content) {
