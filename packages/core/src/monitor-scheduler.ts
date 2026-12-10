@@ -6,6 +6,7 @@ import {
   type MonitorPlan,
   preflightSample,
   type ReminderInput,
+  resumePlan,
   type ScriptMonitorInput,
   validateId,
 } from './monitor-plan.js';
@@ -13,6 +14,7 @@ import type {
   MonitorInvocation,
   MonitorProgram,
   MonitorResult,
+  MonitorSource,
   MonitorState,
   OpenMonitorSource,
 } from './monitor-script.js';
@@ -24,6 +26,7 @@ export {
   MAX_MONITOR_TIME_LENGTH,
   MIN_MONITOR_INTERVAL_MS,
   MonitorInputError,
+  type MonitorPlan,
   type ReminderInput,
 } from './monitor-plan.js';
 
@@ -60,6 +63,11 @@ export interface MonitorSnapshot extends MonitorPlan {
   readonly status: 'active' | 'validating' | EndedStatus;
   readonly lastResult: MonitorNotice | null;
   readonly failuresInRow: number;
+}
+
+interface StartedMonitor {
+  readonly monitor: MonitorSnapshot;
+  readonly warnings: readonly string[];
 }
 
 export interface MonitorDetails extends MonitorSnapshot {
@@ -147,8 +155,16 @@ export class MonitorScheduler {
   }
 
   setReminder(input: ReminderInput): MonitorSnapshot {
+    return this.addReminder(buildPlan({ ...input, type: 'reminder' }, this.now()));
+  }
+
+  restoreReminder(plan: MonitorPlan): MonitorSnapshot {
+    return this.addReminder(resumePlan(plan, this.now()));
+  }
+
+  private addReminder(planned: { plan: MonitorPlan; nextRunAtMs: number | null }): MonitorSnapshot {
     const entry: Entry = {
-      ...buildPlan({ ...input, type: 'reminder' }, this.now()),
+      ...planned,
       status: 'active',
       history: [],
       failuresInRow: 0,
@@ -163,9 +179,29 @@ export class MonitorScheduler {
     program: MonitorProgram,
     openSource: OpenMonitorSource,
     signal?: AbortSignal,
-  ): Promise<{ monitor: MonitorSnapshot; warnings: readonly string[] }> {
+  ): Promise<StartedMonitor> {
     signal?.throwIfAborted();
-    const source = input.source && new MonitorEventBuffer();
+    const planned = buildPlan({ ...input, type: 'script' }, this.now());
+    return this.addScript(planned, input.source, program, openSource, signal);
+  }
+
+  restoreMonitor(
+    plan: MonitorPlan,
+    sourceSpec: MonitorSource | undefined,
+    program: MonitorProgram,
+    openSource: OpenMonitorSource,
+  ): Promise<StartedMonitor> {
+    return this.addScript(resumePlan(plan, this.now()), sourceSpec, program, openSource);
+  }
+
+  private async addScript(
+    planned: { plan: MonitorPlan; nextRunAtMs: number | null },
+    sourceSpec: MonitorSource | undefined,
+    program: MonitorProgram,
+    openSource: OpenMonitorSource,
+    signal?: AbortSignal,
+  ): Promise<StartedMonitor> {
+    const source = sourceSpec && new MonitorEventBuffer();
     const script: Script = {
       program,
       controller: new AbortController(),
@@ -175,7 +211,7 @@ export class MonitorScheduler {
       state: {},
     };
     const entry: Entry = {
-      ...buildPlan({ ...input, type: 'script' }, this.now()),
+      ...planned,
       script,
       status: 'validating',
       history: [],
@@ -201,9 +237,9 @@ export class MonitorScheduler {
           throw new MonitorInputError('Monitor expired during registration');
       };
       ensureReserved();
-      if (input.source && source) {
+      if (sourceSpec && source) {
         const close = openSource(
-          input.source,
+          sourceSpec,
           {
             event: (event) => {
               if (this.active.get(entry.plan.id) !== entry || source.ended) return;
@@ -261,6 +297,14 @@ export class MonitorScheduler {
     validateId(id);
     const entry = this.active.get(id);
     return entry && this.finish(entry, 'stopped');
+  }
+
+  /** Removes a monitor without ending it, as if it had never been registered. */
+  withdraw(id: string): void {
+    const entry = this.active.get(id);
+    if (!entry) return;
+    this.remove(entry);
+    this.options.onChange?.();
   }
 
   shutdown(): void {

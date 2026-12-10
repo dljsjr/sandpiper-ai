@@ -9,6 +9,7 @@ import {
   MIN_MONITOR_INTERVAL_MS,
   MonitorInputError,
   type MonitorScheduler,
+  type MonitorSnapshot,
 } from '../../packages/core/src/monitor-scheduler.js';
 import { createMonitorSourceOpener } from '../../packages/core/src/monitor-source.js';
 import {
@@ -17,12 +18,14 @@ import {
   MONITOR_SCRIPT_API,
 } from '../../packages/core/src/monitor-vm.js';
 import { type MonitorToolOutcome, renderMonitorToolOutcome } from './monitor-outcome.js';
+import type { ScriptRegistration } from './monitor-persistence.js';
 import { renderStartMonitorCall, renderStartMonitorResult } from './monitor-tool-rendering.js';
 
 interface MonitorTools {
   readonly host: Host;
   readonly scheduler: () => MonitorScheduler;
   readonly discard: (id: string) => void;
+  readonly scriptRegistered: (monitor: MonitorSnapshot, registration: ScriptRegistration) => void;
 }
 
 const idSchema = Type.String({ minLength: 1, maxLength: MAX_MONITOR_ID_LENGTH });
@@ -66,7 +69,7 @@ const timerFields = {
   ),
 };
 
-const sourceSchema = Type.Union([
+export const monitorSourceSchema = Type.Union([
   Type.Object({ type: Type.Literal('file'), path: Type.String({ minLength: 1 }) }, { additionalProperties: false }),
   Type.Object(
     {
@@ -97,7 +100,10 @@ const sourceSchema = Type.Union([
   ),
 ]);
 
-export function registerMonitorTools(pi: ExtensionAPI, { host, scheduler, discard }: MonitorTools): void {
+export function registerMonitorTools(
+  pi: ExtensionAPI,
+  { host, scheduler, discard, scriptRegistered }: MonitorTools,
+): void {
   pi.registerTool({
     name: 'set_reminder',
     label: 'Set Reminder',
@@ -151,14 +157,14 @@ export function registerMonitorTools(pi: ExtensionAPI, { host, scheduler, discar
           description:
             'Total monitor lifetime from now, including any wait before the first run. Not a per-run timeout. Use ms, s, m, h, or d (e.g. 1h).',
         }),
-        source: Type.Optional(sourceSchema),
+        source: Type.Optional(monitorSourceSchema),
         code: Type.String({ minLength: 1, maxLength: MAX_MONITOR_CODE_LENGTH }),
       },
       { additionalProperties: false },
     ),
     renderCall: renderStartMonitorCall,
     renderResult: renderStartMonitorResult,
-    async execute(_toolCallId, { code, ...input }, signal, _onUpdate, ctx) {
+    async execute(toolCallId, { code, ...input }, signal, _onUpdate, ctx) {
       return monitorToolResult(signal, input.id, async () => {
         const program = createMonitorProgram(code, createMonitorIO(host, ctx.cwd));
         const { monitor, warnings } = await scheduler().startMonitor(
@@ -167,6 +173,11 @@ export function registerMonitorTools(pi: ExtensionAPI, { host, scheduler, discar
           createMonitorSourceOpener(host, ctx.cwd),
           signal,
         );
+        scriptRegistered(monitor, {
+          toolCallId,
+          code,
+          ...(input.source === undefined ? {} : { source: input.source }),
+        });
         return { domain: 'monitor', kind: 'registered', monitor, warnings };
       });
     },

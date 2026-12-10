@@ -150,6 +150,19 @@ export function buildPlan(input: Registration, now: number): { plan: MonitorPlan
   };
 }
 
+/** Resumes a saved plan; the original registration and expiry times still apply. */
+export function resumePlan(plan: MonitorPlan, now: number): { plan: MonitorPlan; nextRunAtMs: number | null } {
+  const { trigger, registeredAtMs, expiresAtMs } = plan;
+  if (expiresAtMs !== null && now >= expiresAtMs) throw new MonitorInputError('it expired while inactive');
+  if (trigger.kind === 'source') return { plan, nextRunAtMs: null };
+  if (trigger.kind === 'at') return { plan, nextRunAtMs: trigger.atMs };
+  if (trigger.kind === 'after') return { plan, nextRunAtMs: registeredAtMs + trigger.durationMs };
+  // Ticks missed while inactive are skipped: which of them were delivered before is not saved.
+  const ticks = Math.max(1, Math.ceil((now - registeredAtMs) / trigger.durationMs));
+  const nextRunAtMs = registeredAtMs + ticks * trigger.durationMs;
+  return { plan, nextRunAtMs: expiresAtMs !== null && nextRunAtMs > expiresAtMs ? null : nextRunAtMs };
+}
+
 export function preflightSample(trigger: Trigger): MonitorInvocation {
   if (trigger.kind !== 'source') return { kind: 'tick', scheduledAtMs: MONITOR_PREFLIGHT_EPOCH_MS, missedTicks: 0 };
   switch (trigger.type) {

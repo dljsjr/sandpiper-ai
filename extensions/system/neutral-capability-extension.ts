@@ -7,6 +7,7 @@ import { createBackgroundProcessOutputBuffer, registerBackgroundProcessTools } f
 import { registerClockHooks } from './clock.js';
 import { registerContextManagementHooks } from './context-management.js';
 import { createMonitorNotifications } from './monitor-notifications.js';
+import { createMonitorPersistence } from './monitor-persistence.js';
 import { registerMonitorTools } from './monitor-tools.js';
 import { registerMonitorUi } from './monitor-ui.js';
 import {
@@ -66,29 +67,44 @@ export function createMonitorExtension(host: Host): ExtensionFactory {
       () => isIdle(),
     );
     let scheduler: MonitorScheduler | undefined;
-    const refreshUi = registerMonitorUi(
-      pi,
-      () => scheduler?.listMonitors().filter(({ status }) => status === 'active') ?? [],
-    );
-    registerMonitorTools(pi, {
-      // The prompt diagnostic loads the schemas without running the scheduler.
+    const active = () => scheduler?.listMonitors().filter(({ status }) => status === 'active') ?? [];
+    const refreshUi = registerMonitorUi(pi, active);
+    const persistence = createMonitorPersistence(pi, {
       host,
-      scheduler: () =>
-        (scheduler ??= new MonitorScheduler({
-          now: () => host.now(),
-          notify: notifications.send,
-          onActivate: notifications.discard,
-          onChange: refreshUi,
-        })),
+      live: active,
+      scheduler: () => getScheduler(),
+      withdraw: (id) => {
+        scheduler?.withdraw(id);
+        notifications.discard(id);
+      },
+    });
+    // The prompt diagnostic loads the schemas without running the scheduler.
+    const getScheduler = () =>
+      (scheduler ??= new MonitorScheduler({
+        now: () => host.now(),
+        notify: (notice) => notifications.send(notice, !persistence.late(notice)),
+        onActivate: notifications.discard,
+        onChange: () => {
+          refreshUi();
+          persistence.save();
+        },
+      }));
+    registerMonitorTools(pi, {
+      host,
+      scheduler: getScheduler,
       discard: notifications.discard,
+      scriptRegistered: persistence.registered,
     });
-    pi.on('session_start', (_event, ctx) => {
+    pi.on('session_start', async (_event, ctx) => {
       isIdle = ctx.isIdle;
+      await persistence.reconcile(ctx);
     });
+    pi.on('session_tree', (_event, ctx) => persistence.reconcile(ctx));
     pi.on('turn_end', (event) => {
       if (event.outcome === 'completed' && event.context.pendingMessages.length === 0) notifications.turnEnded();
     });
     pi.on('session_shutdown', () => {
+      persistence.close();
       notifications.close();
       scheduler?.shutdown();
     });

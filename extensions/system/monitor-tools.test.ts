@@ -269,24 +269,32 @@ it('holds a reminder that fires during manual compaction until the session is id
   expect(monitorNotices(proc)).toMatchObject([{ details: { data: { notice1: { id: ID, kind: 'reminder' } } } }]);
 });
 
-it.each(['new', 'reload'] as const)(
-  '/%s cancels the old scheduler and permits its IDs in the new runtime',
-  async (transition) => {
-    const model = createModelScript(oneShot, { text: 'Scheduled' });
-    const proc = await open(model);
-    await proc.prompt('Schedule a reminder.');
+it('/new cancels the old scheduler and permits its IDs in the new runtime', async () => {
+  const model = createModelScript(oneShot, { text: 'Scheduled' });
+  const proc = await open(model);
+  await proc.prompt('Schedule a reminder.');
 
-    if (transition === 'new') await proc.newSession();
-    else await proc.reload();
-    await vi.advanceTimersByTimeAsync(1_000);
-    await proc.session.waitForIdle();
-    expect(monitorNotices(proc)).toEqual([]);
+  await proc.newSession();
+  await vi.advanceTimersByTimeAsync(1_000);
+  await proc.session.waitForIdle();
+  expect(monitorNotices(proc)).toEqual([]);
 
-    model.enqueue(lookup, oneShot, { text: 'Scheduled again' });
-    await proc.prompt('Find the old reminder and schedule a new one.');
-    expect(proc.toolResults().slice(-2)).toMatchObject([
-      { isError: true, result: { details: { domain: 'monitor', kind: 'not-found', id: ID } } },
-      { isError: false, result: { details: { domain: 'monitor', kind: 'registered', monitor: { id: ID } } } },
-    ]);
-  },
-);
+  model.enqueue(lookup, oneShot, { text: 'Scheduled again' });
+  await proc.prompt('Find the old reminder and schedule a new one.');
+  expect(proc.toolResults().slice(-2)).toMatchObject([
+    { isError: true, result: { details: { domain: 'monitor', kind: 'not-found', id: ID } } },
+    { isError: false, result: { details: { domain: 'monitor', kind: 'registered', monitor: { id: ID } } } },
+  ]);
+});
+
+it('/reload replaces the old scheduler with one that delivers the saved reminder once', async () => {
+  const model = createModelScript(oneShot, { text: 'Scheduled' }, { text: 'Reminded' });
+  const proc = await open(model);
+  await proc.prompt('Schedule a reminder.');
+
+  await proc.reload();
+  await vi.advanceTimersByTimeAsync(1_000);
+  await proc.session.waitForIdle();
+
+  expect(monitorNotices(proc)).toMatchObject([{ details: { data: { notice1: { id: ID, kind: 'reminder' } } } }]);
+});

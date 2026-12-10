@@ -265,4 +265,17 @@ describe('MonitorScheduler', () => {
       expect(vi.getTimerCount()).toBe(0);
     },
   );
+
+  it('resumes a restored repeating reminder at its next scheduled tick instead of catching up', () => {
+    const { scheduler } = setup();
+    const plan = {
+      id: 'stretch',
+      type: 'reminder',
+      trigger: { kind: 'every', durationMs: 60_000 },
+      registeredAtMs: startMs - 150_000,
+      expiresAtMs: startMs + 600_000,
+    } as const;
+
+    expect(scheduler.restoreReminder(plan)).toMatchObject({ status: 'active', nextRunAtMs: startMs + 30_000 });
+  });
 });

@@ -68,4 +68,4 @@ Each I/O result is limited to 256 KiB. For `exec`, that limit includes both outp
 
 Relative paths use the session working directory at registration. A command runs with the agent's OS permissions: the sandbox limits the JavaScript, not what an executable can do. Prefer read-only checks. Do not put credentials in scripts, arguments, state, or notifications. In HTTP and SSE headers, use references such as `{ "Authorization": { "env": "TOKEN", "prefix": "Bearer " } }` instead of copying a token into the tool call.
 
-Monitors exist only in the current session runtime. Quitting, reloading, starting a new session, resuming, or forking clears them. Compaction and session-tree navigation do not.
+Monitors are saved and restored with the session the same way as [reminders](reminders.md#resume-fork-and-branch). A restored monitor runs its code from the `start_monitor` call that registered it, checked against a hash saved at registration; if the code changed, Sandpiper does not restore it. A restored monitor starts with empty `state` and passes the checks before activation again. Relative paths use the session working directory at the time of the restore.

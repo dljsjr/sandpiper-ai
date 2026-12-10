@@ -32,4 +32,14 @@ The [monitor panel](monitors.md#view-active-monitors-and-reminders) shows when e
 
 `list_monitors` lists active and recently finished reminders. Pass an `id` to see the recent events for one reminder. `stop_monitor` cancels an active reminder by ID. An active ID cannot be reused.
 
-If the agent is busy, Sandpiper groups nearby reminders into one notification. A notification does not interrupt a tool call already in progress. Quitting, reloading, starting a new session, resuming a session, or forking clears the reminders. Compaction and navigation in the session tree leave them running.
+If the agent is busy, Sandpiper groups nearby reminders into one notification. A notification does not interrupt a tool call already in progress.
+
+## Resume, fork, and branch
+
+Sandpiper saves the pending reminders and monitors in the session, outside the model's context. Each branch of the session tree has its own set: the reminders the agent registered on that branch and has not yet seen fire or stopped.
+
+- **Reload, resume, or fork** restores the saved set of the branch you continue from. A new session starts with none.
+- **`/tree`** makes the running set match the branch you move to. Reminders registered only on another branch stop; reminders saved on the new branch start again. A reminder that fired on one branch still fires on another branch where it is pending.
+- **Times keep their original meaning.** A one-time reminder that came due while it was not running fires as soon as it is restored. Its notification joins the agent's next turn instead of starting one. A repeating reminder skips the intervals it missed and continues on its schedule.
+
+If Sandpiper cannot restore a reminder or monitor, for example because it expired while it was not running, it skips it and shows you a warning. The agent is not told. Compaction does not affect the saved set.

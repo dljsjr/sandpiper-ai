@@ -109,7 +109,15 @@ The CLI build externalizes `@earendil-works/*`, so `@earendil-works/pi-codemode`
 
 ### Lifetime and delivery
 
-Monitors live only as long as the session runtime, like background processes. They are cleared on `session_shutdown`, which Pi fires on quit, `/reload`, `/new`, `/resume`, and `/fork`. They survive `/tree` and compaction, which do not replace the runtime. Nothing is saved, so the branch question that saved state would raise does not come up.
+Running monitors stop on `session_shutdown`, which Pi fires on quit, `/reload`, `/new`, `/resume`, and `/fork`. Their registrations are saved, so the next runtime can restore them.
+
+The saved state is one `sandpiper:monitors` custom entry (`pi.appendEntry`, outside the model's context) holding every active registration, written whenever that set changes. Reconciling reads only the latest entry on the current branch. A registration is the plan with its absolute times. A scripted monitor adds the `start_monitor` tool call ID, a SHA-256 of its code, and its source. The code itself is read back from that tool call, which is always an earlier entry on the same branch. Per-run state and results are not saved, so a scheduled poller does not write an entry on every run.
+
+State is scoped to a branch: a notification lands in the current branch's context, so only the branch that registered a monitor should hear from it. On `session_start` (any reason) and `session_tree`, Sandpiper reconciles the live monitors against the branch's latest entry. It withdraws live monitors the branch never registered, without a notice. It restores saved monitors that are not live and leaves running the ones that are already live and match. A consequence is that a one-shot reminder can fire once on each branch where it is pending.
+
+On restore, original times apply. A registration whose expiry passed is not restored. A one-shot reminder or script that came due fires at once. Its notice joins the next turn instead of triggering one, because the user has just navigated or resumed. A repeating trigger skips missed ticks, since which ones were delivered is not saved. A scripted monitor whose tool call is missing or whose code hash differs is not restored. Any restore failure shows the user one warning per runtime and does not reach the agent's context; the user decides whether the agent should know. The hash catches accidental drift, not an attacker: anyone who can edit the code can also edit the session file.
+
+Known limits: two processes on the same session file each restore the same monitors, and `--no-session` saves nothing.
 
 Notifications use the existing `sendSystemNotification` path with `deliverAs: steer` and `triggerTurn: true`, as background process exits do. An idle agent wakes; a busy agent gets the notification at its next turn boundary. The notification's instructions, not a delivery mode, tell the agent whether to finish its current work first.
 
