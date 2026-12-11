@@ -50,6 +50,12 @@ linked to the answer twice.
 
 For upstream source browsing, see the [Pi coding-agent package](https://github.com/badlogic/pi-mono/tree/main/packages/coding-agent).
 
+## React to lifecycle events, not idle checks
+
+When extension code needs to act at a point in Pi's run, such as a turn boundary, the end of a run, or the end of a compaction, subscribe to the lifecycle event for that point: `turn_end`, `agent_settled`, `session_compact`, and the others listed in Pi's `extensions.md`. If the code needs to know whether a run is active, keep a flag from `agent_start` and `agent_settled`.
+
+Do not poll `ctx.isIdle()` on a timer or use it to infer run state from inside event handlers. Once a run starts, it stays false until `agent_settled`, so inside a run it is a constant. `ctx.isIdle()` and `ctx.waitForIdle()` are for code that has no lifecycle hook, such as a slash command handler that must wait for the agent before changing the session.
+
 ## Work from source
 
 Extension sources live in `extensions/` and package-owned source directories. The CLI bundles its built-in extensions, so run `bun run build` after you change one. Pi loads user and project extensions from TypeScript through jiti, without a build step.
