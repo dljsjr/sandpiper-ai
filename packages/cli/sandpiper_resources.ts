@@ -10,6 +10,7 @@ import {
   createContextManagementExtension,
   createMonitorExtension,
   createSandpiperIdentityExtension,
+  createSessionSummaryExtension,
   createSkillLoadingExtension,
   createTurnControlExtension,
   type SandpiperIdentityExtensionOptions,
@@ -57,6 +58,7 @@ export function createNeutralCapabilityExtensionFactories(
     inlineExtension('onepassword', createOnePasswordExtension(options, onePassword)),
     inlineExtension('github', createGitHubExtension({ ...options, versionControl: createGitHubVersionControl(host) })),
     inlineExtension('skill-loading', createSkillLoadingExtension(agentDir, options.skillLoading)),
+    inlineExtension('session-summaries', createSessionSummaryExtension()),
     inlineExtension('turn-control', createTurnControlExtension()),
     inlineExtension('context-management', createContextManagementExtension()),
     inlineExtension(

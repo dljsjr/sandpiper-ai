@@ -10,6 +10,7 @@ import { createMonitorNotifications } from './monitor-notifications.js';
 import { createMonitorPersistence } from './monitor-persistence.js';
 import { registerMonitorTools } from './monitor-tools.js';
 import { registerMonitorUi } from './monitor-ui.js';
+import { registerSessionSummaryHooks } from './session-summaries.js';
 import {
   createSkillLoadingOperations,
   registerSkillLoadingTool,
@@ -35,6 +36,12 @@ export function createTurnControlExtension(): ExtensionFactory {
 export function createContextManagementExtension(): ExtensionFactory {
   return (pi: ExtensionAPI) => {
     registerContextManagementHooks(pi);
+  };
+}
+
+export function createSessionSummaryExtension(): ExtensionFactory {
+  return (pi: ExtensionAPI) => {
+    registerSessionSummaryHooks(pi);
   };
 }
 
