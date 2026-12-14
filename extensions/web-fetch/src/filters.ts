@@ -1,9 +1,7 @@
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { toString as nodeText } from 'mdast-util-to-string';
-import { parseHtml } from './dom.js';
 import type { WebFetchFilterDetails, WebFetchFilterSpec, WebFetchFilterType } from './types.js';
 
-export type HtmlDocument = string;
 export type MarkdownDocument = string;
 
 export interface WebFetchFilterContext {
@@ -15,18 +13,7 @@ export interface WebFetchFilterResult<TContent> {
   readonly details: WebFetchFilterDetails;
 }
 
-export interface HtmlFilterObject {
-  readonly stage: 'html';
-  readonly selector: string;
-  readonly type: WebFetchFilterType;
-  filterHtml(
-    html: HtmlDocument,
-    context: WebFetchFilterContext,
-  ): WebFetchFilterResult<HtmlDocument> | Promise<WebFetchFilterResult<HtmlDocument>>;
-}
-
 export interface MarkdownFilterObject {
-  readonly stage: 'markdown';
   readonly type: WebFetchFilterType;
   filterMarkdown(
     markdown: MarkdownDocument,
@@ -34,7 +21,7 @@ export interface MarkdownFilterObject {
   ): WebFetchFilterResult<MarkdownDocument> | Promise<WebFetchFilterResult<MarkdownDocument>>;
 }
 
-export type WebFetchFilter = HtmlFilterObject | MarkdownFilterObject;
+export type WebFetchFilter = MarkdownFilterObject;
 
 function stripMarkdownLinks(text: string): string {
   return text.replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1');
@@ -65,6 +52,15 @@ function containsPhrase(text: string, phrase: string): boolean {
   return false;
 }
 
+/** The anchor GitHub and most Markdown renderers give a heading: its text, lowercased, without punctuation. */
+function headingSlug(text: string): string {
+  return text
+    .trim()
+    .toLocaleLowerCase()
+    .replace(/[^\p{L}\p{N}\s_-]/gu, '')
+    .replace(/\s/g, '-');
+}
+
 interface MarkdownHeading {
   readonly depth: number;
   readonly text: string;
@@ -81,47 +77,29 @@ function collectMarkdownHeadings(markdown: MarkdownDocument): readonly MarkdownH
   });
 }
 
-class CssSelectorFilter implements HtmlFilterObject {
-  readonly stage = 'html';
-  readonly type: WebFetchFilterType;
+/** Each heading's section: the heading and what follows it up to the next heading at its level or above. */
+function sections(markdown: MarkdownDocument, include: (heading: MarkdownHeading) => boolean): string[] {
+  const headings = collectMarkdownHeadings(markdown);
+  // Slice the source instead of serializing the tree, so each section keeps the author's formatting.
+  return headings.flatMap((heading, index) => {
+    if (!include(heading)) return [];
+    const end = headings.slice(index + 1).find((candidate) => candidate.depth <= heading.depth)?.start;
+    return [markdown.slice(heading.start, end).trim()];
+  });
+}
 
-  constructor(
-    type: WebFetchFilterType,
-    readonly selector: string,
-  ) {
-    this.type = type;
-  }
+/** The section of the heading whose anchor is `slug`, as a URL fragment names it. */
+export function markdownSlugSection(markdown: MarkdownDocument, slug: string): string | undefined {
+  return sections(markdown, (heading) => headingSlug(heading.text) === slug.toLocaleLowerCase())[0];
+}
 
-  filterHtml(html: HtmlDocument, context: WebFetchFilterContext): WebFetchFilterResult<HtmlDocument> {
-    const dom = parseHtml(html, context.url);
-
-    try {
-      const matches = Array.from(dom.window.document.querySelectorAll(this.selector));
-      return {
-        content: matches.map((element) => element.outerHTML).join('\n'),
-        details: {
-          type: this.type,
-          matched: matches.length > 0,
-          matchCount: matches.length,
-        },
-      };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      return {
-        content: '',
-        details: {
-          type: this.type,
-          matched: false,
-          matchCount: 0,
-          error: message,
-        },
-      };
-    }
-  }
+/** The section of the first heading with this text and depth, compared without Markdown markup. */
+export function markdownHeadingSection(markdown: MarkdownDocument, text: string, depth: number): string | undefined {
+  const target = normalizeHeadingText(text);
+  return sections(markdown, (heading) => heading.depth === depth && normalizeHeadingText(heading.text) === target)[0];
 }
 
 class MarkdownSectionFilter implements MarkdownFilterObject {
-  readonly stage = 'markdown';
   readonly type: WebFetchFilterType;
 
   constructor(
@@ -133,26 +111,23 @@ class MarkdownSectionFilter implements MarkdownFilterObject {
   }
 
   filterMarkdown(markdown: MarkdownDocument): WebFetchFilterResult<MarkdownDocument> {
-    const headings = collectMarkdownHeadings(markdown);
     const target = normalizeHeadingText(this.heading);
-    const candidates = headings
-      .map((heading, index) => ({ ...heading, index, text: normalizeHeadingText(heading.text) }))
-      .filter((heading) => this.level === undefined || heading.depth === this.level);
-    const exact = candidates.filter((heading) => heading.text === target);
-    const matches = exact.length > 0 ? exact : candidates.filter((heading) => containsPhrase(heading.text, target));
-
-    // Slice the source instead of serializing the tree, so each section keeps the author's formatting.
-    const sections = matches.map((heading) => {
-      const end = headings.slice(heading.index + 1).find((candidate) => candidate.depth <= heading.depth)?.start;
-      return markdown.slice(heading.start, end).trim();
-    });
+    const atLevel = (heading: MarkdownHeading) => this.level === undefined || heading.depth === this.level;
+    const exact = sections(markdown, (heading) => atLevel(heading) && normalizeHeadingText(heading.text) === target);
+    const matches =
+      exact.length > 0
+        ? exact
+        : sections(
+            markdown,
+            (heading) => atLevel(heading) && containsPhrase(normalizeHeadingText(heading.text), target),
+          );
 
     return {
-      content: sections.join('\n\n').trim(),
+      content: matches.join('\n\n').trim(),
       details: {
         type: this.type,
-        matched: sections.length > 0,
-        matchCount: sections.length,
+        matched: matches.length > 0,
+        matchCount: matches.length,
       },
     };
   }
@@ -161,10 +136,5 @@ class MarkdownSectionFilter implements MarkdownFilterObject {
 export function createWebFetchFilter(spec: WebFetchFilterSpec | undefined): WebFetchFilter | undefined {
   if (!spec) return undefined;
 
-  switch (spec.type) {
-    case 'css_selector':
-      return new CssSelectorFilter(spec.type, spec.selector);
-    case 'markdown_section':
-      return new MarkdownSectionFilter(spec.type, spec.heading, spec.level);
-  }
+  return new MarkdownSectionFilter(spec.type, spec.heading, spec.level);
 }

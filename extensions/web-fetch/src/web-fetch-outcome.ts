@@ -1,4 +1,4 @@
-import { type WebFetchFilterSpec, WebFetchFilterType } from './types.js';
+import type { WebFetchFilterSpec } from './types.js';
 
 interface WebFetchScope {
   readonly domain: 'web-fetch';
@@ -9,8 +9,6 @@ export type WebFetchPageDiagnostic = WebFetchScope &
   (
     | { readonly kind: 'http-error'; readonly level: 'error'; readonly statusCode: number }
     | { readonly kind: 'filter-no-match'; readonly level: 'info'; readonly filter: WebFetchFilterSpec }
-    | { readonly kind: 'invalid-selector'; readonly level: 'error'; readonly selector: string; readonly cause: string }
-    | { readonly kind: 'expected-html'; readonly level: 'error'; readonly contentType: string }
   );
 
 export type WebFetchOutcome =
@@ -28,13 +26,7 @@ export function renderWebFetchOutcome(outcome: WebFetchOutcome): string {
     case 'http-error':
       return `HTTP error: ${outcome.statusCode}`;
     case 'filter-no-match':
-      return outcome.filter.type === WebFetchFilterType.CssSelector
-        ? `No content matched CSS selector: ${outcome.filter.selector}`
-        : `No content matched Markdown section: ${outcome.filter.heading}`;
-    case 'invalid-selector':
-      return `CSS selector filter failed: ${outcome.cause}`;
-    case 'expected-html':
-      return `CSS selector filter failed: the response is ${outcome.contentType}, not HTML`;
+      return `No content matched Markdown section: ${outcome.filter.heading}`;
     case 'fetch-failed':
       return `${prefix} ${outcome.cause}`;
     case 'renderer-unavailable':

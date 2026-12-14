@@ -4,7 +4,7 @@ import { WebFetchFilterType } from './types.js';
 
 function createMarkdownSectionFilter(heading: string, level?: number): MarkdownFilterObject {
   const filter = createWebFetchFilter({ type: WebFetchFilterType.MarkdownSection, heading, level });
-  if (filter?.stage !== 'markdown') throw new Error('expected markdown filter');
+  if (!filter) throw new Error('expected a filter');
   return filter;
 }
 

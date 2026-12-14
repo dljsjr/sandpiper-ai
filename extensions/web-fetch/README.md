@@ -7,40 +7,52 @@ A Pi extension that adds a `web_fetch` tool. It fetches one web page and returns
 - An HTML page is reduced to its main content and converted to Markdown.
 - A Markdown or plain-text response is returned unchanged.
 - When a site offers its own Markdown version of a page, that version is returned and its URL is shown as `Markdown source`.
+- When the URL has a fragment, such as `#usage`, only the section it names is returned. See [URL fragments](#url-fragments).
+- A result over 2,000 lines or 50 KB shows its start, as Pi's `read` tool does, and saves the full text to a file. See [Long results](#long-results).
 - When the page links to related pages or to an index for agents, the result ends with an `<additional_content>` block that lists them. See [Additional content](#additional-content).
 
 Cancelling the turn, for example with Escape, stops a fetch that is still running, including a page that a headless browser is loading.
 
 ## Parameters
 
-| Parameter     | Type    | Required | Description                                                                                           |
-| ------------- | ------- | -------- | ----------------------------------------------------------------------------------------------------- |
-| `url`         | string  | yes      | The page to fetch                                                                                     |
-| `followLinks` | boolean | no       | Also return the links found in the content                                                            |
-| `filter`      | object  | no       | Return one part of the page: a CSS selector or a Markdown section                                     |
-| `render`      | boolean | no       | Load the page in a headless browser first. Present only when exactly one renderer is registered       |
-| `renderer`    | string  | no       | `none`, or the id of the renderer to load the page with. Present only when two or more are registered |
+| Parameter     | Type    | Required | Description                                                                                            |
+| ------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------ |
+| `url`         | string  | yes      | The page to fetch                                                                                      |
+| `followLinks` | boolean | no       | Also return the links found in the content                                                             |
+| `filter`      | object  | no       | Return one section of the page by its heading. See [Markdown section filter](#markdown-section-filter) |
+| `render`      | boolean | no       | Load the page in a headless browser first. Present only when exactly one renderer is registered        |
+| `renderer`    | string  | no       | `none`, or the id of the renderer to load the page with. Present only when two or more are registered  |
 
-### Filters
+### Markdown section filter
 
-| Filter             | Fields                        | Applies to                                                                   |
-| ------------------ | ----------------------------- | ---------------------------------------------------------------------------- |
-| `css_selector`     | `selector`                    | HTML pages. Returns every matching element                                   |
-| `markdown_section` | `heading`, `level` (optional) | The Markdown text. Returns the section under a heading, with its subsections |
+The filter is `{ "type": "markdown_section", "heading": "...", "level": 2 }`, with `level` optional. It returns the section under a heading, with its subsections, from the Markdown text of any page.
 
 A heading matches when its text equals the requested text. When no heading is an exact match, headings that contain the text as a whole phrase match: `0.80.1` finds `## [0.80.1] - 2026-06-23` but not `## [0.80.10]`. Matching ignores case, repeated whitespace, and Markdown markup, and every matching section is returned.
 
 ## How a page is read
 
-`web_fetch` requests the page with the Fetch API, follows redirects, and gives up after 30 seconds. A status of 400 or more returns a tool error with the HTTP status. An invalid filter also returns a tool error. A valid filter with no matches returns a notice instead.
+`web_fetch` requests the page with the Fetch API, follows redirects, and gives up after 30 seconds. A status of 400 or more returns a tool error with the HTTP status. A filter with no matches returns a notice instead.
 
 The response's media type picks the path. A `text/markdown`, `text/x-markdown`, or `text/plain` response is Markdown text and is returned as it is. Every other response is read as HTML:
 
 1. jsdom parses the HTML. It runs no scripts, loads no remote resources, and drops its console output, such as CSS parse errors.
-2. A `css_selector` filter keeps the matching elements. Without one, Readability extracts the main content and the title, excerpt, byline, and site name. When Readability finds no content, the whole page is converted.
+2. Readability extracts the main content and the title, excerpt, byline, and site name. When Readability finds no content, the whole page is converted. A URL fragment that names a section replaces this step with that section.
 3. Turndown converts the HTML to Markdown.
 
-A `markdown_section` filter works on the Markdown text from either path. It finds the headings at the top level of the document and cuts each matching section out of the source text, so the section keeps its original formatting. A `css_selector` filter on a Markdown or plain-text response returns an error.
+A `markdown_section` filter works on the Markdown text from either path. It finds the headings at the top level of the document and cuts each matching section out of the source text, so the section keeps its original formatting.
+
+### URL fragments
+
+Browsers send no fragment to the server, so `web_fetch` reads it from the URL. Without a filter, it returns only the section the fragment names, and the result says so on a `Section:` line. A filter wins over the fragment.
+
+- **HTML**: the element whose `id` or anchor `name` is the fragment, or GitHub's `user-content-` prefixed id, marks the section. When it is a heading, is inside one, or holds one, the section runs from there to the next heading at the same level or above, inside the page's `main` or `article`. That covers headings with ids, sections and rustdoc items that hold their heading, and empty anchors next to a heading. A definition term (`dt`) returns with its descriptions. Any other element returns alone.
+- **Markdown**: the fragment matches a heading's anchor as GitHub writes it: lowercased, punctuation removed, spaces turned into hyphens. For a site's own Markdown version, a fragment that matches no anchor finds the section by the text of the page's heading with that id.
+
+When nothing matches, as with GitHub's line fragments such as `#L10`, the whole page is returned with a note that no section matched.
+
+### Long results
+
+A result longer than Pi's tool output limit, 2,000 lines or 50 KB, shows its first lines. The page text is saved to a file in the temp directory, and a note gives its path and the `read` offset to continue from. The additional content block stays at the end of the result.
 
 ### The site's own Markdown version
 
@@ -49,7 +61,7 @@ A page that a site wrote in Markdown is better than a conversion of its HTML. `w
 1. The request lists `text/markdown` first in its `Accept` header. A server that honors it answers with Markdown.
 2. When the answer is HTML and the page advertises `rel="alternate" type="text/markdown"`, in its `Link` header or a `<link>` element, `web_fetch` fetches that URL. It uses the answer only when the URL is on the page's own origin, is not an `llms.txt` file such as `llms-full.txt`, and the answer has a Markdown media type. An `llms.txt` file covers many pages, and one site declares its whole-site file as the Markdown version of every page. The title and the other metadata still come from the HTML page.
 
-`web_fetch` does not guess `.md` URLs. A call with a `css_selector` filter or with rendering asks for HTML and ignores the Markdown version.
+`web_fetch` does not guess `.md` URLs. A call with rendering asks for HTML and ignores the Markdown version.
 
 ### `llms.txt` discovery
 
@@ -186,7 +198,7 @@ The pipeline is framework-independent; only `src/index.ts` imports Pi.
 - **`FetchAdapter`** is the interface for getting a page. `SimpleFetchAdapter` uses the Fetch API. `RendererFetchAdapter` calls the session's renderer.
 - `src/render.ts` holds the renderer contract, the collector, and the command runner.
 - `src/lightpanda-renderer.ts` and `src/obscura-renderer.ts` are the bundled renderers. `src/renderer-extensions.ts` wraps each one in an extension that registers it.
-- `src/pipeline.ts` turns a fetched page into Markdown and applies filters.
+- `src/pipeline.ts` turns a fetched page into Markdown and applies filters. `src/fragments.ts` finds the section a URL fragment names.
 - `src/llms-txt.ts` and `src/link-relations.ts` find a site's `llms.txt`, a page's Markdown version, and the page links in the additional content.
 
 Renderers reach `web_fetch` the way prompt contributions reach the prompt builder ([explanation](../../docs/dev/prompt-contributions.md)). From `session_start`, `web_fetch` listens on the `sandpiper:web-fetch-renderer` event bus channel. Extensions emit their renderers during `resources_discover`. On the first `before_agent_start`, `web_fetch` stops listening and, when a renderer is registered, registers its tool again with the matching parameters. A registration carries the `render` function that `web_fetch` calls. The event bus carries only the registration, because it is synchronous, returns nothing, and drops messages that have no listener.
@@ -195,6 +207,7 @@ The tool is registered twice on purpose. Registering at load puts its prompt ent
 
 Some design choices:
 
+- There is no CSS selector filter. A model writes a selector for a page it has not seen yet, and a plain-text answer has no elements to select. Sections come from headings the model can read, or from the fragment in a link it already has.
 - Rendering is explicit, not an automatic fallback. A page of loading placeholders looks like valid content, and sites that a normal fetch can read can refuse automated browsers.
 - Renderers run commands from an argument list, never through a shell, and receive only a normalized `http` or `https` URL. The Lightpanda Node package was rejected because it builds a shell command from the URL.
 - HTML becomes Markdown rather than a syntax tree: a tree encoded for the model carries per-node overhead and is several times larger than the Markdown for the same page.

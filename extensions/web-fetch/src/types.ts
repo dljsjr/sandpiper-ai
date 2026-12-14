@@ -27,14 +27,7 @@ export interface ExtractedLink {
 
 /** Supported targeted extraction filter kinds. */
 export enum WebFetchFilterType {
-  CssSelector = 'css_selector',
   MarkdownSection = 'markdown_section',
-}
-
-/** Extract content from HTML elements matching a CSS selector. */
-export interface CssSelectorFilterSpec {
-  readonly type: WebFetchFilterType.CssSelector;
-  readonly selector: string;
 }
 
 /** Extract content from a Markdown heading section. */
@@ -45,14 +38,13 @@ export interface MarkdownSectionFilterSpec {
 }
 
 /** Declarative filter specs accepted by the web_fetch tool. */
-export type WebFetchFilterSpec = CssSelectorFilterSpec | MarkdownSectionFilterSpec;
+export type WebFetchFilterSpec = MarkdownSectionFilterSpec;
 
 /** Structured metadata about an applied targeted extraction filter. */
 export interface WebFetchFilterDetails {
   readonly type: WebFetchFilterType;
   readonly matched: boolean;
   readonly matchCount: number;
-  readonly error?: string;
 }
 
 /** Structured output returned by the web_fetch tool. */
@@ -112,6 +104,8 @@ interface WebFetchPage {
   readonly llmsTxt?: LlmsTxtProbeResult;
   /** Links the page declares to related resources, when it declares any. */
   readonly pageLinks?: PageLinks;
+  /** The URL's fragment, and whether the content is only the section it names. */
+  readonly fragment?: { readonly id: string; readonly matched: boolean };
   /** Targeted extraction filter metadata, when a filter was applied. */
   readonly filter?: WebFetchFilterDetails;
   /** Extracted links (when requested). */

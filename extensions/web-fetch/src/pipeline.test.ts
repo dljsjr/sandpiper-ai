@@ -110,7 +110,49 @@ const ALTERNATE_MARKDOWN = [
   'The site wrote this Markdown.',
   '',
 ].join('\n');
-let alternateRequests = 0;
+const FRAGMENT_PAGE = `
+<html>
+<head><title>Fragment Test</title></head>
+<body>
+  <nav><a href="#configuration">Configuration</a></nav>
+  <main>
+    <h1>Fragment Test</h1>
+    <h2>Overview</h2>
+    <p>Overview content stays out.</p>
+    <h2 id="configuration">Configuration</h2>
+    <p>Configuration content comes back.</p>
+    <h3>Advanced</h3>
+    <p>Advanced content stays inside the section.</p>
+    <h2>Reference</h2>
+    <p>Reference content stays out.</p>
+    <h3>spawnSync()<a class="mark" href="#spawn-sync" id="spawn-sync">#</a></h3>
+    <p>Spawn content comes back.</p>
+    <h3>exec()</h3>
+    <p>Exec content stays out.</p>
+    <div class="markdown-heading"><h3>Install</h3><a id="user-content-install" class="anchor" href="#install"></a></div>
+    <p>Install content comes back.</p>
+    <h3>Build</h3>
+    <p>Build content stays out.</p>
+    <details><summary><section id="method.split"><span class="since">1.0.0</span><h4>pub fn split</h4></section></summary>
+      <div class="docblock"><p>Splits the string.</p></div></details>
+    <details><summary><section id="method.join"><span class="since">1.3.0</span><h4>pub fn join</h4></section></summary>
+      <div class="docblock"><p>Joins the strings.</p></div></details>
+    <dl class="py function">
+      <dt id="asyncio.create_task">asyncio.create_task(coro)</dt>
+      <dd><p>Wraps the coroutine.</p></dd>
+      <dt id="asyncio.sleep">asyncio.sleep(delay)</dt>
+      <dd><p>Blocks for delay seconds.</p></dd>
+    </dl>
+    <a name="legacy"></a>
+    <h2>Legacy</h2>
+    <p>Legacy content comes back.</p>
+    <h2>Last</h2>
+    <p>Last content.</p>
+  </main>
+  <footer><p>Footer content stays out.</p></footer>
+</body>
+</html>
+`;
 
 function missingLlmsTxt(url: string): LlmsTxtProbeResult {
   return { checked: true, exists: false, status: 'missing', url, checkedAt: '2026-11-11T00:00:00.000Z' };
@@ -155,7 +197,6 @@ function respond(request: Request): Response {
         ? reply('# Negotiated\n\nMarkdown from the server.', 'text/markdown')
         : reply(TARGETED_PAGE);
     case '/alt/page.md':
-      alternateRequests += 1;
       return reply(ALTERNATE_MARKDOWN, 'text/markdown; charset=utf-8');
     case '/advertised-link':
     case '/advertised-broken': {
@@ -164,6 +205,13 @@ function respond(request: Request): Response {
         TARGETED_PAGE.replace('<head>', `<head><link rel="alternate" type="text/markdown" href="${target}">`),
       );
     }
+    case '/fragments':
+      return reply(FRAGMENT_PAGE);
+    case '/advertised-ids':
+      return reply(
+        '<html><head><title>Ids</title><link rel="alternate" type="text/markdown" href="/alt/page.md"></head>' +
+          '<body><h2 id="intro-text">Target Guide</h2><p>Intro.</p><h2 id="sec-api">API</h2><p>API.</p></body></html>',
+      );
     case '/advertised-header':
       return reply(TARGETED_PAGE, 'text/html', { Link: '</alt/page.md>; rel="alternate"; type="text/markdown"' });
     case '/alt/missing.md':
@@ -185,7 +233,6 @@ describe('fetchAndExtract', () => {
     const fixture = createFetchFixture(respond);
     fetchAndExtract = createFetchPipeline({ ...fixture, now: () => 0 });
     adapter = new SimpleFetchAdapter(fixture);
-    alternateRequests = 0;
   });
 
   it('should fetch and return markdown content from an article page', async () => {
@@ -297,15 +344,6 @@ describe('fetchAndExtract', () => {
     expect(result.content).toBe('# Negotiated\n\nMarkdown from the server.');
   });
 
-  it('should ask for HTML when a CSS selector filter needs it', async () => {
-    const result = await fetchAndExtract(adapter, `${baseUrl}/negotiated`, {
-      filter: { type: WebFetchFilterType.CssSelector, selector: '#api' },
-    });
-
-    expect(result.content).toContain('Only API content should be returned.');
-    expect(result.filter).toMatchObject({ matched: true, matchCount: 1 });
-  });
-
   it.each([
     ['link element', '/advertised-link'],
     ['Link header', '/advertised-header'],
@@ -334,15 +372,6 @@ describe('fetchAndExtract', () => {
     expect(result.content).toContain('Only API content should be returned.');
     expect(result.content).not.toContain('Soft not-found page');
     expect(result.markdownSource).toBeUndefined();
-  });
-
-  it('should not fetch the advertised Markdown version for a CSS selector filter', async () => {
-    const result = await fetchAndExtract(adapter, `${baseUrl}/advertised-link`, {
-      filter: { type: WebFetchFilterType.CssSelector, selector: '#api' },
-    });
-
-    expect(result.content).toContain('Only API content should be returned.');
-    expect(alternateRequests).toBe(0);
   });
 
   it('should keep the rendered page instead of the advertised Markdown version when rendering', async () => {
@@ -417,54 +446,6 @@ describe('fetchAndExtract', () => {
     expect(result.links?.length).toBeGreaterThan(0);
     const docLink = result.links?.find((l) => l.href.includes('example.com/docs'));
     expect(docLink).toBeDefined();
-  });
-
-  it('should apply a CSS selector filter before markdown conversion', async () => {
-    const result = await fetchAndExtract(adapter, `${baseUrl}/targeted`, {
-      filter: { type: WebFetchFilterType.CssSelector, selector: '#api' },
-    });
-
-    expect(result.title).toBe('Target Test');
-    expect(result.content).toContain('Only API content should be returned.');
-    expect(result.content).not.toContain('Intro content should be ignored.');
-    expect(result.content).not.toContain('Ignored appendix content.');
-    expect(result.filter).toEqual({ type: WebFetchFilterType.CssSelector, matched: true, matchCount: 1 });
-  });
-
-  it('should extract links from the selected CSS fragment when followLinks is true', async () => {
-    const result = await fetchAndExtract(adapter, `${baseUrl}/targeted`, {
-      followLinks: true,
-      filter: { type: WebFetchFilterType.CssSelector, selector: '#api' },
-    });
-
-    expect(result.links).toEqual([{ text: 'API Reference', href: '/api/ref' }]);
-  });
-
-  it('should return a non-fatal message when a CSS selector matches nothing', async () => {
-    const result = await fetchAndExtract(adapter, `${baseUrl}/targeted`, {
-      filter: { type: WebFetchFilterType.CssSelector, selector: '.missing' },
-    });
-
-    expect(result.diagnostic).toMatchObject({
-      kind: 'filter-no-match',
-      level: 'info',
-      filter: { selector: '.missing' },
-    });
-    expect(result.filter).toEqual({ type: WebFetchFilterType.CssSelector, matched: false, matchCount: 0 });
-  });
-
-  it('should return a non-fatal message when a CSS selector is invalid', async () => {
-    const result = await fetchAndExtract(adapter, `${baseUrl}/targeted`, {
-      filter: { type: WebFetchFilterType.CssSelector, selector: '[' },
-    });
-
-    expect(result.diagnostic).toMatchObject({
-      kind: 'invalid-selector',
-      level: 'error',
-      selector: '[',
-      cause: expect.any(String),
-    });
-    expect(result.filter).toMatchObject({ type: WebFetchFilterType.CssSelector, matched: false, matchCount: 0 });
   });
 
   it('should apply a Markdown section filter after markdown conversion', async () => {
@@ -566,16 +547,77 @@ describe('fetchAndExtract', () => {
     expect(result.links).toEqual([{ text: 'migration guide', href: 'https://example.com/migrate' }]);
   });
 
-  it('should explain that a CSS selector cannot apply to a plain-text document', async () => {
-    const result = await fetchAndExtract(adapter, `${baseUrl}/CHANGELOG.md`, {
-      filter: { type: WebFetchFilterType.CssSelector, selector: 'h2' },
+  describe('a URL fragment', () => {
+    it.each([
+      ['a heading id', 'configuration', 'Configuration content comes back.', ['Advanced content stays inside']],
+      ['an id inside a heading', 'spawn-sync', 'Spawn content comes back.', []],
+      ['an empty anchor before a heading', 'legacy', 'Legacy content comes back.', []],
+      ['a section that holds only its heading', 'method.split', 'Splits the string.', ['1.0.0']],
+      ['an empty anchor after a heading', 'install', 'Install content comes back.', []],
+      ['a definition term', 'asyncio.create_task', 'Wraps the coroutine.', []],
+    ])('returns the section that %s starts', async (_name, id, wanted, alsoWanted) => {
+      const result = await fetchAndExtract(adapter, `${baseUrl}/fragments#${id}`);
+
+      expect(result.content).toContain(wanted);
+      for (const text of alsoWanted) expect(result.content).toContain(text);
+      for (const text of [
+        'Overview content stays out.',
+        'Reference content stays out.',
+        'Exec content stays out.',
+        'Joins the strings.',
+        'Build content stays out.',
+        '1.3.0',
+        'Blocks for delay seconds.',
+        'Footer content stays out.',
+      ]) {
+        expect(result.content).not.toContain(text);
+      }
+      expect(result.fragment).toEqual({ id, matched: true });
+      expect(result.title).toBe('Fragment Test');
     });
 
-    expect(result.diagnostic).toMatchObject({ kind: 'expected-html', level: 'error', contentType: 'text/plain' });
-    expect(result.filter).toEqual({
-      type: WebFetchFilterType.CssSelector,
-      matched: false,
-      matchCount: 0,
+    it('returns the whole page when no element has the id', async () => {
+      const result = await fetchAndExtract(adapter, `${baseUrl}/fragments#L10-L20`);
+
+      expect(result.content).toContain('Overview content stays out.');
+      expect(result.fragment).toEqual({ id: 'L10-L20', matched: false });
+    });
+
+    it('lets an explicit Markdown section filter win over the fragment', async () => {
+      const result = await fetchAndExtract(adapter, `${baseUrl}/fragments#configuration`, {
+        filter: { type: WebFetchFilterType.MarkdownSection, heading: 'Last' },
+      });
+
+      expect(result.content).toContain('Last content.');
+      expect(result.fragment).toBeUndefined();
+    });
+
+    it('extracts links from the section when followLinks is true', async () => {
+      const result = await fetchAndExtract(adapter, `${baseUrl}/fragments#spawn-sync`, { followLinks: true });
+
+      expect(result.links).toEqual([{ text: '#', href: '#spawn-sync' }]);
+    });
+
+    it('matches a heading slug in a plain-text Markdown document', async () => {
+      const result = await fetchAndExtract(adapter, `${baseUrl}/CHANGELOG.md#0801---2026-06-23`);
+
+      expect(result.content?.startsWith('## [0.80.1] - 2026-06-23')).toBe(true);
+      expect(result.content).not.toContain('First release.');
+      expect(result.fragment).toEqual({ id: '0801---2026-06-23', matched: true });
+    });
+
+    it('matches a heading slug in the advertised Markdown version', async () => {
+      const result = await fetchAndExtract(adapter, `${baseUrl}/advertised-link#api`);
+
+      expect(result.content).toBe('## API\n\nThe site wrote this Markdown.');
+      expect(result.fragment).toEqual({ id: 'api', matched: true });
+    });
+
+    it("finds the advertised Markdown section by the text of the page's heading with that id", async () => {
+      const result = await fetchAndExtract(adapter, `${baseUrl}/advertised-ids#sec-api`);
+
+      expect(result.content).toBe('## API\n\nThe site wrote this Markdown.');
+      expect(result.markdownSource).toBe(`${baseUrl}/alt/page.md`);
     });
   });
 

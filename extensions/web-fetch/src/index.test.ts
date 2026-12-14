@@ -64,11 +64,16 @@ it('delivers a failed web_fetch result to the model with its error flag', async 
   expect(model.requests[1]?.messages.find(({ role }) => role === 'toolResult')).toMatchObject({ isError: true });
 });
 
-const filters: readonly JsonObject[] = [
-  { type: WebFetchFilterType.CssSelector, selector: '.article' },
-  { type: WebFetchFilterType.MarkdownSection, heading: 'Usage', level: 2 },
-];
-it.each(filters)('passes the $type union arm from Pi to the operation with the turn signal', async (filter) => {
+it('offers only the Markdown section filter', async () => {
+  const { proc } = await open([], { text: 'done' });
+  const parameters = proc.session.getToolDefinition(tool)?.parameters;
+
+  expect(JSON.stringify(parameters)).not.toContain('css_selector');
+  expect(JSON.stringify(parameters)).toContain('markdown_section');
+});
+
+const filters: readonly JsonObject[] = [{ type: WebFetchFilterType.MarkdownSection, heading: 'Usage', level: 2 }];
+it.each(filters)('passes the $type filter from Pi to the operation with the turn signal', async (filter) => {
   const { proc, adapter, executeWebFetchTool } = await open(
     [],
     { toolCall: tool, arguments: { url, filter } },

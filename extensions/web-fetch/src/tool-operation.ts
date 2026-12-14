@@ -1,3 +1,4 @@
+import { DEFAULT_MAX_BYTES, formatSize, truncateHead } from '@earendil-works/pi-coding-agent';
 import { errorMessage } from '../../../packages/core/src/utils.js';
 import type { createFetchPipeline } from './pipeline.js';
 import { NO_RENDERER } from './render.js';
@@ -33,6 +34,8 @@ interface FetchedPageDetails {
   readonly llmsTxt?: LlmsTxtProbeResult;
   readonly filter?: WebFetchFilterDetails;
   readonly diagnostic?: Extract<WebFetchOutcome, { level: 'info' }>;
+  /** The file holding the full text, when the result shows only its start. */
+  readonly fullTextPath?: string;
 }
 
 export type WebFetchToolDetails = FetchedPageDetails | Extract<WebFetchOutcome, { level: 'error' }>;
@@ -45,6 +48,8 @@ export interface WebFetchToolResult {
 
 export interface WebFetchToolDependencies {
   readonly fetchAndExtract: ReturnType<typeof createFetchPipeline>;
+  /** Saves text the result is too long to show and returns the file's path. */
+  readonly saveFullText: (text: string) => Promise<string>;
   /** Adapters that load pages in a headless browser, by renderer id. */
   readonly renderAdapters?: ReadonlyMap<string, FetchAdapter>;
   /** The agent turn's abort signal. Aborting it stops the fetch. */
@@ -90,7 +95,15 @@ function formatAdditionalContent(result: WebFetchResult): string | undefined {
   return ['<additional_content>', ...elements.map((element) => `  ${element}`), '</additional_content>'].join('\n');
 }
 
-export function formatWebFetchResult(result: WebFetchResult): string {
+function fragmentLine(fragment: WebFetchResult['fragment']): string {
+  if (!fragment) return '';
+  return fragment.matched
+    ? `\nSection: #${fragment.id}. Fetch the URL without the fragment for the whole page.`
+    : `\nNo section matched #${fragment.id}, so this is the whole page.`;
+}
+
+/** The page text: the URL, metadata, content, and links found on the page. */
+function formatPageText(result: WebFetchResult): string {
   const header = [
     result.title && `# ${result.title}`,
     result.byline && `*By ${result.byline}*`,
@@ -103,17 +116,42 @@ export function formatWebFetchResult(result: WebFetchResult): string {
   const text = result.diagnostic ? renderWebFetchOutcome(result.diagnostic) : result.content;
   const body = header ? `${header}\n\n---\n\n${text}` : text;
   const source = result.markdownSource ? `\nMarkdown source: ${result.markdownSource}` : '';
-  let output = `URL: ${result.url}${source}\n\n${body}`;
+  let output = `URL: ${result.url}${source}${fragmentLine(result.fragment)}\n\n${body}`;
 
   if (result.links && result.links.length > 0) {
     const linkList = result.links.map((link) => `- [${link.text}](${link.href})`).join('\n');
     output += `\n\n---\n\n## Links found on page\n\n${linkList}`;
   }
 
-  const additionalContent = formatAdditionalContent(result);
-  if (additionalContent) output += `\n\n---\n\n${additionalContent}`;
-
   return output;
+}
+
+function withAdditionalContent(pageText: string, result: WebFetchResult): string {
+  const additionalContent = formatAdditionalContent(result);
+  return additionalContent ? `${pageText}\n\n---\n\n${additionalContent}` : pageText;
+}
+
+export function formatWebFetchResult(result: WebFetchResult): string {
+  return withAdditionalContent(formatPageText(result), result);
+}
+
+/**
+ * The result's text within Pi's tool output limits. Longer page text shows its start, as Pi's read
+ * tool does, and is saved whole so the model can read on. The additional content block stays visible.
+ */
+async function boundedText(
+  result: WebFetchResult,
+  saveFullText: WebFetchToolDependencies['saveFullText'],
+): Promise<{ readonly text: string; readonly fullTextPath?: string }> {
+  const pageText = formatPageText(result);
+  const truncation = truncateHead(pageText);
+  if (!truncation.truncated) return { text: withAdditionalContent(pageText, result) };
+
+  const fullTextPath = await saveFullText(pageText);
+  const shown = `lines 1-${truncation.outputLines} of ${truncation.totalLines}`;
+  const limit = truncation.truncatedBy === 'bytes' ? ` (${formatSize(DEFAULT_MAX_BYTES)} limit)` : '';
+  const note = `[Showing ${shown}${limit}. Full text: ${fullTextPath}. Read it with offset=${truncation.outputLines + 1} to continue.]`;
+  return { text: withAdditionalContent(`${truncation.content}\n\n${note}`, result), fullTextPath };
 }
 
 /** The renderer id a call names, when it names one. */
@@ -166,7 +204,8 @@ export async function executeWebFetchTool(
       ...(selected.render ? { render: true } : {}),
     });
 
-    const content = [{ type: 'text' as const, text: formatWebFetchResult(result) }];
+    const { text, fullTextPath } = await boundedText(result, dependencies.saveFullText);
+    const content = [{ type: 'text' as const, text }];
     const { diagnostic } = result;
     if (diagnostic?.level === 'error') return { content, details: diagnostic, isError: true };
     return {
@@ -177,6 +216,7 @@ export async function executeWebFetchTool(
         ...(result.llmsTxt === undefined ? {} : { llmsTxt: result.llmsTxt }),
         ...(result.filter === undefined ? {} : { filter: result.filter }),
         ...(diagnostic === undefined ? {} : { diagnostic }),
+        ...(fullTextPath === undefined ? {} : { fullTextPath }),
       },
     };
   } catch (error) {

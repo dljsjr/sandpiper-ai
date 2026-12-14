@@ -8,23 +8,6 @@ it('renders each fetch failure with its URL and a cause or a recovery step', () 
   const cases: readonly (readonly [WebFetchOutcome, string])[] = [
     [{ ...common, kind: 'http-error', statusCode: 500 }, 'HTTP error: 500'],
     [
-      { ...common, kind: 'invalid-selector', selector: '[', cause: 'Invalid selector' },
-      'CSS selector filter failed: Invalid selector',
-    ],
-    [
-      { ...common, kind: 'expected-html', contentType: 'text/plain' },
-      'CSS selector filter failed: the response is text/plain, not HTML',
-    ],
-    [
-      {
-        ...common,
-        level: 'info',
-        kind: 'filter-no-match',
-        filter: { type: WebFetchFilterType.CssSelector, selector: '#missing' },
-      },
-      'No content matched CSS selector: #missing',
-    ],
-    [
       {
         ...common,
         level: 'info',

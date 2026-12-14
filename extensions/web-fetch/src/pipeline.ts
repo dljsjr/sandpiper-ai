@@ -8,10 +8,12 @@ import { htmlToMarkdown } from './convert.js';
 import { extractContent, extractDocumentMetadata, extractLinksFromHtml, extractLinksFromMarkdown } from './extract.js';
 import {
   createWebFetchFilter,
-  type HtmlFilterObject,
   type MarkdownFilterObject,
+  markdownHeadingSection,
+  markdownSlugSection,
   type WebFetchFilter,
 } from './filters.js';
+import { htmlFragmentHeading, htmlFragmentSection, urlFragment } from './fragments.js';
 import {
   findLlmsTxtLink,
   findMarkdownAlternate,
@@ -22,14 +24,13 @@ import {
 } from './link-relations.js';
 import { createLlmsTxtDiscovery, declaredLlmsTxt } from './llms-txt.js';
 import { isMarkdownMediaType } from './media-types.js';
-import {
-  type FetchAdapter,
-  type FetchResult,
-  type LlmsTxtProbeResult,
-  type WebFetchContent,
-  type WebFetchFilterSpec,
-  WebFetchFilterType,
-  type WebFetchResult,
+import type {
+  FetchAdapter,
+  FetchResult,
+  LlmsTxtProbeResult,
+  WebFetchContent,
+  WebFetchFilterSpec,
+  WebFetchResult,
 } from './types.js';
 
 export interface PipelineOptions {
@@ -74,51 +75,6 @@ async function applyMarkdownFilter(
   };
 }
 
-async function applyHtmlFilter(
-  html: string,
-  url: string,
-  filter: HtmlFilterObject,
-  llmsTxt: LlmsTxtProbeResult,
-  options?: PipelineOptions,
-): Promise<WebFetchResult> {
-  const metadata = extractDocumentMetadata(html, url);
-  const filtered = await filter.filterHtml(html, { url });
-
-  if (!filtered.details.matched) {
-    return {
-      url,
-      title: metadata.title,
-      excerpt: metadata.excerpt,
-      byline: metadata.byline,
-      siteName: metadata.siteName,
-      diagnostic: filtered.details.error
-        ? {
-            domain: 'web-fetch',
-            kind: 'invalid-selector',
-            level: 'error',
-            url,
-            selector: filter.selector,
-            cause: filtered.details.error,
-          }
-        : noMatch(url, { type: WebFetchFilterType.CssSelector, selector: filter.selector }),
-      llmsTxt,
-      filter: filtered.details,
-    };
-  }
-
-  return {
-    url,
-    title: metadata.title,
-    excerpt: metadata.excerpt,
-    byline: metadata.byline,
-    siteName: metadata.siteName,
-    content: htmlToMarkdown(filtered.content),
-    llmsTxt,
-    filter: filtered.details,
-    ...(options?.followLinks ? { links: extractLinksFromHtml(filtered.content, url) } : {}),
-  };
-}
-
 function declaredRelations(fetchResult: FetchResult, isText: boolean): readonly LinkRelation[] {
   if (fetchResult.statusCode >= 400) return [];
 
@@ -147,13 +103,20 @@ async function fetchMarkdownAlternate(
   }
 }
 
+/** The result narrowed to the section a URL fragment names, or the whole result marked unmatched. */
+function fragmentResult(result: WebFetchContent, id: string, section: string | undefined): WebFetchContent {
+  return section === undefined
+    ? { ...result, fragment: { id, matched: false } }
+    : { ...result, content: section, fragment: { id, matched: true } };
+}
+
 /** Finish a result whose content is already Markdown text. */
 async function markdownTextResult(
   result: WebFetchContent,
   filter: WebFetchFilter | undefined,
   options: PipelineOptions | undefined,
 ): Promise<WebFetchResult> {
-  if (filter?.stage === 'markdown' && options?.filter) {
+  if (filter && options?.filter) {
     return applyMarkdownFilter(result.content, result, filter, options.filter, options);
   }
 
@@ -177,7 +140,9 @@ async function fetchAndExtract(
   host: Pick<Host, 'now'>,
 ): Promise<WebFetchResult> {
   const filter = createWebFetchFilter(options?.filter);
-  const needsHtml = filter?.stage === 'html' || options?.render === true;
+  // An explicit filter says which part of the page to read, so it wins over the fragment.
+  const fragment = filter ? undefined : urlFragment(url);
+  const needsHtml = options?.render === true;
   // Start discovery with the page request, so the page rarely waits for it.
   const earlyDiscovery = discover(url);
   const fetchResult = await adapter.fetch(url, { htmlOnly: needsHtml, signal: options?.signal });
@@ -202,6 +167,7 @@ async function fetchAndExtract(
     alternate,
     llmsTxt,
     filter,
+    fragment,
     options,
   );
   const pageLinks = findPageLinks(relations, fetchResult.url);
@@ -215,6 +181,7 @@ async function pageResult(
   alternate: FetchResult | undefined,
   llmsTxt: LlmsTxtProbeResult,
   filter: WebFetchFilter | undefined,
+  fragment: string | undefined,
   options: PipelineOptions | undefined,
 ): Promise<WebFetchResult> {
   if (fetchResult.statusCode >= 400) {
@@ -245,36 +212,42 @@ async function pageResult(
       content: fetchResult.body,
       llmsTxt,
     };
-    if (filter?.stage === 'html' && options?.filter) {
-      return {
-        ...result,
-        content: undefined,
-        diagnostic: {
-          domain: 'web-fetch',
-          kind: 'expected-html',
-          level: 'error',
-          url: result.url,
-          contentType: textMediaType,
-        },
-        filter: { type: filter.type, matched: false, matchCount: 0 },
-      };
-    }
-
-    return markdownTextResult(result, filter, options);
+    const narrowed =
+      fragment === undefined ? result : fragmentResult(result, fragment, markdownSlugSection(result.content, fragment));
+    return markdownTextResult(narrowed, filter, options);
   }
 
   if (alternate) {
     const metadata = extractDocumentMetadata(fetchResult.body, fetchResult.url);
-    return markdownTextResult(
-      { url: fetchResult.url, ...metadata, content: alternate.body, llmsTxt, markdownSource: alternate.url },
-      filter,
-      options,
-    );
+    const result = {
+      url: fetchResult.url,
+      ...metadata,
+      content: alternate.body,
+      llmsTxt,
+      markdownSource: alternate.url,
+    };
+    if (fragment === undefined) return markdownTextResult(result, filter, options);
+    // The page's ids need not be the Markdown's heading slugs, so fall back to the text of the heading with that id.
+    const heading = htmlFragmentHeading(fetchResult.body, fetchResult.url, fragment);
+    const section =
+      markdownSlugSection(result.content, fragment) ??
+      (heading && markdownHeadingSection(result.content, heading.text, heading.depth));
+    return markdownTextResult(fragmentResult(result, fragment, section), filter, options);
   }
 
-  if (filter?.stage === 'html') {
-    return applyHtmlFilter(fetchResult.body, fetchResult.url, filter, llmsTxt, options);
+  const section = fragment === undefined ? undefined : htmlFragmentSection(fetchResult.body, fetchResult.url, fragment);
+  if (fragment !== undefined && section !== undefined) {
+    const metadata = extractDocumentMetadata(fetchResult.body, fetchResult.url);
+    return {
+      url: fetchResult.url,
+      ...metadata,
+      content: htmlToMarkdown(section),
+      llmsTxt,
+      fragment: { id: fragment, matched: true },
+      ...(options?.followLinks ? { links: extractLinksFromHtml(section, fetchResult.url) } : {}),
+    };
   }
+  const unmatched = fragment === undefined ? {} : { fragment: { id: fragment, matched: false } };
 
   const extracted = extractContent(fetchResult.body, fetchResult.url);
 
@@ -289,8 +262,9 @@ async function pageResult(
       siteName: '',
       content: markdown,
       llmsTxt,
+      ...unmatched,
     };
-    if (filter?.stage === 'markdown' && options?.filter) {
+    if (filter && options?.filter) {
       return applyMarkdownFilter(markdown, result, filter, options.filter, options);
     }
 
@@ -307,9 +281,10 @@ async function pageResult(
     siteName: extracted.siteName,
     content: markdown,
     llmsTxt,
+    ...unmatched,
     ...(options?.followLinks ? { links: extracted.links } : {}),
   };
-  if (filter?.stage === 'markdown' && options?.filter) {
+  if (filter && options?.filter) {
     return applyMarkdownFilter(markdown, result, filter, options.filter, options);
   }
 

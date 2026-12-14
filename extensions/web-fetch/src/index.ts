@@ -3,6 +3,9 @@
  * Thin glue layer — delegates all logic to framework-independent modules.
  */
 
+import { randomUUID } from 'node:crypto';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { StringEnum } from '@earendil-works/pi-ai';
 import type { AgentToolResult, ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
@@ -15,7 +18,7 @@ import { renderWebFetchCall, renderWebFetchResult } from './tool-rendering.js';
 import { type FetchAdapter, WebFetchFilterType } from './types.js';
 
 export interface WebFetchExtensionDependencies {
-  readonly host: Pick<Host, 'run' | 'fetch' | 'now'>;
+  readonly host: Pick<Host, 'run' | 'fetch' | 'now' | 'tmpDir'>;
   readonly adapter?: FetchAdapter;
   readonly executeWebFetchTool?: typeof defaultExecuteWebFetchTool;
   readonly fetchAndExtract?: ReturnType<typeof createFetchPipeline>;
@@ -26,6 +29,11 @@ export default function init(pi: ExtensionAPI, dependencies: WebFetchExtensionDe
   const adapter = dependencies.adapter ?? new SimpleFetchAdapter(host);
   const fetchAndExtract = dependencies.fetchAndExtract ?? createFetchPipeline(host);
   const executeWebFetchTool = dependencies.executeWebFetchTool ?? defaultExecuteWebFetchTool;
+  const saveFullText = async (text: string) => {
+    const path = join(host.tmpDir, `sandpiper-web-fetch-${randomUUID()}.md`);
+    await writeFile(path, text);
+    return path;
+  };
   const renderers = new RendererCollector();
   // One adapter per registered renderer, in id order. Empty until the first run settles them.
   let renderAdapters: ReadonlyMap<string, FetchAdapter> = new Map();
@@ -40,27 +48,21 @@ export default function init(pi: ExtensionAPI, dependencies: WebFetchExtensionDe
       }),
     ),
     filter: Type.Optional(
-      Type.Union([
-        Type.Object({
-          type: Type.Literal(WebFetchFilterType.CssSelector),
-          selector: Type.String({ description: 'CSS selector for the page fragment to extract' }),
+      Type.Object({
+        type: Type.Literal(WebFetchFilterType.MarkdownSection),
+        heading: Type.String({
+          description:
+            'Heading text of the section to extract, without Markdown markup. An exact match wins; ' +
+            'otherwise headings that contain the text as a whole phrase match',
         }),
-        Type.Object({
-          type: Type.Literal(WebFetchFilterType.MarkdownSection),
-          heading: Type.String({
-            description:
-              'Heading text of the section to extract, without Markdown markup. An exact match wins; ' +
-              'otherwise headings that contain the text as a whole phrase match',
+        level: Type.Optional(
+          Type.Integer({
+            description: 'Optional heading level (1-6) to disambiguate repeated headings',
+            minimum: 1,
+            maximum: 6,
           }),
-          level: Type.Optional(
-            Type.Integer({
-              description: 'Optional heading level (1-6) to disambiguate repeated headings',
-              minimum: 1,
-              maximum: 6,
-            }),
-          ),
-        }),
-      ]),
+        ),
+      }),
     ),
   };
   const renderParameter = Type.Optional(
@@ -105,7 +107,9 @@ export default function init(pi: ExtensionAPI, dependencies: WebFetchExtensionDe
         'package details, or any web page the user points you to. ' +
         "Markdown and plain-text responses are returned unchanged, and a site's own Markdown version of a page " +
         'is used when it offers one. ' +
-        'Optionally target part of a page with a filter. ' +
+        'A URL fragment, such as #usage, returns only the section it names; ' +
+        'a markdown_section filter selects a section by its heading. ' +
+        'A long result shows its start and saves the full text to a file to read on. ' +
         'When the page links to its canonical or latest version, the previous, next, or parent page, ' +
         'or an llms.txt or agent skills index, the result ends with an additional_content block that lists them. ' +
         'Returns structured metadata (title, excerpt, byline) plus the page ' +
@@ -113,7 +117,7 @@ export default function init(pi: ExtensionAPI, dependencies: WebFetchExtensionDe
       promptSnippet: 'Fetch a web page and return clean markdown content',
       parameters: toolParameters(),
       async execute(_toolCallId, params, signal): Promise<AgentToolResult<WebFetchToolDetails>> {
-        return executeWebFetchTool(adapter, params, { fetchAndExtract, renderAdapters, signal });
+        return executeWebFetchTool(adapter, params, { fetchAndExtract, saveFullText, renderAdapters, signal });
       },
       renderCall: renderWebFetchCall,
       renderResult: renderWebFetchResult,
