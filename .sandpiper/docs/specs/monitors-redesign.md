@@ -1,0 +1,141 @@
+# Monitors redesign: design notes
+
+- **Diátaxis mode**: Explanation / working design notes
+- **Status**: Agreed with Doug on 2026-12-14; not implemented. Replaces the scripted-monitor model in [Monitors](monitors.md). Reminders do not change.
+- **Related**: [Monitors](monitors.md), [Reminders](../../../docs/features/reminders.md), [Compaction and branch summaries](../../../docs/features/summaries.md)
+
+A monitor becomes one long-running async script. Today's model, with one handler per trigger and a fresh VM per run, could not express the work it is most useful for: following a process until a line appears and then moving on, running long stages in sequence, and reporting progress as steps complete. Control flow belongs in the language, not in a scheduler.
+
+## Threat model
+
+Guard against a pathological script only when it spends the user's money or the host's resources:
+
+- **Wallet**: tokens, through agent wake-ups. Paid side effects such as metered APIs are possible but rare and not designed for.
+- **Host**: CPU, memory, and processes. Disk use from output files is the cost of business, as it is for Pi's own `bash` and `read`.
+
+A script that runs forever, or never reaches its exit condition, without consuming these is not a failure to guard against. The agent and the user stop it with `stop_monitor`.
+
+The original wish to bound monitor lifetimes was about Claude Code's monitors, which wake the agent with every poll result. Wall-clock runtime costs nothing here: only wake-ups spend tokens, and a quiet script never wakes the agent.
+
+## The script
+
+The tool takes `id`, `code`, an optional `expires_after`, an optional absolute `cwd`, and an optional `restartable` flag. The code is an ES module:
+
+```js
+export default async function () {
+  const build = spawn("cargo", ["build", "--release"]);
+  for await (const line of build.lines) {
+    if (line.startsWith("error")) notify("Build error", { line });
+  }
+  if ((await build.exit).code !== 0) throw new Error("Build failed");
+
+  const server = spawn("npm", ["run", "dev"]);
+  for await (const line of server.lines) {
+    if (line.includes("Listening on")) break; // stop following; the server keeps running
+  }
+  notify("Server is up, running integration tests");
+
+  const tests = await exec("npm", ["run", "test:integration"], {
+    timeoutMs: 600_000,
+  });
+  server.kill();
+  return tests.exitCode === 0
+    ? "Integration tests passed"
+    : fail("Integration tests failed", { log: tests.outputFile });
+}
+
+export function onError(error) {
+  return fail(`Deploy check failed: ${error.message}`);
+}
+```
+
+- **Entrypoint**: the default export, which must be a function. It may be anonymous; a name is ignored.
+- **Hooks**: optional named exports, `onError` and `onStop`. Any other export rejects the registration.
+
+### API
+
+| Function                                       | Behavior                                                                                                                                                                                                                                             |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `spawn(command, args?, options?)`              | Starts a managed process and returns at once with `{ lines, exit, kill() }`. `lines` is an async iterable; `break` stops following without stopping the process. `exit` resolves to `{ code, signal }`.                                              |
+| `exec(command, args?, options?)`               | Runs a command to completion. Long timeouts are allowed. Output past the cap spills to a file, and the result names it.                                                                                                                              |
+| `http(url, options?)`, `read(path)`            | As today.                                                                                                                                                                                                                                            |
+| `follow(path)`                                 | Async iterable of new lines appended to a file, like `tail -f`.                                                                                                                                                                                      |
+| `stream(url, options?)`                        | Async iterable of SSE events.                                                                                                                                                                                                                        |
+| `sleep(duration)`                              | Resolves after the duration.                                                                                                                                                                                                                         |
+| `poll(interval, fn, { onError? })`             | Calls `fn` every `interval`, at least one second, until it returns a value other than `undefined`, and resolves with it. Three failed iterations in a row throw by default. `onError(error, { failures })` returns `'retry'` or a `fail(…)` instead. |
+| `notify(summary, data?)`                       | Fire and forget: queues a notice without ending the script.                                                                                                                                                                                          |
+| `done(summary, data?)`, `fail(summary, data?)` | Marker values that the entrypoint or `onError` returns.                                                                                                                                                                                              |
+
+Only calls that wait return promises: `exec`, `http`, `read`, `sleep`, `poll`, `handle.exit`, and iterating `lines`, `follow`, or `stream`.
+
+Spawned processes belong to the monitor. They stop when it ends, when it is stopped, and at session end.
+
+### Outcomes
+
+The entrypoint's return value decides how the monitor ends:
+
+| Returned                          | Outcome                                                                 |
+| --------------------------------- | ----------------------------------------------------------------------- |
+| nothing                           | Completed, with a default summary                                       |
+| a string                          | Completed, with that summary                                            |
+| `{ summary, data? }` or `done(…)` | Completed                                                               |
+| `fail(…)`                         | Failed, without calling `onError`: a deliberate failure is not an error |
+| anything else                     | Failed: invalid return value                                            |
+
+Summary and data share `notify`'s size limits.
+
+- **`onError(error)`** runs only for failures that escape the entrypoint: an uncaught throw, or a rejection that nothing awaits. Returning nothing fails the monitor with the original error, `fail(…)` replaces the failure's summary and data, and a string, `{ summary, data }`, or `done(…)` completes the monitor. It cannot resume the entrypoint.
+- **`onStop(reason)`** runs when something outside the script ends it: `stop_monitor`, `expires_after`, or the cap on running monitors. It does not run at session shutdown, where saved state and restore take over.
+- **A throw in any hook, or while loading the module, fails the monitor outright.** No other hook runs. This applies to any hook added later.
+- **Loading and every hook have a 10-second deadline.** Only the entrypoint runs without one.
+
+An unawaited rejection is detected at run time. QuickJS reports a rejection with no handler and a handler attached later. The runtime acts only once pending promise work has run, as Node does before it treats a rejection as unhandled.
+
+## Registration
+
+1. **Static checks.** Parse the module on the host with `acorn` and `acorn-walk`, both pure JavaScript with no dependencies, and lint it against the known API instead of a type checker. Reject:
+   - names that do not exist, such as typos and Node APIs like `require` or `setTimeout`
+   - a promise from the API used as its result, as in `exec(…).stdout`
+   - the script's own async functions called as a bare statement
+   - export rule violations
+
+   Warn about promise-returning API calls used as bare statements.
+
+2. **Load.** Evaluate the module within the deadline to read its exports. Host calls throw while the module loads, so registration never performs live I/O.
+
+There is no simulated run. A failure in the first live run ends the script and wakes the agent once.
+
+## Guards
+
+| Resource                        | Guard                                                                                                                                                                                                                                                                                                                                                             |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Memory                          | A cap on running monitors, about 32, and a heap limit per VM (32 to 64 MiB). A parked script costs about 9 MB RSS on Node (measured 2026-12-14, Apple M-series).                                                                                                                                                                                                  |
+| CPU, computing without awaiting | A duty-cycle throttle in the QuickJS interrupt handler: past a time slice, pause the worker thread (for example, run 100 ms and pause 100 ms). Nothing is killed; an accidental infinite loop runs at the reduced rate until stopped.                                                                                                                             |
+| Host work, a loop that awaits   | Pacing for calls that create work (`exec`, `spawn`, `http`, `read`) with an exponentially weighted moving average of cost per monitor. Cost is `max(measured duration, floor for the call type)`. Above the target, the next call is delayed in proportion to the overshoot. Calls that only wait, such as `lines`, `exit`, `sleep`, and `follow`, are not paced. |
+| Processes                       | A cap on live child processes per monitor, about 8, plus process-group cleanup.                                                                                                                                                                                                                                                                                   |
+| Output the script does not read | Bounded memory, with the rest spilled to a file that the iterator reads through. The child is never paused.                                                                                                                                                                                                                                                       |
+| Tokens                          | Notifications at most once per second. Notify spam is an accepted risk; the API makes quiet scripts the easy default. Not waking the agent for identical repeated notices is parked.                                                                                                                                                                              |
+
+macOS and Linux only, as now: stopping a process tree needs POSIX process groups.
+
+## Notifications
+
+- **Deliver on lifecycle hooks, not idle checks**: at `turn_end` during a run, at `agent_settled` when it ends, at `session_compact` or `session_compact_failed` for manual compaction, and at once between runs. Run state comes from a flag set on `agent_start` and cleared on `agent_settled`. After an aborted run, deliver without starting a turn.
+- **One notification per boundary** carries everything waiting, within a size budget. On overflow, the newest notices go inline, final notices always included, and the rest are referenced by path.
+- **Every notice goes to the monitor's log file** in the OS temp directory, `sandpiper-monitor-<id>-….jsonl`, through Pi's output-file utility, like other output overflow. No notice is dropped or replaced by key. Exact repeats collapse inline with a count.
+
+## Durability
+
+- **Snapshot**: the `sandpiper:monitors` entry keeps the running set per branch, as today.
+- **Restore**: a script cannot be resumed mid-run. Restore re-runs a monitor from the start only if it was registered as `restartable`; otherwise it is skipped with a warning to the user.
+- **Final results**: every final result is appended as a `sandpiper:monitor-result` entry with the outcome, summary, data, and notice log path, for the record and for debugging. A result with no delivered notification after it on the branch is delivered after resume, joining the next turn without starting one.
+
+## Runtime host
+
+Run QuickJS through `quickjs-wasi` directly instead of through `@earendil-works/pi-codemode`. Its worker hard-codes the interrupt handler to the cancel check and runs scripts only as async function bodies. The host needs module evaluation, the throttling interrupt handler, and rejection tracking.
+
+These carry over: the `exec`, `http`, and `read` implementations; the process, file, and SSE sources, rewrapped as async iterables; durability; the panel and widget, which should also show failing or throttled monitors; and the tools `start_monitor`, `stop_monitor`, and `list_monitors`. The tick and run logic in `monitor-scheduler.ts`, the per-run VM contract in `monitor-vm*`, and the simulated registration runs are replaced.
+
+## Guidance
+
+Describe what monitors can do, not when to use them instead of another tool. Before discovery, only the deferred snippet is visible. `tool_search` ranks the name, description, and input schema, so the description should open with prose about capabilities and include short examples. The public docs page leads the same way.
