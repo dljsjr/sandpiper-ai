@@ -136,6 +136,14 @@ Run QuickJS through `quickjs-wasi` directly instead of through `@earendil-works/
 
 These carry over: the `exec`, `http`, and `read` implementations; the process, file, and SSE sources, rewrapped as async iterables; durability; the panel and widget, which should also show failing or throttled monitors; and the tools `start_monitor`, `stop_monitor`, and `list_monitors`. The tick and run logic in `monitor-scheduler.ts`, the per-run VM contract in `monitor-vm*`, and the simulated registration runs are replaced.
 
+## API lookup
+
+Keep the script API out of `start_monitor`'s description, which is sent with every request once the tool is loaded, as Pi 1.9.0 did for `codemode` with `api()`. A monitor script runs unattended, so a lookup inside it cannot inform the model. The model looks the API up while writing the script instead:
+
+- **`monitor_api({ query? })`**, a deferred tool. `query` is a function name such as `spawn` or `poll`, a topic (`hooks`, `outcomes`, `limits`, `examples`), a list of these, or free text to search. It answers in compact TypeScript with short notes. Without a query, it returns a one-line index of functions.
+- **Activated with `start_monitor`.** Activating `start_monitor` also activates `monitor_api`, so writing a monitor never needs a second `tool_search`.
+- **Errors that teach.** When a registration check rejects a call, the error includes that function's signature.
+
 ## Guidance
 
-Describe what monitors can do, not when to use them instead of another tool. Before discovery, only the deferred snippet is visible. `tool_search` ranks the name, description, and input schema, so the description should open with prose about capabilities and include short examples. The public docs page leads the same way.
+Describe what monitors can do, not when to use them instead of another tool. Before discovery, only the deferred snippet is visible. `tool_search` ranks the name, description, and input schema, so the description should open with prose about capabilities, then give the module rules, a one-line index of functions, and a pointer to `monitor_api` for signatures. The public docs page leads the same way.
