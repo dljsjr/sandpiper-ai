@@ -19,7 +19,7 @@ The original wish to bound monitor lifetimes was about Claude Code's monitors, w
 
 ## The script
 
-The tool takes `id`, `code`, an optional `expires_after`, an optional absolute `cwd`, and an optional `restartable` flag for when the monitor cannot resume from a snapshot (see [Durability](#durability)). The code is an ES module:
+The tool takes `id`, `code`, an optional `expires_after`, and an optional `cwd`. The code is an ES module:
 
 ```js
 export default async function () {
@@ -144,7 +144,7 @@ Monitors resume from VM snapshots (decided with Doug, 2026-12-14).
 
   A rejection reaches the script like any other error, so its `try`/`catch` or `onError` decides what to do, such as starting the interrupted stage again.
 
-- **Without a usable snapshot**: the file is missing or its hash differs, the `quickjs-wasi` version changed, or no snapshot was taken. In that case, a monitor registered as `restartable` re-runs from the start. Any other monitor is skipped with a warning to the user.
+- **Without a usable snapshot**: the file is missing or its hash differs, the `quickjs-wasi` version changed, or no snapshot was taken. The monitor is skipped with a warning to the user. A monitor never runs again from the start, because that could repeat side effects such as a deploy (Doug, 2026-12-14). The `restartable` flag that allowed it was removed.
 - **`/tree`**: withdrawing a monitor that is not on the new branch keeps a snapshot of its VM in memory, instead of discarding the VM. Returning to the branch resumes it, with pending calls replayed or rejected as above.
 - **`/fork`**: the forked session resumes its own copy of the snapshot, so both sessions continue the script, and any side effects happen in both.
 - **Final results**: every final result is appended as a `sandpiper:monitor-result` entry with the outcome, summary, data, and notice log path, for the record and for debugging. A result with no delivered notification after it on the branch is delivered after resume, joining the next turn without starting one.

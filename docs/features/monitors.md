@@ -6,11 +6,10 @@ A monitor is a JavaScript module that runs in the background and reports back to
 
 `start_monitor` takes an `id` and the module's `code`, plus these optional fields:
 
-| Field           | Meaning                                                                                                 |
-| --------------- | ------------------------------------------------------------------------------------------------------- |
-| `expires_after` | Total lifetime from now, such as `2h`. At expiry, `onStop` runs and the monitor ends.                   |
-| `cwd`           | Working directory for commands and relative paths. Defaults to the session's directory.                 |
-| `restartable`   | Allows running the module again from the start after a restart, when it cannot resume where it stopped. |
+| Field           | Meaning                                                                                 |
+| --------------- | --------------------------------------------------------------------------------------- |
+| `expires_after` | Total lifetime from now, such as `2h`. At expiry, `onStop` runs and the monitor ends.   |
+| `cwd`           | Working directory for commands and relative paths. Defaults to the session's directory. |
 
 IDs are shared with reminders. `start_monitor`, `monitor_api`, `stop_monitor`, and `list_monitors` are found through `tool_search`; loading `start_monitor` also loads `monitor_api`, which answers with the script API's TypeScript declarations, outcomes, limits, and examples.
 
@@ -83,7 +82,7 @@ Updates reach the agent in order, at most once per second. While the agent works
 
 ## Resume after a restart
 
-When the session quits, reloads, resumes, or forks, Sandpiper saves each running monitor's VM in a file beside the session. When the session continues, the monitor resumes where it was waiting, with its variables intact. `sleep`, `follow`, `stream`, `read`, and GET or HEAD requests continue. `exec`, other HTTP methods, and spawned processes report that they were interrupted, so the script's error handling decides what to do next. If no usable snapshot exists, a monitor registered as `restartable` runs again from the start; any other monitor is skipped with a warning to you. Moving to another branch with `/tree` pauses monitors that branch did not start and resumes them when you return. See [Resume, fork, and branch](reminders.md#resume-fork-and-branch) for how branches keep their own set.
+When the session quits, reloads, resumes, or forks, Sandpiper saves each running monitor's VM in a file beside the session. When the session continues, the monitor resumes where it was waiting, with its variables intact. `sleep`, `follow`, `stream`, `read`, and GET or HEAD requests continue. `exec`, other HTTP methods, and spawned processes report that they were interrupted, so the script's error handling decides what to do next. A monitor never runs again from the start: if no usable snapshot exists, it is skipped with a warning to you. Moving to another branch with `/tree` pauses monitors that branch did not start and resumes them when you return. See [Resume, fork, and branch](reminders.md#resume-fork-and-branch) for how branches keep their own set.
 
 ## View active monitors and reminders
 

@@ -117,7 +117,7 @@ export function createMonitorExtension(host: Host): ExtensionFactory {
       scripts: getScripts,
       discard: notifications.discard,
       logFile: (id) => notifications.logFile(id),
-      scriptStarted: (spec, origin) => persistence.scriptStarted(spec, origin),
+      scriptStarted: (spec) => persistence.scriptStarted(spec),
       now: () => host.now(),
     });
     pi.on('session_start', (event, ctx) => persistence.reconcile(ctx, event));

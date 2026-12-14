@@ -61,9 +61,9 @@ it('restores a pending reminder after the session reloads', async () => {
   expect(listedIds(proc)).toEqual(['tea']);
 });
 
-const probe = (code = 'export default async () => { await sleep("1h"); };', extra = {}): ScriptStep => ({
+const probe = (code = 'export default async () => { await sleep("1h"); };'): ScriptStep => ({
   toolCall: 'start_monitor',
-  arguments: { id: 'probe', code, ...extra },
+  arguments: { id: 'probe', code },
 });
 
 function results(proc: HarnessProcess) {
@@ -131,6 +131,15 @@ it('does not announce a stop the agent asked for after the session restarts', as
   expect(monitorNotices(proc)).toEqual([]);
 });
 
+it('keeps resuming a scripted monitor across repeated reloads', async () => {
+  const { proc } = await openSession('new-file', probe(), { text: 'Watching' }, list(), { text: 'Listed' });
+  await proc.prompt('Watch it.');
+  await proc.reload();
+  await proc.reload();
+  await proc.prompt('What is pending?');
+  expect(listedIds(proc)).toEqual(['probe']);
+});
+
 it('withdraws a scripted monitor on a branch from before it and resumes it on returning', async () => {
   const { proc } = await open({ text: 'Hello' }, probe(), { text: 'Watching' }, list(), { text: 'Listed' }, list(), {
     text: 'Listed',
@@ -165,24 +174,14 @@ it('carries a pending reminder into a fork of the session', async () => {
   expect(listedIds(proc)).toEqual(['tea']);
 });
 
-it('warns the user instead of restarting a monitor whose code changed when its snapshot cannot be used', async () => {
-  const { proc } = await openSession(
-    'new-file',
-    probe('export default async () => { await sleep("1h"); }; // v1', { restartable: true }),
-    { text: 'Watching' },
-    list(),
-    { text: 'Listed' },
-  );
+it('skips a monitor whose snapshot cannot be used instead of running it again', async () => {
+  const { proc } = await openSession('new-file', probe(), { text: 'Watching' }, list(), { text: 'Listed' });
   await proc.prompt('Watch it.');
-  await proc.reload();
   const file = proc.sessionFile();
   if (!file) throw new Error('Expected a session file');
-  await writeFile(
-    file,
-    (await readFile(file, 'utf8'))
-      .replaceAll('// v1', '// v2')
-      .replaceAll('"format":"quickjs-wasi@', '"format":"other@'),
-  );
+  // Leaving the session snapshots the monitor into it; the new session has no monitors to snapshot.
+  await proc.newSession();
+  await writeFile(file, (await readFile(file, 'utf8')).replaceAll('"format":"quickjs-wasi@', '"format":"other@'));
 
   await proc.switchSession(file);
   await proc.prompt('What is pending?');
@@ -191,7 +190,7 @@ it('warns the user instead of restarting a monitor whose code changed when its s
   expect(proc.ui).toContainEqual({
     kind: 'notify',
     level: 'warning',
-    message: 'Could not restore monitor probe: its code changed since registration',
+    message: 'Could not restore monitor probe: its snapshot was written by another QuickJS version',
   });
 });
 

@@ -15,7 +15,6 @@ import type { ScriptMonitors } from '../../packages/core/src/monitor-scripts.js'
 import { SANDPIPER_SYSTEM_NOTIFICATION_CUSTOM_TYPE } from '../../packages/core/src/system-notification.js';
 import { errorMessage } from '../../packages/core/src/utils.js';
 import type { MonitorUpdate } from './monitor-notifications.js';
-import type { ScriptOrigin } from './monitor-tools.js';
 
 export const MONITORS_ENTRY_TYPE = 'sandpiper:monitors';
 export const MONITOR_RESULT_ENTRY_TYPE = 'sandpiper:monitor-result';
@@ -47,9 +46,6 @@ const scriptRecord = Type.Object({
   registeredAtMs: Type.Number(),
   expiresAtMs: Type.Union([Type.Number(), Type.Null()]),
   cwd: Type.String(),
-  restartable: Type.Boolean(),
-  toolCallId: Type.String(),
-  codeSha256: Type.String(),
   snapshot: Type.Optional(snapshotRef),
 });
 const entrySchema = Type.Object({
@@ -102,17 +98,6 @@ function forkedSnapshots(previousSessionFile: string | undefined): Map<string, S
     }
   }
   return refs;
-}
-
-function registeredCode(branch: readonly SessionEntry[], toolCallId: string): string | undefined {
-  for (const entry of branch) {
-    if (entry.type !== 'message' || entry.message.role !== 'assistant') continue;
-    const call = entry.message.content.find((block) => block.type === 'toolCall' && block.id === toolCallId);
-    if (call?.type === 'toolCall' && call.name === 'start_monitor' && typeof call.arguments.code === 'string') {
-      return call.arguments.code;
-    }
-  }
-  return undefined;
 }
 
 function reminderRecord(monitor: MonitorSnapshot): SavedMonitor {
@@ -200,16 +185,12 @@ export function createMonitorPersistence(pi: ExtensionAPI, options: MonitorPersi
     return { snapshot: bytes, calls, handles };
   }
 
-  async function restoreScript(
-    record: ScriptRecord,
-    branch: readonly SessionEntry[],
-    inherited: ReadonlyMap<string, SnapshotRef>,
-  ): Promise<void> {
+  async function restoreScript(record: ScriptRecord, inherited: ReadonlyMap<string, SnapshotRef>): Promise<void> {
     if (record.expiresAtMs !== null && now() >= record.expiresAtMs) throw new Error('it expired while inactive');
-    const code = registeredCode(branch, record.toolCallId);
+    // A script only ever resumes from a snapshot; it never runs again from the start.
     const spec: ScriptMonitorSpec = {
       id: record.id,
-      code: code ?? '',
+      code: '',
       cwd: record.cwd,
       registeredAtMs: record.registeredAtMs,
       expiresAtMs: record.expiresAtMs,
@@ -218,26 +199,12 @@ export function createMonitorPersistence(pi: ExtensionAPI, options: MonitorPersi
     const key = `${record.id}@${record.registeredAtMs}`;
     const memory = parked.get(key);
     const snapshot = record.snapshot ?? inherited.get(key);
-    let reason = 'it has no snapshot to resume from and is not restartable';
     if (memory) {
       await scripts().resume(spec, memory);
       parked.delete(key);
     } else {
-      let resumed = false;
-      if (snapshot) {
-        try {
-          await scripts().resume(spec, readSnapshot(snapshot));
-          resumed = true;
-        } catch (error) {
-          reason = errorMessage(error);
-        }
-      }
-      if (!resumed) {
-        if (!record.restartable) throw new Error(reason);
-        if (code === undefined) throw new Error('its start_monitor call is not on this branch');
-        if (sha256(code) !== record.codeSha256) throw new Error('its code changed since registration');
-        await scripts().start(spec);
-      }
+      if (!snapshot) throw new Error('it has no snapshot to resume from');
+      await scripts().resume(spec, readSnapshot(snapshot));
     }
     origins.set(record.id, origin);
     resumedAtMs.set(record.id, now());
@@ -277,15 +244,12 @@ export function createMonitorPersistence(pi: ExtensionAPI, options: MonitorPersi
 
   return {
     save,
-    scriptStarted(spec: ScriptMonitorSpec, origin: ScriptOrigin): void {
+    scriptStarted(spec: ScriptMonitorSpec): void {
       origins.set(spec.id, {
         id: spec.id,
         registeredAtMs: spec.registeredAtMs,
         expiresAtMs: spec.expiresAtMs,
         cwd: spec.cwd,
-        restartable: origin.restartable,
-        toolCallId: origin.toolCallId,
-        codeSha256: sha256(origin.code),
       });
       save();
     },
@@ -348,7 +312,7 @@ export function createMonitorPersistence(pi: ExtensionAPI, options: MonitorPersi
             if ('plan' in monitor) {
               restoredAtMs.set(monitor.plan.id, now());
               reminders().restoreReminder(monitor.plan);
-            } else await restoreScript(monitor.script, branch, inherited);
+            } else await restoreScript(monitor.script, inherited);
           } catch (error) {
             failed.add(monitor);
             const kind = 'plan' in monitor ? 'reminder' : 'monitor';

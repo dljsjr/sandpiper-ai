@@ -18,18 +18,12 @@ import { renderStartMonitorCall, renderStartMonitorResult } from './monitor-tool
 export const MAX_MONITOR_CODE_LENGTH = 32 * 1024;
 const MAX_LIFETIME_MS = 365 * 86_400_000;
 
-export interface ScriptOrigin {
-  readonly toolCallId: string;
-  readonly code: string;
-  readonly restartable: boolean;
-}
-
 interface MonitorTools {
   readonly reminders: () => MonitorScheduler;
   readonly scripts: () => ScriptMonitors;
   readonly discard: (id: string) => void;
   readonly logFile: (id: string) => string | undefined;
-  readonly scriptStarted: (spec: ScriptMonitorSpec, origin: ScriptOrigin) => void;
+  readonly scriptStarted: (spec: ScriptMonitorSpec) => void;
   readonly now: () => number;
 }
 
@@ -138,18 +132,12 @@ export function registerMonitorTools(pi: ExtensionAPI, tools: MonitorTools): voi
         cwd: Type.Optional(
           Type.String({ minLength: 1, description: 'Working directory for commands and relative paths' }),
         ),
-        restartable: Type.Optional(
-          Type.Boolean({
-            description:
-              'Allow running the module again from the start after a restart when it cannot resume where it stopped.',
-          }),
-        ),
       },
       { additionalProperties: false },
     ),
     renderCall: renderStartMonitorCall,
     renderResult: renderStartMonitorResult,
-    async execute(toolCallId, input, signal, _onUpdate, ctx) {
+    async execute(_toolCallId, input, signal, _onUpdate, ctx) {
       return monitorToolResult(signal, input.id, async () => {
         ensureFree(input.id);
         const registeredAtMs = now();
@@ -166,7 +154,7 @@ export function registerMonitorTools(pi: ExtensionAPI, tools: MonitorTools): voi
           expiresAtMs,
         };
         const { listing, warnings } = await scripts().start(spec);
-        scriptStarted(spec, { toolCallId, code: input.code, restartable: input.restartable ?? false });
+        scriptStarted(spec);
         return { domain: 'monitor', kind: 'registered', monitor: listing, warnings };
       });
     },
