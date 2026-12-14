@@ -19,7 +19,7 @@ The original wish to bound monitor lifetimes was about Claude Code's monitors, w
 
 ## The script
 
-The tool takes `id`, `code`, an optional `expires_after`, an optional absolute `cwd`, and an optional `restartable` flag. The code is an ES module:
+The tool takes `id`, `code`, an optional `expires_after`, an optional absolute `cwd`, and an optional `restartable` flag for when the monitor cannot resume from a snapshot (see [Durability](#durability)). The code is an ES module:
 
 ```js
 export default async function () {
@@ -126,8 +126,27 @@ macOS and Linux only, as now: stopping a process tree needs POSIX process groups
 
 ## Durability
 
-- **Snapshot**: the `sandpiper:monitors` entry keeps the running set per branch, as today.
-- **Restore**: re-runs a monitor from the start only if it was registered as `restartable`; otherwise it is skipped with a warning to the user. Open question: `quickjs-wasi` can snapshot a VM parked mid-`await` and restore it in a fresh instance (see [Runtime host](#runtime-host)), so a script could resume where it stopped. Host-side resources such as spawned processes and open streams would not survive, so their pending calls would have to be replayed or rejected.
+Monitors resume from VM snapshots (decided with Doug, 2026-12-14).
+
+- **Running set**: the `sandpiper:monitors` entry keeps the running set per branch, as today. Each running monitor's record also names its latest snapshot file, the file's SHA-256, and the `quickjs-wasi` version that wrote it.
+- **Taking snapshots**: on `session_shutdown`, Sandpiper snapshots each running monitor's VM and writes it, gzipped (about 120 KB), to a file beside the session. Scripts are almost always parked on a host call, which is when a snapshot is valid. A VM that is computing gets a short grace period to park; past it, the monitor has no snapshot. A process that dies without a shutdown, such as from `kill -9`, leaves no snapshot either.
+- **Resuming**: restore loads the snapshot into a fresh VM, and the script continues from the `await` it was parked on. The snapshot holds only the VM. The host calls it was waiting on belonged to the old process, so each pending call is replayed or rejected:
+
+  | Pending call                         | On resume                                                                     |
+  | ------------------------------------ | ----------------------------------------------------------------------------- |
+  | `sleep(…)`, the wait inside `poll()` | Replayed, with the time left until the original deadline                      |
+  | `follow(path)`                       | Replayed: the file is reopened at the saved offset                            |
+  | `stream(url)`                        | Replayed: reconnects with the last SSE event ID                               |
+  | `http` GET or HEAD                   | Replayed                                                                      |
+  | `http` with another method           | Rejected: interrupted by restart                                              |
+  | `exec(…)`                            | Rejected: the process was stopped at shutdown                                 |
+  | a `spawn` handle                     | `exit` resolves with the process killed and `interrupted: true`; `lines` ends |
+
+  A rejection reaches the script like any other error, so its `try`/`catch` or `onError` decides what to do, such as starting the interrupted stage again.
+
+- **Without a usable snapshot**: the file is missing or its hash differs, the `quickjs-wasi` version changed, or no snapshot was taken. In that case, a monitor registered as `restartable` re-runs from the start. Any other monitor is skipped with a warning to the user.
+- **`/tree`**: withdrawing a monitor that is not on the new branch keeps a snapshot of its VM in memory, instead of discarding the VM. Returning to the branch resumes it, with pending calls replayed or rejected as above.
+- **`/fork`**: the forked session resumes its own copy of the snapshot, so both sessions continue the script, and any side effects happen in both.
 - **Final results**: every final result is appended as a `sandpiper:monitor-result` entry with the outcome, summary, data, and notice log path, for the record and for debugging. A result with no delivered notification after it on the branch is delivered after resume, joining the next turn without starting one.
 
 ## Runtime host
