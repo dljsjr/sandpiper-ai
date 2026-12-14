@@ -120,8 +120,8 @@ export function createMonitorExtension(host: Host): ExtensionFactory {
       scriptStarted: (spec, origin) => persistence.scriptStarted(spec, origin),
       now: () => host.now(),
     });
-    pi.on('session_start', (_event, ctx) => persistence.reconcile(ctx, true));
-    pi.on('session_tree', (_event, ctx) => persistence.reconcile(ctx, false));
+    pi.on('session_start', (event, ctx) => persistence.reconcile(ctx, event));
+    pi.on('session_tree', (_event, ctx) => persistence.reconcile(ctx));
     pi.on('agent_start', () => notifications.runStarted());
     pi.on('turn_end', (event) => {
       if (event.outcome === 'completed' && event.context.pendingMessages.length === 0) notifications.turnEnded();
@@ -138,10 +138,13 @@ export function createMonitorExtension(host: Host): ExtensionFactory {
       if (!active.includes('monitor_api')) pi.setActiveTools([...active, 'monitor_api']);
     });
     pi.on('session_shutdown', async (_event, ctx) => {
-      await persistence.shutdown(ctx);
-      notifications.close();
-      reminders?.shutdown();
-      await scripts?.close();
+      try {
+        await persistence.shutdown(ctx);
+      } finally {
+        notifications.close();
+        reminders?.shutdown();
+        await scripts?.close();
+      }
     });
   };
 }

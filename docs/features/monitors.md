@@ -18,7 +18,7 @@ In the terminal, `start_monitor` shows the highlighted script. If it takes more 
 
 ## Write the module
 
-The default export is the function that runs the monitor. It may be anonymous. Two other exports are optional: `onError(error)` handles an error that escapes the default export, and `onStop(reason)` runs when `stop_monitor`, `expires_after`, or the monitor cap ends the monitor. No other exports and no imports are allowed.
+The default export is the function that runs the monitor. It may be anonymous. Two other exports are optional: `onError(error)` handles an error that escapes the default export, and `onStop(reason)` runs when `stop_monitor` or `expires_after` ends the monitor. No other exports and no imports are allowed.
 
 ```js
 export default async function () {
@@ -71,7 +71,8 @@ Before loading the module, Sandpiper checks its source. It rejects names that do
 
 Sandpiper guards your tokens and your machine, not the script's design. A monitor that waits forever on something quiet costs nothing and can run until you stop it.
 
-- A script that computes without awaiting is paused for part of each second rather than stopped.
+- A script that computes without awaiting is paused for part of each second rather than stopped. Monitors share a few worker threads, so while one computes, the others in its worker wait. If Sandpiper needs that worker for more than 2 seconds, for example to stop a monitor, the computing script is stopped.
+- A monitor waits on at most 256 calls and keeps at most 64 processes, follows, and streams open at once.
 - `exec`, `spawn`, `http`, and `read` are delayed when a monitor keeps calling them back to back. Waits are never delayed.
 - A monitor runs at most 8 processes at once, and at most 32 monitors run at once. Each has a 64 MiB heap.
 - `exec` keeps the last 256 KiB of each output stream and saves longer output to a file it names. Output a script has not read yet is kept, in a temporary file when it is large.

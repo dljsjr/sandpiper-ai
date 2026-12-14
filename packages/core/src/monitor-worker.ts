@@ -7,10 +7,14 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import { EvalFlags, type JSValueHandle, QuickJS, type QuickJSOptions } from 'quickjs-wasi';
 import type {
   MonitorScriptOutcome,
-  MonitorWorkerConfig,
+  MonitorWorkerData,
   MonitorWorkerEvent,
   MonitorWorkerRequest,
 } from './monitor-worker-protocol.js';
+
+// Fire-and-forget messages a script may send per second, after a burst allowance.
+const SEND_RATE = 200;
+const SEND_BURST = 1_000;
 
 /** Trusted guest code that defines the script API. It runs before the agent's module in every VM. */
 const MONITOR_PRELUDE = `(() => {
@@ -300,13 +304,19 @@ interface VmState {
   pausedMs: number;
   lastReportAt: number;
   disposed: boolean;
+  interruptedByHost: boolean;
+  sendTokens: number;
+  sendRefilledAt: number;
+  droppedSends: number;
 }
 
-const config = workerData as MonitorWorkerConfig;
+const config = workerData as MonitorWorkerData;
+const control = new Int32Array(config.control);
+// Index 0 of the shared cells: the VM whose guest code is running now.
+const computing = control;
 const port = parentPort;
 if (!port) throw new Error('The monitor worker must run in a worker thread');
 const wasm = new WebAssembly.Module(readFileSync(createRequire(import.meta.url).resolve('quickjs-wasi/quickjs.wasm')));
-const pauseCell = new Int32Array(new SharedArrayBuffer(4));
 const vms = new Map<number, VmState>();
 // Guest code runs one VM at a time on this thread, so one slice clock serves every VM.
 let sliceStart = 0;
@@ -341,8 +351,14 @@ function vmOptions(state: VmState): QuickJSOptions {
         state.interrupted = true;
         return true;
       }
+      if (Atomics.load(control, 1) === state.id) {
+        Atomics.store(control, 1, 0);
+        state.interruptedByHost = true;
+        return true;
+      }
       if (performance.now() - sliceStart >= config.sliceMs) {
-        Atomics.wait(pauseCell, 0, 0, config.pauseMs);
+        // The main thread wakes this wait early when it needs the VM interrupted.
+        Atomics.wait(control, 1, 0, config.pauseMs);
         state.pausedMs += config.pauseMs;
         reportThrottle(state);
         sliceStart = performance.now();
@@ -382,6 +398,24 @@ function hostFunctions(state: VmState): Record<string, (...args: JSValueHandle[]
       return undefinedValue();
     },
     __monitorSend(name, args) {
+      const now = Date.now();
+      state.sendTokens = Math.min(SEND_BURST, state.sendTokens + ((now - state.sendRefilledAt) / 1000) * SEND_RATE);
+      state.sendRefilledAt = now;
+      if (state.sendTokens < 1) {
+        state.droppedSends++;
+        return undefinedValue();
+      }
+      state.sendTokens--;
+      if (state.droppedSends > 0) {
+        const dropped = state.droppedSends;
+        state.droppedSends = 0;
+        post({
+          type: 'send',
+          vmId: state.id,
+          name: 'log',
+          args: [`${dropped} messages dropped: the script sent too many too fast`],
+        });
+      }
       post({ type: 'send', vmId: state.id, name: name.toString(), args: JSON.parse(args.toString()) as unknown[] });
       return undefinedValue();
     },
@@ -418,7 +452,11 @@ function clearDeadline(state: VmState): void {
 /** End a VM that can no longer run guest code safely, reporting why in the phase it was in. */
 function terminate(state: VmState, reason: string): void {
   if (state.disposed) return;
-  const summary = state.interrupted ? deadlineMessage(state) : reason;
+  const summary = state.interrupted
+    ? deadlineMessage(state)
+    : state.interruptedByHost
+      ? 'Stopped while computing without awaiting, because the host needed its worker'
+      : reason;
   const phase = state.phase;
   dispose(state);
   if (phase === 'load') post({ type: 'createFailed', vmId: state.id, error: summary });
@@ -440,19 +478,21 @@ function dispose(state: VmState): void {
 function controlCall(state: VmState, name: string, args: (vm: QuickJS) => JSValueHandle[]): void {
   const vm = state.vm;
   if (!vm || state.disposed) return;
-  const control = vm.global.getProp('__monitorControl');
-  const fn = control.getProp(name);
+  const controlObject = vm.global.getProp('__monitorControl');
+  const fn = controlObject.getProp(name);
   const values = args(vm);
   sliceStart = performance.now();
+  Atomics.store(computing, 0, state.id);
   try {
-    vm.callFunction(fn, control, ...values).dispose();
+    vm.callFunction(fn, controlObject, ...values).dispose();
   } catch (error) {
     terminate(state, `Monitor script stopped: ${error instanceof Error ? error.message : String(error)}`);
     return;
   } finally {
+    Atomics.store(computing, 0, 0);
     for (const value of values) value.dispose();
     fn.dispose();
-    control.dispose();
+    controlObject.dispose();
   }
   drain(state);
 }
@@ -469,7 +509,10 @@ function drain(state: VmState): void {
     if (state.disposed) return;
     sliceStart = performance.now();
     while (exports.qjs_is_job_pending()) {
-      if (exports.qjs_execute_pending_job() < 0) {
+      Atomics.store(computing, 0, state.id);
+      const result = exports.qjs_execute_pending_job();
+      Atomics.store(computing, 0, 0);
+      if (result < 0) {
         state.draining = false;
         terminate(state, 'Monitor script stopped: a promise job failed or was interrupted');
         return;
@@ -507,9 +550,13 @@ function newState(vmId: number): VmState {
     rejections: new Map(),
     draining: false,
     interrupted: false,
+    interruptedByHost: false,
     pausedMs: 0,
     lastReportAt: 0,
     disposed: false,
+    sendTokens: SEND_BURST,
+    sendRefilledAt: Date.now(),
+    droppedSends: 0,
   };
   vms.set(vmId, state);
   return state;
@@ -546,7 +593,14 @@ async function create(vmId: number, code: string): Promise<void> {
     installPrelude(vm, state);
     setDeadline(state, 'Loading the module');
     sliceStart = performance.now();
-    const loaded = vm.resolvePromise(vm.evalCode(code, 'monitor.js', EvalFlags.TYPE_MODULE));
+    Atomics.store(computing, 0, vmId);
+    let evaluated: JSValueHandle;
+    try {
+      evaluated = vm.evalCode(code, 'monitor.js', EvalFlags.TYPE_MODULE);
+    } finally {
+      Atomics.store(computing, 0, 0);
+    }
+    const loaded = vm.resolvePromise(evaluated);
     drain(state);
     const result = await loaded;
     if (state.disposed) return;

@@ -200,6 +200,9 @@ export function checkMonitorScript(code: string, globals: ReadonlySet<string>): 
 function isReference(parent: AnyNode | undefined, key: string | undefined): boolean {
   if (!parent) return true;
   switch (parent.type) {
+    case 'UnaryExpression':
+      // `typeof name` is the standard way to test for a name that may not exist.
+      return parent.operator !== 'typeof';
     case 'MemberExpression':
       return key !== 'property' || Boolean(parent.computed);
     case 'Property':

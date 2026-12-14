@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { ExtensionAPI, ExtensionContext, SessionEntry } from '@earendil-works/pi-coding-agent';
+import type { ExtensionAPI, ExtensionContext, SessionEntry, SessionStartEvent } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
 import { Value } from 'typebox/value';
 import { MONITOR_SNAPSHOT_FORMAT } from '../../packages/core/src/monitor-runtime.js';
@@ -97,6 +97,30 @@ function latestSaved(branch: readonly SessionEntry[]): readonly SavedMonitor[] |
   return Value.Check(entrySchema, entry.data) ? entry.data.monitors : undefined;
 }
 
+/**
+ * Snapshot references from the session a fork came from. Pi writes the fork before the old runtime
+ * shuts down, so the snapshots taken at that shutdown are only in the old session file.
+ */
+function forkedSnapshots(previousSessionFile: string | undefined): Map<string, SnapshotRef> {
+  const refs = new Map<string, SnapshotRef>();
+  if (!previousSessionFile || !existsSync(previousSessionFile)) return refs;
+  let latest: unknown;
+  for (const line of readFileSync(previousSessionFile, 'utf8').split('\n')) {
+    if (!line.includes(MONITORS_ENTRY_TYPE)) continue;
+    try {
+      const entry = JSON.parse(line) as { type?: string; customType?: string; data?: unknown };
+      if (entry.type === 'custom' && entry.customType === MONITORS_ENTRY_TYPE) latest = entry.data;
+    } catch {}
+  }
+  if (!Value.Check(entrySchema, latest)) return refs;
+  for (const monitor of latest.monitors) {
+    if ('script' in monitor && monitor.script.snapshot) {
+      refs.set(`${monitor.script.id}@${monitor.script.registeredAtMs}`, monitor.script.snapshot);
+    }
+  }
+  return refs;
+}
+
 function registeredCode(branch: readonly SessionEntry[], toolCallId: string): string | undefined {
   for (const entry of branch) {
     if (entry.type !== 'message' || entry.message.role !== 'assistant') continue;
@@ -184,7 +208,11 @@ export function createMonitorPersistence(pi: ExtensionAPI, options: MonitorPersi
     return { snapshot: bytes, calls: ref.calls, handles: ref.handles };
   }
 
-  async function restoreScript(record: ScriptRecord, branch: readonly SessionEntry[]): Promise<void> {
+  async function restoreScript(
+    record: ScriptRecord,
+    branch: readonly SessionEntry[],
+    inherited: ReadonlyMap<string, SnapshotRef>,
+  ): Promise<void> {
     if (record.expiresAtMs !== null && now() >= record.expiresAtMs) throw new Error('it expired while inactive');
     const code = registeredCode(branch, record.toolCallId);
     const spec: ScriptMonitorSpec = {
@@ -197,15 +225,16 @@ export function createMonitorPersistence(pi: ExtensionAPI, options: MonitorPersi
     const { snapshot: _snapshot, ...origin } = record;
     const key = `${record.id}@${record.registeredAtMs}`;
     const memory = parked.get(key);
+    const snapshot = record.snapshot ?? inherited.get(key);
     let reason = 'it has no snapshot to resume from and is not restartable';
     if (memory) {
-      parked.delete(key);
       await scripts().resume(spec, memory);
+      parked.delete(key);
     } else {
       let resumed = false;
-      if (record.snapshot) {
+      if (snapshot) {
         try {
-          await scripts().resume(spec, readSnapshot(record.snapshot));
+          await scripts().resume(spec, readSnapshot(snapshot));
           resumed = true;
         } catch (error) {
           reason = errorMessage(error);
@@ -238,7 +267,8 @@ export function createMonitorPersistence(pi: ExtensionAPI, options: MonitorPersi
             (update as { atMs?: unknown }).atMs === result.atMs,
         );
       });
-      if (!delivered) {
+      // The agent asked for those stops itself; the stop_monitor result already told it.
+      if (!delivered && result.status !== 'stopped') {
         deliver(
           {
             id: result.id,
@@ -290,7 +320,7 @@ export function createMonitorPersistence(pi: ExtensionAPI, options: MonitorPersi
       return resumed !== undefined && update.atMs - resumed < RESUME_GRACE_MS;
     },
     /** Make the live monitors match the latest saved set on the current branch. */
-    async reconcile(ctx: ExtensionContext, sessionStart: boolean): Promise<void> {
+    async reconcile(ctx: ExtensionContext, start?: SessionStartEvent): Promise<void> {
       const warnOnce = (key: string, message: string) => {
         if (warned.has(key)) return;
         warned.add(key);
@@ -301,6 +331,8 @@ export function createMonitorPersistence(pi: ExtensionAPI, options: MonitorPersi
       if (!readable)
         warnOnce('unreadable', 'Could not restore reminders or monitors: their saved state is not readable');
       const monitors = readable ?? [];
+      const inherited =
+        start?.reason === 'fork' ? forkedSnapshots(start.previousSessionFile) : new Map<string, SnapshotRef>();
       const missing = new Map(monitors.map((monitor) => [idOf(monitor), monitor]));
       const failed = new Set<SavedMonitor>();
       paused = true;
@@ -324,7 +356,7 @@ export function createMonitorPersistence(pi: ExtensionAPI, options: MonitorPersi
             if ('plan' in monitor) {
               restoredAtMs.set(monitor.plan.id, now());
               reminders().restoreReminder(monitor.plan);
-            } else await restoreScript(monitor.script, branch);
+            } else await restoreScript(monitor.script, branch, inherited);
           } catch (error) {
             failed.add(monitor);
             const kind = 'plan' in monitor ? 'reminder' : 'monitor';
@@ -339,8 +371,10 @@ export function createMonitorPersistence(pi: ExtensionAPI, options: MonitorPersi
           .filter((monitor) => !failed.has(monitor))
           .map((monitor) => ('script' in monitor ? { script: { ...omitSnapshot(monitor.script) } } : monitor)),
       );
+      // Once a snapshot has been resumed, it must not be resumed again after a crash.
+      if (monitors.some((monitor) => 'script' in monitor && monitor.script.snapshot)) written = '';
       save();
-      if (sessionStart) deliverUndeliveredResults(branch);
+      if (start) deliverUndeliveredResults(branch);
     },
     /** Snapshot running scripts to files beside the session so the next runtime can resume them. */
     async shutdown(ctx: ExtensionContext): Promise<void> {
@@ -354,7 +388,11 @@ export function createMonitorPersistence(pi: ExtensionAPI, options: MonitorPersi
         const origin = origins.get(listing.id);
         if (!state || origin?.registeredAtMs !== listing.registeredAtMs) continue;
         mkdirSync(dir, { recursive: true });
-        const file = join(dir, `${listing.id.replace(/[^A-Za-z0-9_-]/g, '_')}-${listing.registeredAtMs}.snapshot.gz`);
+        // A fork keeps resuming from this file, so later shutdowns write new files instead of replacing it.
+        const file = join(
+          dir,
+          `${listing.id.replace(/[^A-Za-z0-9_-]/g, '_')}-${listing.registeredAtMs}-${now()}.snapshot.gz`,
+        );
         writeFileSync(file, state.snapshot);
         const record = saved.find((monitor) => 'script' in monitor && monitor.script.id === listing.id);
         if (record && 'script' in record) {

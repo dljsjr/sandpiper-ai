@@ -23,6 +23,13 @@ const EXEC_TAIL_BYTES = 256 * 1024;
 const MAX_WAIT_MS = 30 * 86_400_000;
 const MIN_POLL_MS = 1_000;
 const FOLLOW_INTERVAL_MS = 250;
+const FOLLOW_READ_BYTES = 1024 * 1024;
+const MAX_OPEN_HANDLES = 64;
+const MAX_PENDING_CALLS = 256;
+/** After the leader exits, a descendant outside its group can hold the pipes; stop waiting after this. */
+const PIPE_GRACE_MS = 250;
+const MAX_CAPTURED_ITEMS_BYTES = 4 * 1024 * 1024;
+const MAX_TIMER_MS = 2_147_483_647;
 
 export type ScriptStatus = 'running' | 'completed' | 'failed' | 'expired' | 'stopped';
 export type ScriptNoticeKind = 'notify' | 'completed' | 'failed' | 'expired' | 'stopped';
@@ -72,18 +79,25 @@ export interface PendingCallRecord {
   readonly name: string;
   readonly args: readonly unknown[];
   readonly deadlineAt?: number;
+  /** A result the host had but had not delivered when the snapshot was taken. */
+  readonly result?: MonitorCallResult;
+}
+
+interface HandleRecordBase {
+  readonly id: number;
+  /** Items the host had received but the script had not read yet. */
+  readonly items?: readonly unknown[];
 }
 
 export type HandleRecord =
-  | { readonly kind: 'process'; readonly id: number }
-  | { readonly kind: 'follow'; readonly id: number; readonly path: string; readonly offset: number }
-  | {
+  | (HandleRecordBase & { readonly kind: 'process'; readonly exit?: ProcessExit })
+  | (HandleRecordBase & { readonly kind: 'follow'; readonly path: string; readonly offset: number })
+  | (HandleRecordBase & {
       readonly kind: 'stream';
-      readonly id: number;
       readonly url: string;
       readonly headers: unknown;
       readonly lastEventId: string;
-    };
+    });
 
 /** Everything needed to resume a script where it stopped. */
 export interface ScriptResumeState {
@@ -108,7 +122,7 @@ interface Feed {
   waiter?: { resolve(batch: { items: unknown[]; ended: boolean }): void; reject(error: Error): void };
 }
 
-interface ProcessExit {
+export interface ProcessExit {
   readonly code: number | null;
   readonly signal: string | null;
   readonly interrupted?: true;
@@ -139,10 +153,53 @@ interface StreamHandle extends Feed {
 
 type Handle = ProcessHandle | FollowHandle | StreamHandle;
 
+function drainItems(handle: Handle): readonly unknown[] | undefined {
+  const items: unknown[] = [];
+  let bytes = 0;
+  while (!handle.queue.empty && bytes < MAX_CAPTURED_ITEMS_BYTES) {
+    for (const item of handle.queue.take()) {
+      items.push(item);
+      bytes += Buffer.byteLength(JSON.stringify(item));
+    }
+  }
+  return items.length > 0 ? items : undefined;
+}
+
 function handleRecord(handle: Handle): HandleRecord {
-  if (handle.kind === 'process') return { kind: 'process', id: handle.id };
-  if (handle.kind === 'follow') return { kind: 'follow', id: handle.id, path: handle.path, offset: handle.offset };
-  return { kind: 'stream', id: handle.id, url: handle.url, headers: handle.headers, lastEventId: handle.lastEventId };
+  const items = drainItems(handle);
+  const base = { id: handle.id, ...(items ? { items } : {}) };
+  if (handle.kind === 'process') return { ...base, kind: 'process', ...(handle.exit ? { exit: handle.exit } : {}) };
+  if (handle.kind === 'follow') return { ...base, kind: 'follow', path: handle.path, offset: handle.offset };
+  return { ...base, kind: 'stream', url: handle.url, headers: handle.headers, lastEventId: handle.lastEventId };
+}
+
+/** Resolves once a process is over: when its pipes close, or shortly after it exits if a descendant holds them. */
+function processEnd(child: SpawnedProcess): Promise<{ code: number | null; signal: string | null }> {
+  return new Promise((resolveEnd, reject) => {
+    let settled = false;
+    const finish = (code: number | null, signal: string | null) => {
+      if (settled) return;
+      settled = true;
+      resolveEnd({ code, signal });
+    };
+    child.onError(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error('The command could not start'));
+    });
+    child.onClose((code, signal) => finish(code, signal));
+    child.onExit((code, signal) => {
+      // A descendant can hold the output pipes open after the leader exits.
+      try {
+        child.kill('SIGKILL');
+      } catch {}
+      setTimeout(() => {
+        if (settled) return;
+        child.closeStdio();
+        finish(code, signal);
+      }, PIPE_GRACE_MS).unref();
+    });
+  });
 }
 
 class InterruptedError extends Error {
@@ -208,6 +265,8 @@ export class ScriptMonitor {
   private lastFailure: string | undefined;
   private throttledMs = 0;
   private ending = false;
+  /** While a snapshot is taken, results wait here so the snapshot and the call list agree. */
+  private held: Map<number, MonitorCallResult> | undefined;
   status: ScriptStatus = 'running';
 
   private constructor(
@@ -234,7 +293,13 @@ export class ScriptMonitor {
   ): Promise<ScriptMonitor> {
     const monitor = new ScriptMonitor(spec, services);
     monitor.vm = await services.runtime.restore(state.snapshot, monitor.listener());
-    for (const record of state.handles) monitor.restoreHandle(record);
+    for (const record of state.handles) {
+      try {
+        monitor.restoreHandle(record);
+      } catch (error) {
+        monitor.failedHandle(record.id, errorMessage(error));
+      }
+    }
     for (const call of state.calls) monitor.replay(call);
     monitor.armExpiry();
     return monitor;
@@ -279,18 +344,27 @@ export class ScriptMonitor {
     this.services.ended(this);
   }
 
-  /** Capture the script while it waits on host calls. */
+  /**
+   * Capture the script while it waits on host calls, for resumption elsewhere. From here on, results
+   * are held back from this VM, so callers withdraw the monitor afterwards.
+   */
   async capture(): Promise<ScriptResumeState> {
     if (!this.vm || this.ending) throw new Error('The monitor is not running');
+    const held = new Map<number, MonitorCallResult>();
+    this.held = held;
     const snapshot = await this.vm.snapshot();
     return {
       snapshot,
-      calls: [...this.calls.values()].map(({ callId, name, args, deadlineAt }) => ({
-        callId,
-        name,
-        args,
-        ...(deadlineAt === undefined ? {} : { deadlineAt }),
-      })),
+      calls: [...this.calls.values()].map(({ callId, name, args, deadlineAt }) => {
+        const result = held.get(callId);
+        return {
+          callId,
+          name,
+          args,
+          ...(deadlineAt === undefined ? {} : { deadlineAt }),
+          ...(result === undefined ? {} : { result }),
+        };
+      }),
       handles: [...this.handles.values()].map(handleRecord),
     };
   }
@@ -309,6 +383,13 @@ export class ScriptMonitor {
   }
 
   private call(call: PendingCall, work: (call: PendingCall) => Promise<unknown>): void {
+    if (this.calls.size >= MAX_PENDING_CALLS) {
+      this.vm?.settle(
+        call.callId,
+        callError(new RangeError(`A monitor can wait on at most ${MAX_PENDING_CALLS} calls at once`)),
+      );
+      return;
+    }
     this.calls.set(call.callId, call);
     void work(call).then(
       (value) => this.settle(call, { ok: true, value }),
@@ -318,6 +399,10 @@ export class ScriptMonitor {
 
   private settle(call: PendingCall, result: MonitorCallResult): void {
     if (this.ending || this.calls.get(call.callId) !== call) return;
+    if (this.held) {
+      this.held.set(call.callId, result);
+      return;
+    }
     this.calls.delete(call.callId);
     this.vm?.settle(call.callId, result);
   }
@@ -375,12 +460,8 @@ export class ScriptMonitor {
   private async paced<T>(kind: PacedCall, call: PendingCall, work: () => Promise<T>): Promise<T> {
     const delayMs = this.pacer.delayMs();
     if (delayMs > 0) await this.delay(delayMs, call.controller.signal);
-    const started = Date.now();
-    try {
-      return await work();
-    } finally {
-      this.pacer.record(kind, Date.now() - started);
-    }
+    this.pacer.record(kind);
+    return work();
   }
 
   private async exec(args: readonly unknown[], signal: AbortSignal) {
@@ -400,22 +481,21 @@ export class ScriptMonitor {
     const child = this.startProcess(cwd, command, commandArgs);
     child.onOutput('stdout', (chunk) => stdout.append(chunk));
     child.onOutput('stderr', (chunk) => stderr.append(chunk));
-    child.onExit(() => {
-      // A descendant can hold the output pipes open after the leader exits.
+    let stoppedBy: 'timeout' | 'abort' | undefined;
+    // Stopping disposes the child, so its close event may never come.
+    const forced = Promise.withResolvers<{ code: null; signal: 'SIGKILL' }>();
+    const stop = (reason: 'timeout' | 'abort') => {
+      stoppedBy ??= reason;
       try {
-        child.kill('SIGKILL');
+        stopMonitorProcess(child);
       } catch {}
-    });
-    const timer = typeof timeoutMs === 'number' ? setTimeout(() => child.kill('SIGKILL'), timeoutMs) : undefined;
-    const abort = () => child.kill('SIGKILL');
+      forced.resolve({ code: null, signal: 'SIGKILL' });
+    };
+    const timer = typeof timeoutMs === 'number' ? setTimeout(() => stop('timeout'), timeoutMs) : undefined;
+    const abort = () => stop('abort');
     signal.addEventListener('abort', abort, { once: true });
     try {
-      const { code, signal: exitSignal } = await new Promise<{ code: number | null; signal: string | null }>(
-        (resolveExit, reject) => {
-          child.onError(() => reject(new Error('The command could not start')));
-          child.onClose((code, closeSignal) => resolveExit({ code, signal: closeSignal }));
-        },
-      );
+      const { code, signal: exitSignal } = await Promise.race([processEnd(child), forced.promise]);
       signal.throwIfAborted();
       const truncated = stdout.outputFile !== undefined || stderr.outputFile !== undefined;
       return {
@@ -423,6 +503,7 @@ export class ScriptMonitor {
         stderr: stderr.text(),
         exitCode: code,
         ...(exitSignal ? { signal: exitSignal } : {}),
+        ...(stoppedBy === 'timeout' ? { timedOut: true } : {}),
         ...(truncated ? { truncated: true } : {}),
         ...(stdout.outputFile ? { stdoutFile: stdout.outputFile } : {}),
         ...(stderr.outputFile ? { stderrFile: stderr.outputFile } : {}),
@@ -431,7 +512,7 @@ export class ScriptMonitor {
       clearTimeout(timer);
       signal.removeEventListener('abort', abort);
       this.liveProcesses--;
-      child.dispose();
+      if (stoppedBy === undefined) child.dispose();
     }
   }
 
@@ -470,42 +551,74 @@ export class ScriptMonitor {
           return;
         case 'kill': {
           const handle = this.handles.get(Number(args[0]));
-          if (handle?.kind === 'process') handle.child?.kill(String(args[1] ?? 'SIGTERM') as NodeJS.Signals);
+          const signal = String(args[1] ?? 'SIGTERM');
+          if (!/^SIG[A-Z0-9]+$/.test(signal)) {
+            this.services.log(this.spec.id, `kill ignored an invalid signal: ${signal}`);
+            return;
+          }
+          if (handle?.kind === 'process' && !handle.exit) handle.child?.kill(signal as NodeJS.Signals);
           return;
         }
         case 'unfollow':
           this.unfollow(Number(args[0]));
           return;
         case 'follow':
-          this.openFollow(Number(args[0]), String(args[1]), undefined);
+          this.openFollow(Number(args[0]), args[1], undefined);
           return;
         case 'stream':
           this.openStream(Number(args[0]), args[1], options(args[2], ['headers'], 'stream').headers, '');
           return;
       }
     } catch (error) {
-      const handle = this.handles.get(Number(args[0]));
+      const id = Number(args[0]);
+      const handle = this.handles.get(id);
       if (handle) this.endFeed(handle, errorMessage(error));
+      else if (name === 'follow' || name === 'stream') this.failedHandle(id, errorMessage(error));
       else this.services.log(this.spec.id, `${name} failed: ${errorMessage(error)}`);
     }
   }
 
   private feed<T extends Handle>(handle: Omit<T, 'queue' | 'ended'>): T {
+    const open = [...this.handles.values()].filter(({ ended }) => !ended).length;
+    if (open >= MAX_OPEN_HANDLES) {
+      throw new RangeError(`A monitor can have at most ${MAX_OPEN_HANDLES} open processes, follows, and streams`);
+    }
     const queue = new SpillQueue<unknown>(this.services.host.tmpDir, this.spec.id, handle.kind);
     const created = { ...handle, queue, ended: false } as T;
     this.handles.set(created.id, created);
     return created;
   }
 
+  /** A handle that could not open or resume: reading it reports why. */
+  private failedHandle(id: number, error: string): void {
+    const queue = new SpillQueue<unknown>(this.services.host.tmpDir, this.spec.id, 'failed');
+    this.handles.set(id, { kind: 'follow', id, path: '', offset: 0, close: () => {}, queue, ended: true, error });
+  }
+
   private async spawn(id: number, command: unknown, args: unknown, config: unknown): Promise<void> {
-    const handle = this.feed<ProcessHandle>({ kind: 'process', id, following: true, exited: Promise.withResolvers() });
+    let handle: ProcessHandle;
+    try {
+      handle = this.feed<ProcessHandle>({ kind: 'process', id, following: true, exited: Promise.withResolvers() });
+    } catch (error) {
+      handle = {
+        kind: 'process',
+        id,
+        following: false,
+        exited: Promise.withResolvers(),
+        queue: new SpillQueue(this.services.host.tmpDir, this.spec.id, 'failed'),
+        ended: false,
+      };
+      this.handles.set(id, handle);
+      this.finishProcess(handle, { code: null, signal: null }, errorMessage(error));
+      return;
+    }
     try {
       const parsed = parseMonitorCommand(command, args ?? undefined);
       const cwd = this.cwdOption(options(config, ['cwd'], 'spawn').cwd);
       const delayMs = this.pacer.delayMs();
       if (delayMs > 0) await new Promise((wake) => setTimeout(wake, delayMs));
       if (this.ending) return;
-      const started = Date.now();
+      this.pacer.record('spawn');
       const child = this.startProcess(cwd, parsed.command, parsed.args);
       handle.child = child;
       const lines = (['stdout', 'stderr'] as const).map((stream) => {
@@ -513,17 +626,13 @@ export class ScriptMonitor {
         child.onOutput(stream, (chunk) => splitter.write(chunk, true));
         return splitter;
       });
-      child.onExit(() => {
-        try {
-          child.kill('SIGKILL');
-        } catch {}
-      });
-      child.onError(() => this.finishProcess(handle, { code: null, signal: null }, 'The command could not start'));
-      child.onClose((code, signal) => {
-        for (const splitter of lines) splitter.finish();
-        this.pacer.record('spawn', Date.now() - started);
-        this.finishProcess(handle, { code, signal });
-      });
+      processEnd(child).then(
+        (exit) => {
+          for (const splitter of lines) splitter.finish();
+          this.finishProcess(handle, exit);
+        },
+        (error: unknown) => this.finishProcess(handle, { code: null, signal: null }, errorMessage(error)),
+      );
     } catch (error) {
       this.finishProcess(handle, { code: null, signal: null }, errorMessage(error));
     }
@@ -544,8 +653,8 @@ export class ScriptMonitor {
     this.services.changed();
   }
 
-  private openFollow(id: number, path: string, offset: number | undefined): void {
-    if (!path) throw new TypeError('follow needs a path');
+  private openFollow(id: number, path: unknown, offset: number | undefined): void {
+    if (typeof path !== 'string' || !path) throw new TypeError('follow needs a path');
     const absolute = resolve(this.spec.cwd, path);
     let ino = existsSync(absolute) ? statSync(absolute).ino : 0;
     const handle = this.feed<FollowHandle>({
@@ -556,21 +665,32 @@ export class ScriptMonitor {
       close: () => unwatchFile(absolute, listener),
     });
     const splitter = new MonitorSourceLines((line) => this.push(handle, line));
-    const listener = (current: { ino: number; size: number }) => {
-      if (current.ino !== ino) {
-        ino = current.ino;
-        handle.offset = 0;
-      }
-      if (current.size < handle.offset) handle.offset = 0;
-      if (current.size === handle.offset) return;
+    const read = (size: number) => {
       const fd = openSync(absolute, 'r');
       try {
-        const buffer = Buffer.allocUnsafe(current.size - handle.offset);
-        const read = readSync(fd, buffer, 0, buffer.length, handle.offset);
-        handle.offset += read;
-        splitter.write(buffer.subarray(0, read), true);
+        const buffer = Buffer.allocUnsafe(Math.min(FOLLOW_READ_BYTES, size - handle.offset));
+        while (handle.offset < size) {
+          const bytes = readSync(fd, buffer, 0, Math.min(buffer.length, size - handle.offset), handle.offset);
+          if (bytes === 0) break;
+          handle.offset += bytes;
+          splitter.write(buffer.subarray(0, bytes), true);
+        }
       } finally {
         closeSync(fd);
+      }
+    };
+    const listener = (current: { ino: number; size: number }) => {
+      try {
+        if (current.ino !== ino) {
+          ino = current.ino;
+          handle.offset = 0;
+        }
+        if (current.size < handle.offset) handle.offset = 0;
+        if (current.size > handle.offset) read(current.size);
+      } catch (error) {
+        // An error here would otherwise escape into Pi as an uncaught exception.
+        handle.close();
+        this.endFeed(handle, `follow ${path} failed: ${errorMessage(error)}`);
       }
     };
     watchFile(absolute, { interval: FOLLOW_INTERVAL_MS, persistent: false }, listener);
@@ -612,23 +732,39 @@ export class ScriptMonitor {
         const handle = this.feed<ProcessHandle>({
           kind: 'process',
           id: record.id,
-          following: false,
+          following: true,
           exited: Promise.withResolvers(),
         });
-        this.finishProcess(handle, { code: null, signal: 'SIGKILL', interrupted: true });
+        for (const item of record.items ?? []) handle.queue.push(item);
+        this.finishProcess(handle, record.exit ?? { code: null, signal: 'SIGKILL', interrupted: true });
         return;
       }
       case 'follow':
         this.openFollow(record.id, record.path, record.offset);
-        return;
+        break;
       case 'stream':
         this.openStream(record.id, record.url, record.headers, record.lastEventId);
-        return;
+        break;
+    }
+    const handle = this.handles.get(record.id);
+    // Items the script had not read yet come before anything read after the resume.
+    if (handle && record.items) {
+      const fresh = handle.queue.empty ? [] : handle.queue.take();
+      for (const item of [...record.items, ...fresh]) handle.queue.push(item);
     }
   }
 
   private replay(record: PendingCallRecord): void {
     const call: PendingCall = { ...record, controller: new AbortController() };
+    if (record.result) {
+      const { result } = record;
+      this.call(call, async () => {
+        if (!result.ok)
+          throw Object.assign(new Error(result.error.message), result.error.name ? { name: result.error.name } : {});
+        return result.value;
+      });
+      return;
+    }
     const interrupted = (what: string) => async () => {
       throw new InterruptedError(`${what} was interrupted when the session restarted`);
     };
@@ -728,10 +864,14 @@ export class ScriptMonitor {
   }
 
   private armExpiry(): void {
-    if (this.spec.expiresAtMs === null) return;
-    const delay = Math.max(0, this.spec.expiresAtMs - this.services.now());
-    // Node and Bun cannot schedule a single delay beyond the signed 32-bit range.
-    this.expiryTimer = setTimeout(() => void this.stop('expired'), Math.min(delay, 2_147_483_647));
+    const { expiresAtMs } = this.spec;
+    if (expiresAtMs === null || this.ending) return;
+    const delay = Math.max(0, expiresAtMs - this.services.now());
+    // Node and Bun cannot schedule a single delay beyond the signed 32-bit range, so check again then.
+    this.expiryTimer = setTimeout(
+      () => (this.services.now() >= expiresAtMs ? void this.stop('expired') : this.armExpiry()),
+      Math.min(delay, MAX_TIMER_MS),
+    );
   }
 
   private cleanup(): void {

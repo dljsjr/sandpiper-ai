@@ -62,6 +62,16 @@ it('does not start a turn right after an aborted run', () => {
   expect(sent[0]?.triggerTurn).toBe(false);
 });
 
+it('does not start a turn when the cooldown after an aborted run ends', () => {
+  const { sent, notifications } = setup();
+  notifications.add(update('first'));
+  notifications.runStarted();
+  notifications.add(update('during the run'));
+  notifications.runSettled(true);
+  vi.advanceTimersByTime(1_000);
+  expect(sent.map(({ triggerTurn }) => triggerTurn)).toEqual([true, false]);
+});
+
 it('delivers late updates without starting a turn', () => {
   const { sent, notifications } = setup();
   notifications.add(update('late'), false);

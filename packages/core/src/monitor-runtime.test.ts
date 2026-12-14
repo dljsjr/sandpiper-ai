@@ -180,6 +180,30 @@ describe('MonitorRuntime', () => {
     expect(h.sent).toEqual([{ name: 'notify', args: ['Stopped: stop_monitor', null] }]);
   });
 
+  it('stops a script stuck in a synchronous loop, and its worker keeps serving the other monitors', async () => {
+    const looping = harness();
+    const vm = await looping.run(`export default async () => { await sleep(0); for (;;) {} };`);
+    await vi.waitFor(() => expect(looping.calls).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const other = harness(sleepAnswer);
+    await vm.stop('stop_monitor');
+    expect(await looping.outcome).toEqual({
+      kind: 'failed',
+      summary: 'Stopped while computing without awaiting, because the host needed its worker',
+    });
+    await other.run(`export default async () => 'still served ' + (await sleep(5));`);
+    expect(await other.outcome).toEqual({ kind: 'completed', summary: 'still served 5' });
+  });
+
+  it('drops a flood of console output instead of queueing it without bound', async () => {
+    const h = harness();
+    await h.run(
+      `export default async () => { for (let i = 0; i < 20000; i++) console.log('tick'); return 'flooded'; };`,
+    );
+    expect(await h.outcome).toEqual({ kind: 'completed', summary: 'flooded' });
+    expect(h.sent.length).toBeLessThan(2_000);
+  });
+
   it('reports the API among the names a script can use', async () => {
     harness();
     const names = await (runtime as MonitorRuntime).globalNames();

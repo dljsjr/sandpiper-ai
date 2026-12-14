@@ -5,9 +5,15 @@ import { Worker } from 'node:worker_threads';
 import type {
   MonitorScriptOutcome,
   MonitorWorkerConfig,
+  MonitorWorkerData,
   MonitorWorkerEvent,
   MonitorWorkerRequest,
 } from './monitor-worker-protocol.js';
+
+/** How long a request may wait for a worker before the VM computing in it is interrupted. */
+const ATTENTION_MS = 2_000;
+/** How long a request may wait at all before the worker is replaced. */
+const WORKER_DEADLINE_MS = 20_000;
 
 export type { MonitorScriptOutcome } from './monitor-worker-protocol.js';
 
@@ -47,6 +53,7 @@ export type MonitorCallResult =
 
 interface WorkerSlot {
   readonly worker: Worker;
+  readonly control: Int32Array;
   vms: number;
 }
 
@@ -127,8 +134,8 @@ export class MonitorRuntime {
     this.closed = true;
     for (const record of this.records.values()) this.end(record, 'Monitor runtime closed');
     this.records.clear();
-    await Promise.all(this.slots.map(({ worker }) => worker.terminate()));
-    this.slots.length = 0;
+    const slots = this.slots.splice(0);
+    await Promise.all(slots.map(({ worker }) => worker.terminate()));
   }
 
   /** @internal */
@@ -142,9 +149,12 @@ export class MonitorRuntime {
   stop(vmId: number, reason: string): Promise<string | undefined> {
     const record = this.records.get(vmId);
     if (!record || record.ended) return Promise.resolve(undefined);
-    record.stopped ??= Promise.withResolvers();
+    if (record.stopped) return record.stopped.promise;
+    const stopped = Promise.withResolvers<string | undefined>();
+    record.stopped = stopped;
     record.slot.worker.postMessage({ type: 'stop', vmId, reason } satisfies MonitorWorkerRequest);
-    return record.stopped.promise;
+    this.attend(record, vmId, true, stopped.promise);
+    return stopped.promise;
   }
 
   /** @internal */
@@ -152,9 +162,11 @@ export class MonitorRuntime {
     const record = this.records.get(vmId);
     if (!record || record.ended) return Promise.reject(new Error('The monitor VM has ended'));
     if (record.snapshot) return record.snapshot.promise;
-    record.snapshot = Promise.withResolvers();
+    const snapshot = Promise.withResolvers<Uint8Array>();
+    record.snapshot = snapshot;
     record.slot.worker.postMessage({ type: 'snapshot', vmId } satisfies MonitorWorkerRequest);
-    return record.snapshot.promise;
+    this.attend(record, vmId, false, snapshot.promise);
+    return snapshot.promise;
   }
 
   /** @internal */
@@ -163,8 +175,50 @@ export class MonitorRuntime {
     if (!record) return;
     this.records.delete(vmId);
     record.slot.vms--;
-    if (!record.ended) record.slot.worker.postMessage({ type: 'dispose', vmId } satisfies MonitorWorkerRequest);
+    if (!record.ended) {
+      this.interruptIfComputing(record.slot, vmId);
+      record.slot.worker.postMessage({ type: 'dispose', vmId } satisfies MonitorWorkerRequest);
+    }
+    this.settleWaiters(record, 'The monitor VM was disposed');
     record.ended = true;
+  }
+
+  private interruptIfComputing(slot: WorkerSlot, vmId: number): void {
+    if (Atomics.load(slot.control, 0) !== vmId) return;
+    Atomics.store(slot.control, 1, vmId);
+    Atomics.notify(slot.control, 1);
+  }
+
+  /**
+   * A worker answers messages only between guest computations. Interrupt a VM that keeps its worker
+   * busy past ATTENTION_MS, and replace a worker that still has not answered by WORKER_DEADLINE_MS.
+   */
+  private attend(record: VmRecord, vmId: number, targetMayStop: boolean, done: Promise<unknown>): void {
+    if (targetMayStop) this.interruptIfComputing(record.slot, vmId);
+    let settled = false;
+    const finish = () => {
+      settled = true;
+      clearTimeout(attention);
+      clearTimeout(deadline);
+    };
+    done.then(finish, finish);
+    const attention = setTimeout(() => {
+      if (settled) return;
+      const busy = Atomics.load(record.slot.control, 0);
+      if (busy !== 0) this.interruptIfComputing(record.slot, busy);
+    }, ATTENTION_MS);
+    const deadline = setTimeout(() => {
+      if (!settled) this.workerFailed(record.slot, new Error('The monitor worker stopped responding'));
+    }, WORKER_DEADLINE_MS);
+    attention.unref();
+    deadline.unref();
+  }
+
+  private settleWaiters(record: VmRecord, message: string): void {
+    const error = new Error(message);
+    record.snapshot?.reject(error);
+    record.snapshot = undefined;
+    record.stopped?.resolve(message);
   }
 
   private async add(listener: MonitorVmListener, request: (vmId: number) => MonitorWorkerRequest): Promise<MonitorVm> {
@@ -184,23 +238,31 @@ export class MonitorRuntime {
   private ensureWorkers(): void {
     if (this.slots.length > 0 || this.closed) return;
     const count = this.options.workers ?? 2;
-    for (let index = 0; index < count; index++) {
-      const worker = new Worker(this.options.workerPath ?? monitorWorkerPath(), {
-        workerData: this.options.config ?? DEFAULT_MONITOR_WORKER_CONFIG,
-      });
-      // Monitors must not keep the process alive; Pi's shutdown stops them.
-      worker.unref();
-      const slot: WorkerSlot = { worker, vms: 0 };
-      worker.on('message', (event: MonitorWorkerEvent) => this.receive(event));
-      worker.on('error', (error: unknown) =>
-        this.workerFailed(slot, error instanceof Error ? error : new Error(String(error))),
-      );
-      this.slots.push(slot);
-    }
+    for (let index = 0; index < count; index++) this.slots.push(this.startWorker());
   }
 
+  private startWorker(): WorkerSlot {
+    const shared = new SharedArrayBuffer(8);
+    const data: MonitorWorkerData = { ...(this.options.config ?? DEFAULT_MONITOR_WORKER_CONFIG), control: shared };
+    const worker = new Worker(this.options.workerPath ?? monitorWorkerPath(), { workerData: data });
+    // Monitors must not keep the process alive; Pi's shutdown stops them.
+    worker.unref();
+    const slot: WorkerSlot = { worker, control: new Int32Array(shared), vms: 0 };
+    worker.on('message', (event: MonitorWorkerEvent) => this.receive(event));
+    worker.on('error', (error: unknown) =>
+      this.workerFailed(slot, error instanceof Error ? error : new Error(String(error))),
+    );
+    worker.on('exit', () => this.workerFailed(slot, new Error('The monitor worker exited')));
+    return slot;
+  }
+
+  /** Fail the worker's VMs and replace it, so new monitors never land on a dead worker. */
   private workerFailed(slot: WorkerSlot, error: Error): void {
-    this.globals.reject(error);
+    const index = this.slots.indexOf(slot);
+    if (index < 0) return;
+    if (!this.closed) this.slots[index] = this.startWorker();
+    else this.slots.splice(index, 1);
+    void slot.worker.terminate();
     for (const [vmId, record] of this.records) {
       if (record.slot !== slot) continue;
       this.records.delete(vmId);
@@ -211,10 +273,8 @@ export class MonitorRuntime {
   private end(record: VmRecord, message: string): void {
     if (record.ended) return;
     record.ended = true;
-    const error = new Error(message);
-    record.created?.reject(error);
-    record.snapshot?.reject(error);
-    record.stopped?.resolve(message);
+    record.created?.reject(new Error(message));
+    this.settleWaiters(record, message);
     if (!record.created) record.listener.outcome({ kind: 'failed', summary: message });
   }
 

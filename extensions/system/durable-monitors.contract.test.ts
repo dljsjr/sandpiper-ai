@@ -94,6 +94,43 @@ it('resumes a scripted monitor from its snapshot after the session reloads, with
   );
 });
 
+it('resumes a scripted monitor in a fork of the session', async () => {
+  const { proc } = await openSession(
+    'new-file',
+    probe(`let count = 0;
+      export default async () => { count = 6; await sleep(300); count++; return 'forked count ' + count; };`),
+    { text: 'Watching' },
+    list(),
+    { text: 'Listed' },
+  );
+  await proc.prompt('Watch it.');
+
+  await proc.fork(leafId(proc), 'at');
+  await proc.prompt('What is pending?');
+
+  expect(listedIds(proc)).toEqual(['probe']);
+  await vi.waitFor(() => expect(results(proc)).toMatchObject([{ status: 'completed', summary: 'forked count 7' }]));
+});
+
+it('does not announce a stop the agent asked for after the session restarts', async () => {
+  const { proc } = await openSession(
+    'new-file',
+    probe(),
+    { text: 'Watching' },
+    { toolCall: 'stop_monitor', arguments: { id: 'probe' } },
+    { text: 'Stopped' },
+    { text: 'Back' },
+  );
+  await proc.prompt('Watch it.');
+  await proc.prompt('Stop it.');
+  expect(results(proc)).toMatchObject([{ id: 'probe', status: 'stopped' }]);
+
+  await proc.reload();
+  await proc.prompt('Anything new?');
+
+  expect(monitorNotices(proc)).toEqual([]);
+});
+
 it('withdraws a scripted monitor on a branch from before it and resumes it on returning', async () => {
   const { proc } = await open({ text: 'Hello' }, probe(), { text: 'Watching' }, list(), { text: 'Listed' }, list(), {
     text: 'Listed',

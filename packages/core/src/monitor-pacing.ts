@@ -1,8 +1,11 @@
 /** Host calls that create work. Calls that only wait, such as reading the next line, are not paced. */
 export type PacedCall = 'exec' | 'spawn' | 'http' | 'read';
 
-/** The least each call counts for, so a loop of very cheap calls still adds up. */
-const COST_FLOOR_MS: Record<PacedCall, number> = { exec: 200, spawn: 200, http: 500, read: 20 };
+/**
+ * What each call counts for. Measured duration is deliberately ignored: a build that runs for an hour
+ * is waiting, not host work, and counting it would delay every later stage.
+ */
+const COST_MS: Record<PacedCall, number> = { exec: 200, spawn: 200, http: 500, read: 20 };
 const TIME_CONSTANT_MS = 30_000;
 /** The sustained share of time a monitor may spend on host work before its calls are delayed. */
 const TARGET_LOAD = 0.25;
@@ -27,9 +30,9 @@ export class MonitorPacer {
     return Math.min(MAX_DELAY_MS, Math.ceil(TIME_CONSTANT_MS * Math.log(this.load / TARGET_LOAD)));
   }
 
-  record(call: PacedCall, durationMs: number): void {
+  record(call: PacedCall): void {
     this.decay();
-    this.load += Math.max(durationMs, COST_FLOOR_MS[call]) / TIME_CONSTANT_MS;
+    this.load += COST_MS[call] / TIME_CONSTANT_MS;
   }
 
   private decay(): void {

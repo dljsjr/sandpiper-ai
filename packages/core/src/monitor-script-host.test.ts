@@ -170,20 +170,43 @@ describe('ScriptMonitor', () => {
   });
 });
 
+describe('ScriptMonitor capture', () => {
+  it('keeps a script that is between fast calls resumable', async () => {
+    for (let trial = 0; trial < 10; trial++) {
+      const first = setup();
+      const monitor = await first.start(`let count = 0;
+        export default async () => { for (;;) { await sleep(1); count++; if (count % 20 === 0) console.log('at ' + count); } };`);
+      await vi.waitFor(() => expect(first.logs.length).toBeGreaterThan(0));
+      const state = await monitor.capture();
+      monitor.withdraw();
+      const logs: string[] = [];
+      const resumed = await ScriptMonitor.resume(
+        monitor.spec,
+        { ...first.services, log: (_id, text) => logs.push(text) },
+        state,
+      );
+      await vi.waitFor(() => expect(logs.length).toBeGreaterThan(1), { timeout: 2_000 });
+      resumed.withdraw();
+      await runtime?.close();
+      runtime = undefined;
+    }
+  });
+});
+
 describe('MonitorPacer', () => {
-  it('lets bursts through and delays a sustained loop toward the target load', () => {
+  it('lets bursts and long-running work through, and delays a sustained loop toward the target load', () => {
     let now = 0;
     const pacer = new MonitorPacer(() => now);
     let delayed = 0;
     for (let call = 0; call < 10; call++) {
       expect(pacer.delayMs()).toBe(0);
-      pacer.record('http', 50);
+      pacer.record('http');
     }
     for (let call = 0; call < 1000; call++) {
       const delay = pacer.delayMs();
       if (delay > 0) delayed++;
       now += delay + 1;
-      pacer.record('read', 1);
+      pacer.record('read');
     }
     expect(delayed).toBeGreaterThan(500);
     // About a quarter of the time goes to work: the read floor is 20 ms, so about 12 reads per second.

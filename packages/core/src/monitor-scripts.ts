@@ -30,7 +30,8 @@ export interface ScriptMonitorsOptions {
 }
 
 interface Running {
-  readonly monitor: ScriptMonitor;
+  /** Unset while the module loads or the snapshot restores. */
+  monitor?: ScriptMonitor;
   readonly history: ScriptNotice[];
   withdrawn: boolean;
 }
@@ -62,32 +63,35 @@ export class ScriptMonitors {
     const { errors, warnings } = checkMonitorScript(spec.code, await runtime.globalNames());
     if (errors.length > 0) throw new MonitorInputError(errors.join('\n'));
     this.reserve(spec.id);
-    const entry: Running = { monitor: undefined as unknown as ScriptMonitor, history: [], withdrawn: false };
+    const entry: Running = { history: [], withdrawn: false };
     this.running.set(spec.id, entry);
+    let monitor: ScriptMonitor;
     try {
-      const monitor = await ScriptMonitor.start(spec, this.services(entry));
-      Object.assign(entry, { monitor });
+      monitor = await ScriptMonitor.start(spec, this.services(entry));
     } catch (error) {
       this.running.delete(spec.id);
       throw error instanceof MonitorInputError ? error : new MonitorInputError(errorText(error));
     }
+    entry.monitor = monitor;
     this.ended.delete(spec.id);
     this.options.changed();
-    return { listing: entry.monitor.listing(), warnings };
+    return { listing: monitor.listing(), warnings };
   }
 
   async resume(spec: ScriptMonitorSpec, state: ScriptResumeState): Promise<ScriptListing> {
     this.reserve(spec.id);
-    const entry: Running = { monitor: undefined as unknown as ScriptMonitor, history: [], withdrawn: false };
+    const entry: Running = { history: [], withdrawn: false };
     this.running.set(spec.id, entry);
+    let monitor: ScriptMonitor;
     try {
-      Object.assign(entry, { monitor: await ScriptMonitor.resume(spec, this.services(entry), state) });
+      monitor = await ScriptMonitor.resume(spec, this.services(entry), state);
     } catch (error) {
       this.running.delete(spec.id);
       throw error;
     }
+    entry.monitor = monitor;
     this.options.changed();
-    return entry.monitor.listing();
+    return monitor.listing();
   }
 
   listings(): ScriptListing[] {

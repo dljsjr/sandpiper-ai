@@ -10,6 +10,15 @@ export interface MonitorWorkerConfig {
   readonly memoryLimitBytes: number;
 }
 
+/** Data a worker receives at startup. */
+export interface MonitorWorkerData extends MonitorWorkerConfig {
+  /**
+   * Shared with the main thread. Index 0: the VM computing right now, or 0. Index 1: a VM the main
+   * thread wants interrupted, because the worker cannot answer messages while that VM computes.
+   */
+  readonly control: SharedArrayBuffer;
+}
+
 export type MonitorOutcomeKind = 'completed' | 'failed';
 
 export interface MonitorScriptOutcome {

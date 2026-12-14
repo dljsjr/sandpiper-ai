@@ -19,9 +19,10 @@ declare function spawn(command: string, args?: string[], options?: { cwd?: strin
   exec: {
     summary: 'Run a command to completion',
     declaration: `/** Runs a command directly, without a shell; use exec('sh', ['-c', '…']) for one. Nonzero exit codes resolve normally.
- * stdout and stderr keep their last 256 KiB; when longer, the full output is in stdoutFile / stderrFile. No default timeout. */
+ * stdout and stderr keep their last 256 KiB; when longer, the full output is in stdoutFile / stderrFile.
+ * No default timeout. At timeoutMs the process group is killed and the result has timedOut: true and signal 'SIGKILL'. */
 declare function exec(command: string, args?: string[], options?: { timeoutMs?: number; cwd?: string }): Promise<{
-  stdout: string; stderr: string; exitCode: number | null; signal?: string;
+  stdout: string; stderr: string; exitCode: number | null; signal?: string; timedOut?: true;
   truncated?: true; stdoutFile?: string; stderrFile?: string;
 }>;`,
   },
@@ -92,7 +93,7 @@ const TOPICS: Readonly<Record<string, string>> = {
   module: `// A monitor is an ES module.
 // - export default: the function that runs the monitor (required; it may be anonymous).
 // - export function onError(error): optional; handles an error that escapes the default export.
-// - export function onStop(reason): optional; runs when stop_monitor, expires_after, or the monitor cap stops it.
+// - export function onStop(reason): optional; runs when stop_monitor or expires_after stops it.
 // No other exports and no imports. Top-level code may only declare things: the API is unavailable while the module loads.
 // The module, onError, and onStop each have 10 seconds. The default export has no time limit.`,
   outcomes: `// The default export's return value decides how the monitor ends:
@@ -152,8 +153,12 @@ export function lookupMonitorApi(query: string | readonly string[] | undefined):
   for (const raw of terms) {
     const term = raw.trim();
     const key = term.toLowerCase();
-    const entry = MONITOR_API[term] ?? MONITOR_API[key];
-    const topic = TOPICS[key];
+    const entry = Object.hasOwn(MONITOR_API, term)
+      ? MONITOR_API[term]
+      : Object.hasOwn(MONITOR_API, key)
+        ? MONITOR_API[key]
+        : undefined;
+    const topic = Object.hasOwn(TOPICS, key) ? TOPICS[key] : undefined;
     if (entry) answers.push(entry.declaration);
     else if (topic) answers.push(topic);
     else {

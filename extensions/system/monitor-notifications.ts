@@ -166,8 +166,9 @@ export function createMonitorNotifications({ notify, tmpDir }: MonitorNotificati
     },
     runSettled(aborted: boolean): void {
       running = false;
-      // Starting a turn right after the user pressed Esc would undo the abort.
-      deliver(!aborted);
+      // Starting a turn right after the user pressed Esc would undo the abort, now or after the cooldown.
+      if (aborted) for (const update of pending) update.wake = false;
+      deliver(true);
     },
     compactionStarted(): void {
       compacting = true;

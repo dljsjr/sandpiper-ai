@@ -16,6 +16,7 @@ import { type MonitorToolOutcome, renderMonitorToolOutcome } from './monitor-out
 import { renderStartMonitorCall, renderStartMonitorResult } from './monitor-tool-rendering.js';
 
 export const MAX_MONITOR_CODE_LENGTH = 32 * 1024;
+const MAX_LIFETIME_MS = 365 * 86_400_000;
 
 export interface ScriptOrigin {
   readonly toolCallId: string;
@@ -152,10 +153,11 @@ export function registerMonitorTools(pi: ExtensionAPI, tools: MonitorTools): voi
       return monitorToolResult(signal, input.id, async () => {
         ensureFree(input.id);
         const registeredAtMs = now();
-        const expiresAtMs =
-          input.expires_after === undefined
-            ? null
-            : registeredAtMs + parseMonitorDuration(input.expires_after, 'expires_after');
+        const lifetimeMs =
+          input.expires_after === undefined ? null : parseMonitorDuration(input.expires_after, 'expires_after');
+        if (lifetimeMs !== null && lifetimeMs > MAX_LIFETIME_MS)
+          throw new MonitorInputError('expires_after is at most 365d');
+        const expiresAtMs = lifetimeMs === null ? null : registeredAtMs + lifetimeMs;
         const spec: ScriptMonitorSpec = {
           id: input.id,
           code: input.code,
