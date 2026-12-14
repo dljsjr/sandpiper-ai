@@ -15,6 +15,7 @@ export interface MonitorWorkerData extends MonitorWorkerConfig {
   /**
    * Shared with the main thread. Index 0: the VM computing right now, or 0. Index 1: a VM the main
    * thread wants interrupted, because the worker cannot answer messages while that VM computes.
+   * Index 2: a count of entries into guest code.
    */
   readonly control: SharedArrayBuffer;
 }

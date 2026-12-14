@@ -58,8 +58,9 @@ interface WorkerSlot {
   vms: number;
   /** Set once the worker reported the global names, which proves it loaded. */
   ready: boolean;
-  /** The VM seen computing by the watchdog, and since when. */
+  /** The computation the watchdog last saw, identified by VM and entry count, and since when. */
   busyVm: number;
+  busyEntry: number;
   busySince: number;
   /** When the main thread last posted to this worker. */
   requestedAt: number;
@@ -213,9 +214,12 @@ export class MonitorRuntime {
    */
   private watch(slot: WorkerSlot): void {
     const busy = Atomics.load(slot.control, 0);
+    const entry = Atomics.load(slot.control, 2);
     const now = Date.now();
-    if (busy === 0 || busy !== slot.busyVm) {
+    // A VM that awaits often runs many short computations; only one computation lasting 2 s counts.
+    if (busy === 0 || busy !== slot.busyVm || entry !== slot.busyEntry) {
       slot.busyVm = busy;
+      slot.busyEntry = entry;
       slot.busySince = now;
       return;
     }
@@ -266,7 +270,7 @@ export class MonitorRuntime {
   }
 
   private startWorker(): WorkerSlot {
-    const shared = new SharedArrayBuffer(8);
+    const shared = new SharedArrayBuffer(12);
     const data: MonitorWorkerData = { ...(this.options.config ?? DEFAULT_MONITOR_WORKER_CONFIG), control: shared };
     const worker = new Worker(this.options.workerPath ?? monitorWorkerPath(), { workerData: data });
     // Monitors must not keep the process alive; Pi's shutdown stops them.
@@ -277,6 +281,7 @@ export class MonitorRuntime {
       vms: 0,
       ready: false,
       busyVm: 0,
+      busyEntry: 0,
       busySince: 0,
       requestedAt: 0,
     };

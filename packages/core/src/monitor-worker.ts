@@ -314,6 +314,12 @@ const config = workerData as MonitorWorkerData;
 const control = new Int32Array(config.control);
 // Index 0 of the shared cells: the VM whose guest code is running now.
 const computing = control;
+
+/** Index 2 counts entries into guest code, so the host can tell one long computation from many short ones. */
+function enterGuest(vmId: number): void {
+  Atomics.add(control, 2, 1);
+  Atomics.store(computing, 0, vmId);
+}
 const port = parentPort;
 if (!port) throw new Error('The monitor worker must run in a worker thread');
 const wasm = new WebAssembly.Module(readFileSync(createRequire(import.meta.url).resolve('quickjs-wasi/quickjs.wasm')));
@@ -498,7 +504,7 @@ function controlCall(state: VmState, name: string, args: (vm: QuickJS) => JSValu
   const fn = controlObject.getProp(name);
   const values = args(vm);
   sliceStart = performance.now();
-  Atomics.store(computing, 0, state.id);
+  enterGuest(state.id);
   try {
     vm.callFunction(fn, controlObject, ...values).dispose();
   } catch (error) {
@@ -527,7 +533,7 @@ function drain(state: VmState): void {
     if (state.disposed) return;
     sliceStart = performance.now();
     while (exports.qjs_is_job_pending()) {
-      Atomics.store(computing, 0, state.id);
+      enterGuest(state.id);
       const result = exports.qjs_execute_pending_job();
       Atomics.store(computing, 0, 0);
       Atomics.compareExchange(control, 1, state.id, 0);
@@ -612,7 +618,7 @@ async function create(vmId: number, code: string): Promise<void> {
     installPrelude(vm, state);
     setDeadline(state, 'Loading the module');
     sliceStart = performance.now();
-    Atomics.store(computing, 0, vmId);
+    enterGuest(vmId);
     let evaluated: JSValueHandle;
     try {
       evaluated = vm.evalCode(code, 'monitor.js', EvalFlags.TYPE_MODULE);

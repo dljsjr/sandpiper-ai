@@ -205,6 +205,16 @@ describe('MonitorRuntime', () => {
     expect(await looping.outcome).toMatchObject({ kind: 'failed' });
   });
 
+  it('does not interrupt a monitor that awaits often while doing a little work each time', async () => {
+    const h = harness();
+    await h.run(`export default async () => {
+      const end = Date.now() + 3000;
+      while (Date.now() < end) { const busy = Date.now() + 20; while (Date.now() < busy) {} await sleep(0); }
+      return 'kept up';
+    };`);
+    expect(await h.outcome).toEqual({ kind: 'completed', summary: 'kept up' });
+  }, 10_000);
+
   it('reports a worker that cannot start instead of restarting it', async () => {
     runtime = new MonitorRuntime({ workers: 1, workerPath: '/nonexistent/monitor-worker.js' });
     await expect(runtime.globalNames()).rejects.toThrow(/could not start/);
