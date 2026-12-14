@@ -33,32 +33,15 @@ const reminderPlan = Type.Object({
   registeredAtMs: Type.Number(),
   expiresAtMs: Type.Union([Type.Number(), Type.Null()]),
 });
+/** The VM snapshot, and the host-side state it depends on, both in files beside the session. */
 const snapshotRef = Type.Object({
   file: Type.String(),
   sha256: Type.String(),
+  stateFile: Type.String(),
+  stateSha256: Type.String(),
   format: Type.String(),
-  calls: Type.Array(
-    Type.Object({
-      callId: Type.Number(),
-      name: Type.String(),
-      args: Type.Array(Type.Unknown()),
-      deadlineAt: Type.Optional(Type.Number()),
-    }),
-  ),
-  handles: Type.Array(
-    Type.Union([
-      Type.Object({ kind: Type.Literal('process'), id: Type.Number() }),
-      Type.Object({ kind: Type.Literal('follow'), id: Type.Number(), path: Type.String(), offset: Type.Number() }),
-      Type.Object({
-        kind: Type.Literal('stream'),
-        id: Type.Number(),
-        url: Type.String(),
-        headers: Type.Unknown(),
-        lastEventId: Type.String(),
-      }),
-    ]),
-  ),
 });
+
 const scriptRecord = Type.Object({
   id: Type.String(),
   registeredAtMs: Type.Number(),
@@ -205,7 +188,16 @@ export function createMonitorPersistence(pi: ExtensionAPI, options: MonitorPersi
       throw new Error('its snapshot file is missing');
     }
     if (sha256(bytes) !== ref.sha256) throw new Error('its snapshot file changed since it was written');
-    return { snapshot: bytes, calls: ref.calls, handles: ref.handles };
+    let state: string;
+    try {
+      state = readFileSync(ref.stateFile, 'utf8');
+    } catch {
+      throw new Error('its snapshot state file is missing');
+    }
+    if (sha256(state) !== ref.stateSha256) throw new Error('its snapshot state file changed since it was written');
+    // Written by shutdown() below and checked by hash, so its shape is the one written.
+    const { calls, handles } = JSON.parse(state) as Pick<ScriptResumeState, 'calls' | 'handles'>;
+    return { snapshot: bytes, calls, handles };
   }
 
   async function restoreScript(
@@ -394,17 +386,25 @@ export function createMonitorPersistence(pi: ExtensionAPI, options: MonitorPersi
           `${listing.id.replace(/[^A-Za-z0-9_-]/g, '_')}-${listing.registeredAtMs}-${now()}.snapshot.gz`,
         );
         writeFileSync(file, state.snapshot);
-        const record = saved.find((monitor) => 'script' in monitor && monitor.script.id === listing.id);
+        const stateFile = `${file}.state.json`;
+        const stateJson = JSON.stringify({ calls: state.calls, handles: state.handles });
+        writeFileSync(stateFile, stateJson);
+        const index = saved.findIndex((monitor) => 'script' in monitor && monitor.script.id === listing.id);
+        const record = saved[index];
         if (record && 'script' in record) {
-          Object.assign(record.script, {
-            snapshot: {
-              file,
-              sha256: sha256(state.snapshot),
-              format: MONITOR_SNAPSHOT_FORMAT,
-              calls: state.calls,
-              handles: state.handles,
+          // A copy: earlier entries still reference the record without a snapshot.
+          saved[index] = {
+            script: {
+              ...record.script,
+              snapshot: {
+                file,
+                sha256: sha256(state.snapshot),
+                stateFile,
+                stateSha256: sha256(stateJson),
+                format: MONITOR_SNAPSHOT_FORMAT,
+              },
             },
-          });
+          };
         }
       }
       write(saved);

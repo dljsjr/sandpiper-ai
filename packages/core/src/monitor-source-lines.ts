@@ -55,6 +55,11 @@ export class MonitorSourceLines {
     return true;
   }
 
+  /** Bytes of an unfinished line, which a resumed reader must read again. */
+  get pendingBytes(): number {
+    return this.skipping ? 0 : this.length;
+  }
+
   finish(): void {
     if (this.length > 0) this.flush();
   }

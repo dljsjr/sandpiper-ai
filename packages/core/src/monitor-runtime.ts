@@ -10,8 +10,9 @@ import type {
   MonitorWorkerRequest,
 } from './monitor-worker-protocol.js';
 
-/** How long a request may wait for a worker before the VM computing in it is interrupted. */
+/** How long a VM may compute without returning to its worker while the worker is needed. */
 const ATTENTION_MS = 2_000;
+const WATCHDOG_INTERVAL_MS = 250;
 /** How long a request may wait at all before the worker is replaced. */
 const WORKER_DEADLINE_MS = 20_000;
 
@@ -55,6 +56,14 @@ interface WorkerSlot {
   readonly worker: Worker;
   readonly control: Int32Array;
   vms: number;
+  /** Set once the worker reported the global names, which proves it loaded. */
+  ready: boolean;
+  /** The VM seen computing by the watchdog, and since when. */
+  busyVm: number;
+  busySince: number;
+  /** When the main thread last posted to this worker. */
+  requestedAt: number;
+  watchdog?: ReturnType<typeof setInterval>;
 }
 
 interface VmRecord {
@@ -113,6 +122,7 @@ export class MonitorRuntime {
   private readonly globals = Promise.withResolvers<ReadonlySet<string>>();
   private nextVmId = 0;
   private closed = false;
+  private startFailure: Error | undefined;
 
   constructor(private readonly options: MonitorRuntimeOptions = {}) {}
 
@@ -135,6 +145,7 @@ export class MonitorRuntime {
     for (const record of this.records.values()) this.end(record, 'Monitor runtime closed');
     this.records.clear();
     const slots = this.slots.splice(0);
+    for (const slot of slots) clearInterval(slot.watchdog);
     await Promise.all(slots.map(({ worker }) => worker.terminate()));
   }
 
@@ -142,7 +153,12 @@ export class MonitorRuntime {
   request(vmId: number, request: MonitorWorkerRequest): void {
     const record = this.records.get(vmId);
     if (!record || record.ended) return;
-    record.slot.worker.postMessage(request);
+    this.post(record.slot, request);
+  }
+
+  private post(slot: WorkerSlot, request: MonitorWorkerRequest, transfer: ArrayBuffer[] = []): void {
+    slot.requestedAt = Date.now();
+    slot.worker.postMessage(request, transfer);
   }
 
   /** @internal */
@@ -152,8 +168,8 @@ export class MonitorRuntime {
     if (record.stopped) return record.stopped.promise;
     const stopped = Promise.withResolvers<string | undefined>();
     record.stopped = stopped;
-    record.slot.worker.postMessage({ type: 'stop', vmId, reason } satisfies MonitorWorkerRequest);
-    this.attend(record, vmId, true, stopped.promise);
+    this.post(record.slot, { type: 'stop', vmId, reason });
+    this.deadline(record.slot, stopped.promise);
     return stopped.promise;
   }
 
@@ -164,8 +180,8 @@ export class MonitorRuntime {
     if (record.snapshot) return record.snapshot.promise;
     const snapshot = Promise.withResolvers<Uint8Array>();
     record.snapshot = snapshot;
-    record.slot.worker.postMessage({ type: 'snapshot', vmId } satisfies MonitorWorkerRequest);
-    this.attend(record, vmId, false, snapshot.promise);
+    this.post(record.slot, { type: 'snapshot', vmId });
+    this.deadline(record.slot, snapshot.promise);
     return snapshot.promise;
   }
 
@@ -176,8 +192,9 @@ export class MonitorRuntime {
     this.records.delete(vmId);
     record.slot.vms--;
     if (!record.ended) {
+      // A disposed VM runs no hooks, so it can be interrupted at once.
       this.interruptIfComputing(record.slot, vmId);
-      record.slot.worker.postMessage({ type: 'dispose', vmId } satisfies MonitorWorkerRequest);
+      this.post(record.slot, { type: 'dispose', vmId });
     }
     this.settleWaiters(record, 'The monitor VM was disposed');
     record.ended = true;
@@ -190,28 +207,34 @@ export class MonitorRuntime {
   }
 
   /**
-   * A worker answers messages only between guest computations. Interrupt a VM that keeps its worker
-   * busy past ATTENTION_MS, and replace a worker that still has not answered by WORKER_DEADLINE_MS.
+   * A worker answers messages only between guest computations, and a synchronous loop never returns.
+   * When a VM computes for ATTENTION_MS while its worker is needed, by other VMs or by a request, the
+   * watchdog interrupts it.
    */
-  private attend(record: VmRecord, vmId: number, targetMayStop: boolean, done: Promise<unknown>): void {
-    if (targetMayStop) this.interruptIfComputing(record.slot, vmId);
+  private watch(slot: WorkerSlot): void {
+    const busy = Atomics.load(slot.control, 0);
+    const now = Date.now();
+    if (busy === 0 || busy !== slot.busyVm) {
+      slot.busyVm = busy;
+      slot.busySince = now;
+      return;
+    }
+    const needed = slot.vms > 1 || slot.requestedAt >= slot.busySince;
+    if (needed && now - slot.busySince >= ATTENTION_MS) this.interruptIfComputing(slot, busy);
+  }
+
+  /** Replace a worker that leaves a stop or snapshot unanswered. */
+  private deadline(slot: WorkerSlot, done: Promise<unknown>): void {
     let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) this.workerFailed(slot, new Error('The monitor worker stopped responding'));
+    }, WORKER_DEADLINE_MS);
+    timer.unref();
     const finish = () => {
       settled = true;
-      clearTimeout(attention);
-      clearTimeout(deadline);
+      clearTimeout(timer);
     };
     done.then(finish, finish);
-    const attention = setTimeout(() => {
-      if (settled) return;
-      const busy = Atomics.load(record.slot.control, 0);
-      if (busy !== 0) this.interruptIfComputing(record.slot, busy);
-    }, ATTENTION_MS);
-    const deadline = setTimeout(() => {
-      if (!settled) this.workerFailed(record.slot, new Error('The monitor worker stopped responding'));
-    }, WORKER_DEADLINE_MS);
-    attention.unref();
-    deadline.unref();
   }
 
   private settleWaiters(record: VmRecord, message: string): void {
@@ -230,12 +253,13 @@ export class MonitorRuntime {
     slot.vms++;
     this.records.set(vmId, record);
     const message = request(vmId);
-    slot.worker.postMessage(message, message.type === 'restore' ? [message.snapshot.buffer as ArrayBuffer] : []);
+    this.post(slot, message, message.type === 'restore' ? [message.snapshot.buffer as ArrayBuffer] : []);
     await record.created?.promise;
     return new MonitorVm(this, vmId);
   }
 
   private ensureWorkers(): void {
+    if (this.startFailure) throw new Error(`The monitor worker could not start: ${this.startFailure.message}`);
     if (this.slots.length > 0 || this.closed) return;
     const count = this.options.workers ?? 2;
     for (let index = 0; index < count; index++) this.slots.push(this.startWorker());
@@ -247,8 +271,21 @@ export class MonitorRuntime {
     const worker = new Worker(this.options.workerPath ?? monitorWorkerPath(), { workerData: data });
     // Monitors must not keep the process alive; Pi's shutdown stops them.
     worker.unref();
-    const slot: WorkerSlot = { worker, control: new Int32Array(shared), vms: 0 };
-    worker.on('message', (event: MonitorWorkerEvent) => this.receive(event));
+    const slot: WorkerSlot = {
+      worker,
+      control: new Int32Array(shared),
+      vms: 0,
+      ready: false,
+      busyVm: 0,
+      busySince: 0,
+      requestedAt: 0,
+    };
+    slot.watchdog = setInterval(() => this.watch(slot), WATCHDOG_INTERVAL_MS);
+    slot.watchdog.unref();
+    worker.on('message', (event: MonitorWorkerEvent) => {
+      if (event.type === 'globals') slot.ready = true;
+      this.receive(event);
+    });
     worker.on('error', (error: unknown) =>
       this.workerFailed(slot, error instanceof Error ? error : new Error(String(error))),
     );
@@ -256,11 +293,21 @@ export class MonitorRuntime {
     return slot;
   }
 
-  /** Fail the worker's VMs and replace it, so new monitors never land on a dead worker. */
+  /**
+   * Fail the worker's VMs and replace it, so new monitors never land on a dead worker. A worker that
+   * never loaded is not replaced: it would fail the same way, in a tight loop.
+   */
   private workerFailed(slot: WorkerSlot, error: Error): void {
     const index = this.slots.indexOf(slot);
     if (index < 0) return;
-    if (!this.closed) this.slots[index] = this.startWorker();
+    clearInterval(slot.watchdog);
+    if (!slot.ready) {
+      this.startFailure ??= error;
+      this.globals.reject(new Error(`The monitor worker could not start: ${error.message}`));
+      // Nothing else awaits globals when no monitor has started yet.
+      this.globals.promise.catch(() => undefined);
+    }
+    if (!this.closed && slot.ready) this.slots[index] = this.startWorker();
     else this.slots.splice(index, 1);
     void slot.worker.terminate();
     for (const [vmId, record] of this.records) {

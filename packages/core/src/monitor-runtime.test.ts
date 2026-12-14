@@ -195,6 +195,22 @@ describe('MonitorRuntime', () => {
     expect(await other.outcome).toEqual({ kind: 'completed', summary: 'still served 5' });
   });
 
+  it('keeps serving the other monitors in a worker while one runs a synchronous loop', async () => {
+    const looping = harness();
+    await looping.run(`export default async () => { await sleep(0); for (;;) {} };`);
+    await vi.waitFor(() => expect(looping.calls).toHaveLength(1));
+    const other = harness(sleepAnswer);
+    await other.run(`export default async () => 'served ' + (await sleep(5));`);
+    expect(await other.outcome).toEqual({ kind: 'completed', summary: 'served 5' });
+    expect(await looping.outcome).toMatchObject({ kind: 'failed' });
+  });
+
+  it('reports a worker that cannot start instead of restarting it', async () => {
+    runtime = new MonitorRuntime({ workers: 1, workerPath: '/nonexistent/monitor-worker.js' });
+    await expect(runtime.globalNames()).rejects.toThrow(/could not start/);
+    expect(() => runtime?.globalNames()).toThrow(/could not start/);
+  });
+
   it('drops a flood of console output instead of queueing it without bound', async () => {
     const h = harness();
     await h.run(

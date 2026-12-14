@@ -351,14 +351,23 @@ function vmOptions(state: VmState): QuickJSOptions {
         state.interrupted = true;
         return true;
       }
-      if (Atomics.load(control, 1) === state.id) {
+      const target = Atomics.load(control, 1);
+      if (target === state.id) {
         Atomics.store(control, 1, 0);
         state.interruptedByHost = true;
         return true;
       }
+      // Only this VM computes on this thread now, so a request for another VM is stale.
+      if (target !== 0) Atomics.compareExchange(control, 1, target, 0);
       if (performance.now() - sliceStart >= config.sliceMs) {
-        // The main thread wakes this wait early when it needs the VM interrupted.
-        Atomics.wait(control, 1, 0, config.pauseMs);
+        // The main thread wakes this wait early when it needs this VM interrupted.
+        const resumeAt = performance.now() + config.pauseMs;
+        while (performance.now() < resumeAt) {
+          const requested = Atomics.load(control, 1);
+          if (requested === state.id) break;
+          if (requested !== 0) Atomics.compareExchange(control, 1, requested, 0);
+          Atomics.wait(control, 1, 0, resumeAt - performance.now());
+        }
         state.pausedMs += config.pauseMs;
         reportThrottle(state);
         sliceStart = performance.now();
@@ -397,7 +406,13 @@ function hostFunctions(state: VmState): Record<string, (...args: JSValueHandle[]
       });
       return undefinedValue();
     },
-    __monitorSend(name, args) {
+    __monitorSend(nameHandle, args) {
+      const name = nameHandle.toString();
+      // Only output is limited. Control messages such as spawn, kill, and unfollow must always arrive.
+      if (name !== 'log' && name !== 'notify') {
+        post({ type: 'send', vmId: state.id, name, args: JSON.parse(args.toString()) as unknown[] });
+        return undefinedValue();
+      }
       const now = Date.now();
       state.sendTokens = Math.min(SEND_BURST, state.sendTokens + ((now - state.sendRefilledAt) / 1000) * SEND_RATE);
       state.sendRefilledAt = now;
@@ -416,7 +431,7 @@ function hostFunctions(state: VmState): Record<string, (...args: JSValueHandle[]
           args: [`${dropped} messages dropped: the script sent too many too fast`],
         });
       }
-      post({ type: 'send', vmId: state.id, name: name.toString(), args: JSON.parse(args.toString()) as unknown[] });
+      post({ type: 'send', vmId: state.id, name, args: JSON.parse(args.toString()) as unknown[] });
       return undefinedValue();
     },
     __monitorPhase(name) {
@@ -466,6 +481,7 @@ function terminate(state: VmState, reason: string): void {
 function dispose(state: VmState): void {
   if (state.disposed) return;
   state.disposed = true;
+  Atomics.compareExchange(control, 1, state.id, 0);
   clearDeadline(state);
   vms.delete(state.id);
   try {
@@ -490,6 +506,8 @@ function controlCall(state: VmState, name: string, args: (vm: QuickJS) => JSValu
     return;
   } finally {
     Atomics.store(computing, 0, 0);
+    // A request to interrupt this VM that arrived as it finished computing no longer applies.
+    Atomics.compareExchange(control, 1, state.id, 0);
     for (const value of values) value.dispose();
     fn.dispose();
     controlObject.dispose();
@@ -512,6 +530,7 @@ function drain(state: VmState): void {
       Atomics.store(computing, 0, state.id);
       const result = exports.qjs_execute_pending_job();
       Atomics.store(computing, 0, 0);
+      Atomics.compareExchange(control, 1, state.id, 0);
       if (result < 0) {
         state.draining = false;
         terminate(state, 'Monitor script stopped: a promise job failed or was interrupted');
@@ -599,6 +618,7 @@ async function create(vmId: number, code: string): Promise<void> {
       evaluated = vm.evalCode(code, 'monitor.js', EvalFlags.TYPE_MODULE);
     } finally {
       Atomics.store(computing, 0, 0);
+      Atomics.compareExchange(control, 1, vmId, 0);
     }
     const loaded = vm.resolvePromise(evaluated);
     drain(state);

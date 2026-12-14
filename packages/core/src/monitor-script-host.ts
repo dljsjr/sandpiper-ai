@@ -140,6 +140,8 @@ interface FollowHandle extends Feed {
   readonly kind: 'follow';
   readonly path: string;
   offset: number;
+  /** Where the last complete line ends; a resumed follow starts here so no line is cut. */
+  completeOffset(): number;
   close(): void;
 }
 
@@ -169,7 +171,7 @@ function handleRecord(handle: Handle): HandleRecord {
   const items = drainItems(handle);
   const base = { id: handle.id, ...(items ? { items } : {}) };
   if (handle.kind === 'process') return { ...base, kind: 'process', ...(handle.exit ? { exit: handle.exit } : {}) };
-  if (handle.kind === 'follow') return { ...base, kind: 'follow', path: handle.path, offset: handle.offset };
+  if (handle.kind === 'follow') return { ...base, kind: 'follow', path: handle.path, offset: handle.completeOffset() };
   return { ...base, kind: 'stream', url: handle.url, headers: handle.headers, lastEventId: handle.lastEventId };
 }
 
@@ -444,8 +446,18 @@ export class ScriptMonitor {
   }
 
   private delay(ms: number, signal: AbortSignal): Promise<undefined> {
+    const until = Date.now() + ms;
     return new Promise((resolveDelay, reject) => {
-      const timer = setTimeout(() => resolveDelay(undefined), ms);
+      let timer: ReturnType<typeof setTimeout>;
+      // Node and Bun cannot schedule a single delay beyond the signed 32-bit range, so wait in parts.
+      const arm = () => {
+        const left = until - Date.now();
+        timer = setTimeout(
+          () => (left > MAX_TIMER_MS ? arm() : resolveDelay(undefined)),
+          Math.min(Math.max(0, left), MAX_TIMER_MS),
+        );
+      };
+      arm();
       signal.addEventListener(
         'abort',
         () => {
@@ -592,7 +604,17 @@ export class ScriptMonitor {
   /** A handle that could not open or resume: reading it reports why. */
   private failedHandle(id: number, error: string): void {
     const queue = new SpillQueue<unknown>(this.services.host.tmpDir, this.spec.id, 'failed');
-    this.handles.set(id, { kind: 'follow', id, path: '', offset: 0, close: () => {}, queue, ended: true, error });
+    this.handles.set(id, {
+      kind: 'follow',
+      id,
+      path: '',
+      offset: 0,
+      completeOffset: () => 0,
+      close: () => {},
+      queue,
+      ended: true,
+      error,
+    });
   }
 
   private async spawn(id: number, command: unknown, args: unknown, config: unknown): Promise<void> {
@@ -653,18 +675,21 @@ export class ScriptMonitor {
     this.services.changed();
   }
 
-  private openFollow(id: number, path: unknown, offset: number | undefined): void {
+  private openFollow(id: number, path: unknown, offset: number | undefined, unread: readonly unknown[] = []): void {
     if (typeof path !== 'string' || !path) throw new TypeError('follow needs a path');
     const absolute = resolve(this.spec.cwd, path);
     let ino = existsSync(absolute) ? statSync(absolute).ino : 0;
-    const handle = this.feed<FollowHandle>({
+    const splitter = new MonitorSourceLines((line) => this.push(handle, line));
+    const handle: FollowHandle = this.feed<FollowHandle>({
       kind: 'follow',
       id,
       path,
       offset: offset ?? (existsSync(absolute) ? statSync(absolute).size : 0),
+      completeOffset: (): number => handle.offset - splitter.pendingBytes,
       close: () => unwatchFile(absolute, listener),
     });
-    const splitter = new MonitorSourceLines((line) => this.push(handle, line));
+    // Lines the script had not read before a restart come before anything read now.
+    for (const item of unread) handle.queue.push(item);
     const read = (size: number) => {
       const fd = openSync(absolute, 'r');
       try {
@@ -697,7 +722,13 @@ export class ScriptMonitor {
     if (offset !== undefined && existsSync(absolute)) listener(statSync(absolute));
   }
 
-  private openStream(id: number, url: unknown, headers: unknown, lastEventId: string): void {
+  private openStream(
+    id: number,
+    url: unknown,
+    headers: unknown,
+    lastEventId: string,
+    unread: readonly unknown[] = [],
+  ): void {
     const controller = new AbortController();
     const handle = this.feed<StreamHandle>({
       kind: 'stream',
@@ -707,6 +738,7 @@ export class ScriptMonitor {
       lastEventId,
       controller,
     });
+    for (const item of unread) handle.queue.push(item);
     const parsedUrl = parseMonitorUrl(url);
     const resolved = resolveMonitorHeaders(parseMonitorHeaders(headers ?? {}), this.services.host.env);
     void followMonitorSse(
@@ -740,17 +772,11 @@ export class ScriptMonitor {
         return;
       }
       case 'follow':
-        this.openFollow(record.id, record.path, record.offset);
-        break;
+        this.openFollow(record.id, record.path, record.offset, record.items);
+        return;
       case 'stream':
-        this.openStream(record.id, record.url, record.headers, record.lastEventId);
-        break;
-    }
-    const handle = this.handles.get(record.id);
-    // Items the script had not read yet come before anything read after the resume.
-    if (handle && record.items) {
-      const fresh = handle.queue.empty ? [] : handle.queue.take();
-      for (const item of [...record.items, ...fresh]) handle.queue.push(item);
+        this.openStream(record.id, record.url, record.headers, record.lastEventId, record.items);
+        return;
     }
   }
 
