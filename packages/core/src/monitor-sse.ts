@@ -150,10 +150,11 @@ export async function followMonitorSse(
   headers: Headers,
   sink: MonitorSourceSink,
   signal: AbortSignal,
+  lastEventId = '',
 ): Promise<void> {
   headers.set('accept', 'text/event-stream');
   headers.delete('last-event-id');
-  const cursor: SseCursor = { lastEventId: '', retryMs: MIN_RETRY_MS, failures: 0 };
+  const cursor: SseCursor = { lastEventId, retryMs: MIN_RETRY_MS, failures: 0 };
   while (!signal.aborted) {
     try {
       await attemptSse(host, url, headers, cursor, sink, signal);

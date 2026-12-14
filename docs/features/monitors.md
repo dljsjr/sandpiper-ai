@@ -1,71 +1,89 @@
 # Scripted monitors
 
-A monitor runs a JavaScript handler on a timer or when a source produces events. It can wake the agent without keeping an agent turn open. For a wakeup that needs no code, use a [reminder](reminders.md).
+A monitor is a JavaScript module that runs in the background and reports back to the agent. It can start long-running commands and follow their output, chain stages, poll a command or an HTTP endpoint, or follow a file or a server-sent events stream. Only the updates the script sends, its final result, and failures reach the agent, so a quiet monitor costs no tokens. For a wakeup that needs no code, use a [reminder](reminders.md).
 
-## Registration
+## Start a monitor
 
-`start_monitor` takes an `id`, `expires_after`, inline `code`, and exactly one trigger. IDs are shared with reminders. `start_monitor`, `stop_monitor`, and `list_monitors` are available through `tool_search`.
+`start_monitor` takes an `id` and the module's `code`, plus these optional fields:
 
-In the terminal, `start_monitor` shows the highlighted script and whether registration succeeded. If the script takes more than ten screen lines, expand the tool output to see the rest (`Ctrl+O` by default).
+| Field           | Meaning                                                                                                 |
+| --------------- | ------------------------------------------------------------------------------------------------------- |
+| `expires_after` | Total lifetime from now, such as `2h`. At expiry, `onStop` runs and the monitor ends.                   |
+| `cwd`           | Working directory for commands and relative paths. Defaults to the session's directory.                 |
+| `restartable`   | Allows running the module again from the start after a restart, when it cannot resume where it stopped. |
 
-| Trigger                                       | Handler | Input                                           |
-| --------------------------------------------- | ------- | ----------------------------------------------- |
-| `after` or `at`                               | `tick`  | One run after a delay or at an absolute time    |
-| `every`                                       | `tick`  | Repeated runs, at least one second apart        |
-| `source: { type: "process", command, args? }` | `event` | Lines of standard output and standard error     |
-| `source: { type: "file", path }`              | `event` | File change or rename events, not file contents |
-| `source: { type: "sse", url, headers? }`      | `event` | Events from a server-sent events (SSE) stream   |
+IDs are shared with reminders. `start_monitor`, `monitor_api`, `stop_monitor`, and `list_monitors` are found through `tool_search`; loading `start_monitor` also loads `monitor_api`, which answers with the script API's TypeScript declarations, outcomes, limits, and examples.
 
-Durations use one positive integer and `ms`, `s`, `m`, `h`, or `d`. `at` takes an ISO timestamp with a time zone.
+In the terminal, `start_monitor` shows the highlighted script. If it takes more than ten screen lines, expand the tool output to see the rest (`Ctrl+O` by default).
 
-`expires_after` limits the monitor's total lifetime from registration, not each run. It includes the wait for the first trigger. For example, a check with `after: "5m"` can use `expires_after: "6m"`. If no event arrives, the monitor still expires.
+## Write the module
 
-Registration checks the handler with simulated inputs and simulated I/O. It never calls the handler with live I/O. The first timer tick or real event starts the first live run. A malformed return value rejects registration. A handler that throws on simulated I/O can still register with a warning: a real file or service can return a different result.
-
-### Source behavior
-
-A process source runs a command directly in the registration directory and reads both output streams. On POSIX systems, Sandpiper stops the process group when the monitor ends. The process source and `exec` are unavailable on Windows, where Sandpiper cannot stop a whole process group. Each output line is limited to 16 KiB.
-
-A file source watches an existing regular file. It keeps watching the path if another file replaces it. An event gives the absolute path and a `change` or `rename` type.
-
-An SSE source requests `text/event-stream`. When the connection drops or sends no bytes for 30 seconds, it retries up to three times with backoff and the last event ID. An HTTP 204 response ends the source. Each line is limited to 16 KiB and each event's data to 64 KiB.
-
-## Handlers
-
-The following `code` for an `every: "1m"` monitor wakes the agent when a build reports a different status:
+The default export is the function that runs the monitor. It may be anonymous. Two other exports are optional: `onError(error)` handles an error that escapes the default export, and `onStop(reason)` runs when `stop_monitor`, `expires_after`, or the monitor cap ends the monitor. No other exports and no imports are allowed.
 
 ```js
-on("tick", async ({ state }) => {
-  const { status } = JSON.parse(await read("build/status.json"));
-  if (typeof status !== "string") throw new Error("Missing build status");
-  if (status === state.previous) return quiet();
-  state.previous = status;
-  return status === "complete"
-    ? done("Build complete")
-    : notify("Build status changed", { status });
-});
+export default async function () {
+  const server = spawn("npm", ["run", "dev"]);
+  for await (const line of server.lines) {
+    if (line.includes("Listening on")) break; // stop following; the server keeps running
+  }
+  notify("Server is up, running tests");
+
+  const tests = await exec("npm", ["run", "test:integration"]);
+  server.kill();
+  return tests.exitCode === 0
+    ? "Integration tests passed"
+    : fail("Integration tests failed", { tail: tests.stdout.slice(-2000) });
+}
+
+export function onError(error) {
+  return fail(`Test run broke: ${error.message}`);
+}
 ```
 
-Each run gets a fresh QuickJS virtual machine. `state` is a small JSON object that persists between successful runs of this monitor. Timers provide `scheduledAtMs` and `missedTicks`. Event handlers receive an `events` array and a `dropped` count. Sandpiper runs one handler at a time per monitor. Missed ticks do not start parallel runs. If events arrive during a run, the next run gets a batch. When the queue fills, the oldest events are dropped.
+The API is global:
 
-Return `quiet()` for no notification, `notify(summary, data?)` for a notification, or `done(summary, data?)` to notify and stop. `data` is JSON. A one-shot check or a source reaching end-of-stream reports completion even if its last result was quiet. A one-shot failure, three consecutive failures of a repeating handler, or a terminal source error stops the monitor and wakes the agent. `list_monitors({ id })` shows the last result, consecutive failures, and recent runs. `stop_monitor({ id })` cancels the handler, its timer, and its event source.
+| Function                            | Use                                                                                                   |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `spawn(command, args?, options?)`   | Start a process. `lines` yields its output; `exit` resolves to `{ code, signal }`; `kill()` stops it. |
+| `exec(command, args?, options?)`    | Run a command to completion and get `stdout`, `stderr`, and `exitCode`.                               |
+| `http(url, options?)`, `read(path)` | Make an HTTP request, or read a text file.                                                            |
+| `follow(path)`                      | Lines appended to a file, like `tail -f`.                                                             |
+| `stream(url, options?)`             | Events from a server-sent events stream.                                                              |
+| `sleep(duration)`                   | Wait, for example `sleep("5m")`.                                                                      |
+| `poll(interval, fn, options?)`      | Call `fn` every interval until it returns a value.                                                    |
+| `notify(summary, data?)`            | Send the agent an update without ending the monitor.                                                  |
+| `done(…)`, `fail(…)`                | Return one to end the monitor as completed or failed, with a summary and data.                        |
+| `console.log(…)`                    | Write to the monitor's log without notifying.                                                         |
+
+Commands run directly, without a shell; use `exec("sh", ["-c", "…"])` when you need one. Processes run in their own process group and stop when the monitor ends. The process functions work on macOS and Linux only.
+
+### How a monitor ends
+
+The default export's return value decides the outcome. Nothing, a string, `{ summary, data }`, or `done(…)` completes the monitor; `fail(…)` fails it without calling `onError`. An error that escapes the default export, including a rejected promise that nothing awaits, goes to `onError`, whose return value decides the outcome. A throw in any hook fails the monitor. Loading the module and each hook have 10 seconds; the default export has no time limit.
+
+`poll()` retries a failing call: by default, three failures in a row throw the last error. Its `onError` option can return `"retry"`, or `fail(…)` to end the monitor.
+
+## Checks before it starts
+
+Before loading the module, Sandpiper checks its source. It rejects names that do not exist, such as a typo or a Node API like `require` or `setTimeout`, a promise from the API used as if it were the result (`exec(…).stdout`), and the script's own async functions called without `await`. It warns about API calls whose results are ignored. Loading the module then confirms its exports; the API is unavailable while the module loads, so top-level code may only declare things.
+
+## Limits
+
+Sandpiper guards your tokens and your machine, not the script's design. A monitor that waits forever on something quiet costs nothing and can run until you stop it.
+
+- A script that computes without awaiting is paused for part of each second rather than stopped.
+- `exec`, `spawn`, `http`, and `read` are delayed when a monitor keeps calling them back to back. Waits are never delayed.
+- A monitor runs at most 8 processes at once, and at most 32 monitors run at once. Each has a 64 MiB heap.
+- `exec` keeps the last 256 KiB of each output stream and saves longer output to a file it names. Output a script has not read yet is kept, in a temporary file when it is large.
+
+## Updates
+
+Updates reach the agent in order, at most once per second. While the agent works, they wait for the end of its current turn; between runs, they arrive at once. After you press Esc, waiting updates join your next prompt instead of starting a turn. When one delivery would be too large, the newest updates and the final result appear in full, and the rest are named by count with the path to the monitor's log. The log, in the system temporary directory as `sandpiper-monitor-<id>-log-….jsonl`, holds every update and console line. `list_monitors({ id })` shows recent updates and the log's path.
+
+## Resume after a restart
+
+When the session quits, reloads, resumes, or forks, Sandpiper saves each running monitor's VM in a file beside the session. When the session continues, the monitor resumes where it was waiting, with its variables intact. `sleep`, `follow`, `stream`, `read`, and GET or HEAD requests continue. `exec`, other HTTP methods, and spawned processes report that they were interrupted, so the script's error handling decides what to do next. If no usable snapshot exists, a monitor registered as `restartable` runs again from the start; any other monitor is skipped with a warning to you. Moving to another branch with `/tree` pauses monitors that branch did not start and resumes them when you return. See [Resume, fork, and branch](reminders.md#resume-fork-and-branch) for how branches keep their own set.
 
 ## View active monitors and reminders
 
-The row below the editor counts live monitors and reminders. Press `Alt+M` or enter `/monitors` to open the panel with their schedules, expiry times, and last results. Press `Alt+M` again to close it. When the last entry ends, the row disappears and the panel closes.
-
-## I/O
-
-Scripts do not have Node APIs, timers, or access to agent or MCP tools. Sandpiper provides these functions:
-
-| Function                         | Result                                                                                      |
-| -------------------------------- | ------------------------------------------------------------------------------------------- |
-| `exec(command, args?, options?)` | An exit code, `stdout`, and `stderr`. The command runs directly, without an implicit shell. |
-| `http(url, options?)`            | HTTP status and UTF-8 `body`. Use `JSON.parse(body)` for JSON. Redirects are not followed.  |
-| `read(path)`                     | UTF-8 text from a regular file                                                              |
-
-Each I/O result is limited to 256 KiB. For `exec`, that limit includes both output streams. The default I/O timeout is 10 seconds; `exec` and `http` accept `timeoutMs` up to 30 seconds. State and result each have a 16 KiB JSON limit. Keep `summary` to 1,024 characters or fewer. Sandpiper groups notifications while the agent is busy. A large result is delivered intact in its own batch if it does not fit with the others.
-
-Relative paths use the session working directory at registration. A command runs with the agent's OS permissions: the sandbox limits the JavaScript, not what an executable can do. Prefer read-only checks. Do not put credentials in scripts, arguments, state, or notifications. In HTTP and SSE headers, use references such as `{ "Authorization": { "env": "TOKEN", "prefix": "Bearer " } }` instead of copying a token into the tool call.
-
-Monitors are saved and restored with the session the same way as [reminders](reminders.md#resume-fork-and-branch). A restored monitor runs its code from the `start_monitor` call that registered it, checked against a hash saved at registration; if the code changed, Sandpiper does not restore it. A restored monitor starts with empty `state` and passes the checks before activation again. Relative paths use the session working directory at the time of the restore.
+The row below the editor counts live monitors and reminders. Press `Alt+M` or enter `/monitors` to open the panel with their expiry times, last updates, failing polls, and throttling. Press `Alt+M` again to close it. When the last entry ends, the row disappears and the panel closes.

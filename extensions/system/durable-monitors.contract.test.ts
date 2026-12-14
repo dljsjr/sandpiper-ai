@@ -37,7 +37,7 @@ function monitorNotices(proc: HarnessProcess) {
 function listedIds(proc: HarnessProcess) {
   const details: MonitorToolOutcome | undefined = proc.toolResults().at(-1)?.result.details;
   if (details?.kind !== 'listed') throw new Error('Expected the last tool call to list monitors');
-  return details.monitors.filter(({ status }) => status === 'active').map(({ id }) => id);
+  return details.monitors.filter(({ status }) => status === 'active' || status === 'running').map(({ id }) => id);
 }
 
 function leafId(proc: HarnessProcess) {
@@ -61,18 +61,54 @@ it('restores a pending reminder after the session reloads', async () => {
   expect(listedIds(proc)).toEqual(['tea']);
 });
 
-const probe = (code = 'on("tick", quiet);'): ScriptStep => ({
+const probe = (code = 'export default async () => { await sleep("1h"); };', extra = {}): ScriptStep => ({
   toolCall: 'start_monitor',
-  arguments: { id: 'probe', every: '1m', expires_after: '1h', code },
+  arguments: { id: 'probe', code, ...extra },
 });
 
-it('restores a scripted monitor from its registering tool call after the session reloads', async () => {
-  const { proc } = await open(probe(), { text: 'Watching' }, list(), { text: 'Listed' });
+function results(proc: HarnessProcess) {
+  return proc
+    .entries()
+    .flatMap((entry) =>
+      entry.type === 'custom' && entry.customType === 'sandpiper:monitor-result' ? [entry.data] : [],
+    );
+}
+
+it('resumes a scripted monitor from its snapshot after the session reloads, with its state intact', async () => {
+  const { proc } = await openSession(
+    'new-file',
+    probe(`let count = 0;
+      export default async () => { count = 41; await sleep(200); count++; return 'count ' + count; };`),
+    { text: 'Watching' },
+    list(),
+    { text: 'Listed' },
+  );
   await proc.prompt('Watch it.');
 
   await proc.reload();
   await proc.prompt('What is pending?');
 
+  expect(listedIds(proc)).toEqual(['probe']);
+  await vi.waitFor(() =>
+    expect(results(proc)).toMatchObject([{ id: 'probe', status: 'completed', summary: 'count 42' }]),
+  );
+});
+
+it('withdraws a scripted monitor on a branch from before it and resumes it on returning', async () => {
+  const { proc } = await open({ text: 'Hello' }, probe(), { text: 'Watching' }, list(), { text: 'Listed' }, list(), {
+    text: 'Listed',
+  });
+  await proc.prompt('Hello.');
+  const before = leafId(proc);
+  await proc.prompt('Watch it.');
+  const after = leafId(proc);
+
+  await proc.navigateTree(before);
+  await proc.prompt('What is pending?');
+  expect(listedIds(proc)).toEqual([]);
+
+  await proc.navigateTree(after);
+  await proc.prompt('What is pending now?');
   expect(listedIds(proc)).toEqual(['probe']);
 });
 
@@ -92,14 +128,24 @@ it('carries a pending reminder into a fork of the session', async () => {
   expect(listedIds(proc)).toEqual(['tea']);
 });
 
-it('warns the user instead of restoring a scripted monitor whose code changed on disk', async () => {
-  const { proc } = await openSession('new-file', probe('on("tick", quiet); // v1'), { text: 'Watching' }, list(), {
-    text: 'Listed',
-  });
+it('warns the user instead of restarting a monitor whose code changed when its snapshot cannot be used', async () => {
+  const { proc } = await openSession(
+    'new-file',
+    probe('export default async () => { await sleep("1h"); }; // v1', { restartable: true }),
+    { text: 'Watching' },
+    list(),
+    { text: 'Listed' },
+  );
   await proc.prompt('Watch it.');
+  await proc.reload();
   const file = proc.sessionFile();
   if (!file) throw new Error('Expected a session file');
-  await writeFile(file, (await readFile(file, 'utf8')).replace('// v1', '// v2'));
+  await writeFile(
+    file,
+    (await readFile(file, 'utf8'))
+      .replaceAll('// v1', '// v2')
+      .replaceAll('"format":"quickjs-wasi@', '"format":"other@'),
+  );
 
   await proc.switchSession(file);
   await proc.prompt('What is pending?');
@@ -108,7 +154,7 @@ it('warns the user instead of restoring a scripted monitor whose code changed on
   expect(proc.ui).toContainEqual({
     kind: 'notify',
     level: 'warning',
-    message: 'Could not restore script probe: its code changed since registration',
+    message: 'Could not restore monitor probe: its code changed since registration',
   });
 });
 
@@ -121,7 +167,7 @@ it('warns the user when the saved monitors cannot be read', async () => {
   await proc.prompt('Remind me about tea.');
   const file = proc.sessionFile();
   if (!file) throw new Error('Expected a session file');
-  await writeFile(file, (await readFile(file, 'utf8')).replace('"version":1', '"version":99'));
+  await writeFile(file, (await readFile(file, 'utf8')).replace('"version":2', '"version":99'));
 
   await proc.switchSession(file);
 
@@ -175,7 +221,7 @@ it('delivers a reminder that came due while withdrawn on return, without startin
 
   await vi.waitFor(() =>
     expect(monitorNotices(proc)).toMatchObject([
-      { details: { data: { notice1: { id: 'tea', kind: 'reminder', scheduledAtMs: 20, atMs: 60_000 } } } },
+      { details: { data: { update1: { id: 'tea', kind: 'reminder', scheduledAtMs: 20, atMs: 60_000 } } } },
     ]),
   );
   expect(model.requests).toHaveLength(3);

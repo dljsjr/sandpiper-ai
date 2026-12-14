@@ -41,7 +41,7 @@ With one root manifest and no workspaces, Bun installs every dependency into the
 
 One root `package.json` and `bun.lock` own all dependencies. Registry dependencies use exact versions. Internal source imports use relative paths to the owning module, without workspace packages or aliases.
 
-The Pi packages, jsdom, and the 1Password SDK remain runtime dependencies. Scripted monitors load the QuickJS worker and WebAssembly module from the installed `pi-codemode` dependency. The package includes them through `bundledDependencies`. The SDK loads the WebAssembly file from its own dependency, `@1password/sdk-core`, at run time. Libraries compiled into the application, such as TOON encoding and web conversion, are build-only `devDependencies`.
+The Pi packages, jsdom, and the 1Password SDK remain runtime dependencies. Scripted monitors run in a worker built from `packages/core/src/monitor-worker.ts` to `dist/monitor-worker.js` by a second `bun build`, which loads `quickjs.wasm` from the `quickjs-wasi` runtime dependency; the package includes it through `bundledDependencies`. The worker file imports only Node built-ins and `quickjs-wasi`, because Node runs it from source with type stripping, which does not rewrite `.js` import specifiers. The SDK loads the WebAssembly file from its own dependency, `@1password/sdk-core`, at run time. Libraries compiled into the application, such as TOON encoding and web conversion, are build-only `devDependencies`.
 
 `bun check` runs TypeScript, Biome, and Knip. Knip analyzes both CLI entrypoints in one root workspace. Its production-only dependency ignores cover the external runtime packages. Test extensions loaded by file path are explicit non-production entrypoints.
 

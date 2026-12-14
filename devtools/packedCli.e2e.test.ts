@@ -40,7 +40,7 @@ interface Diagnostic {
 
 it('installs offline and runs both shipped commands from a read-only installation under Node and Bun', () => {
   const reply = 'Reply from the packed CLI.';
-  const marker = 'Packed monitor handler ran with simulated I/O';
+  const marker = 'line 1: exec() is not awaited';
   const box = createIsolatedEnvironment({
     [MOCK_SCRIPT_ENV_VAR]: encodeMockScript([
       { type: 'toolCall', toolName: 'tool_search', arguments: { query: 'start_monitor' } },
@@ -49,9 +49,9 @@ it('installs offline and runs both shipped commands from a read-only installatio
         toolName: 'start_monitor',
         arguments: {
           id: 'packed-monitor',
-          after: '10m',
           expires_after: '11m',
-          code: `on('tick', async () => { await read('fake-file'); throw new Error(${JSON.stringify(marker)}); });`,
+          // Registration lints the module, then loads it in the installed worker; the warning proves both ran.
+          code: `export default async () => { exec('true'); await sleep('10m'); };`,
         },
       },
       { type: 'text', text: reply },
@@ -161,7 +161,7 @@ export default (pi) => pi.on('session_start', () => {
         domain: 'monitor',
         kind: 'registered',
         monitor: { id: 'packed-monitor' },
-        warnings: expect.arrayContaining([`Preflight (success): ${marker}`]),
+        warnings: expect.arrayContaining([expect.stringContaining(marker)]),
       },
     });
     expect(JSON.parse(readFileSync(runtimePath, 'utf8'))).toEqual(runtime === 'node' ? null : expect.any(String));

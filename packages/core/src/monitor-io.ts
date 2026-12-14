@@ -3,35 +3,14 @@ import { open } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { Host } from './host.js';
 import { parseMonitorHeaders, parseMonitorUrl, resolveMonitorHeaders } from './monitor-http.js';
-import { execMonitorProcess, parseMonitorCommand } from './monitor-io-process.js';
 import type { MonitorIOArgs, MonitorIOCall, MonitorIOName } from './monitor-script.js';
 
 const MAX_BYTES = 256 * 1024;
 const DEFAULT_TIMEOUT_MS = 10_000;
-const MAX_TIMEOUT_MS = 30_000;
+const MAX_TIMEOUT_MS = 600_000;
 const MAX_PENDING_READS = 4;
 let pendingReads = 0;
 const METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
-
-export const MONITOR_IO_API = `
-type MonitorHeaders = Record<string, string | { env: string; prefix?: string }>;
-// POSIX only. Direct execution, no implicit shell. Returns normal exit codes, including nonzero.
-declare function exec(command: string, args?: string[], options?: { timeoutMs?: number }):
-  Promise<{ stdout: string; stderr: string; exitCode: number }>;
-// HTTP(S) only; redirects are not followed. Body is UTF-8 text (use JSON.parse for JSON).
-// Use { env: 'TOKEN', prefix: 'Bearer ' } for credentials, not literals. Use HTTPS for remote credentials.
-declare function http(url: string, options?: {
-  method?: 'GET' | 'HEAD' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'OPTIONS';
-  headers?: MonitorHeaders;
-  body?: string;
-  timeoutMs?: number;
-}): Promise<{ status: number; body: string }>;
-// Reads UTF-8 from a regular file, relative to the monitor's working directory unless absolute.
-// At most 4 file reads can be in progress across monitors.
-declare function read(path: string): Promise<string>;
-// All I/O is cancellable and capped at 256 KiB per result (stdout + stderr for exec).
-// Timeout or size limit exceeded: throws. Default I/O timeout: 10,000 ms; max timeoutMs: 30,000 ms.
-`.trim();
 
 type HttpCall = Extract<MonitorIOArgs, { name: 'http' }>;
 
@@ -60,14 +39,8 @@ function boundedString(value: unknown, byteLimit: number): value is string {
 
 export function parseMonitorIOArgs(name: MonitorIOName, value: unknown): MonitorIOArgs {
   if (!Array.isArray(value) || value.length < 1) throw new TypeError(`${name} takes positional arguments`);
-  const [first, second, third]: readonly unknown[] = value;
+  const [first, second]: readonly unknown[] = value;
   switch (name) {
-    case 'exec': {
-      if (value.length > 3) throw new TypeError('exec takes command, args?, and options?');
-      const command = parseMonitorCommand(first, second ?? undefined);
-      const config = options(third, ['timeoutMs']);
-      return { name, ...command, timeoutMs: timeout(config.timeoutMs) };
-    }
     case 'http': {
       if (value.length > 2) throw new TypeError('http takes url and options?');
       const config = options(second, ['method', 'headers', 'body', 'timeoutMs']);
@@ -197,10 +170,6 @@ async function withinIODeadline<T>(parent: AbortSignal, timeoutMs: number, run: 
 export function createMonitorIO(host: Host, cwd: string, openPath = open): MonitorIOCall {
   return async (call, signal) => {
     switch (call.name) {
-      case 'exec':
-        return withinIODeadline(signal, call.timeoutMs, (ioSignal) =>
-          execMonitorProcess(host, cwd, call.command, call.args, MAX_BYTES, ioSignal),
-        );
       case 'http':
         return withinIODeadline(signal, call.timeoutMs, (ioSignal) => fetchText(host, call, ioSignal));
       case 'read':

@@ -1,7 +1,7 @@
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
-import type { Host } from '../../packages/core/src/host.js';
-import { createMonitorIO } from '../../packages/core/src/monitor-io.js';
+import { lookupMonitorApi, monitorApiIndex } from '../../packages/core/src/monitor-api-docs.js';
+import { parseMonitorDuration } from '../../packages/core/src/monitor-plan.js';
 import {
   MAX_MONITOR_ID_LENGTH,
   MAX_MONITOR_MESSAGE_LENGTH,
@@ -9,23 +9,27 @@ import {
   MIN_MONITOR_INTERVAL_MS,
   MonitorInputError,
   type MonitorScheduler,
-  type MonitorSnapshot,
 } from '../../packages/core/src/monitor-scheduler.js';
-import { createMonitorSourceOpener } from '../../packages/core/src/monitor-source.js';
-import {
-  createMonitorProgram,
-  MAX_MONITOR_CODE_LENGTH,
-  MONITOR_SCRIPT_API,
-} from '../../packages/core/src/monitor-vm.js';
+import type { ScriptMonitorSpec } from '../../packages/core/src/monitor-script-host.js';
+import type { ScriptMonitors } from '../../packages/core/src/monitor-scripts.js';
 import { type MonitorToolOutcome, renderMonitorToolOutcome } from './monitor-outcome.js';
-import type { ScriptRegistration } from './monitor-persistence.js';
 import { renderStartMonitorCall, renderStartMonitorResult } from './monitor-tool-rendering.js';
 
+export const MAX_MONITOR_CODE_LENGTH = 32 * 1024;
+
+export interface ScriptOrigin {
+  readonly toolCallId: string;
+  readonly code: string;
+  readonly restartable: boolean;
+}
+
 interface MonitorTools {
-  readonly host: Host;
-  readonly scheduler: () => MonitorScheduler;
+  readonly reminders: () => MonitorScheduler;
+  readonly scripts: () => ScriptMonitors;
   readonly discard: (id: string) => void;
-  readonly scriptRegistered: (monitor: MonitorSnapshot, registration: ScriptRegistration) => void;
+  readonly logFile: (id: string) => string | undefined;
+  readonly scriptStarted: (spec: ScriptMonitorSpec, origin: ScriptOrigin) => void;
+  readonly now: () => number;
 }
 
 const idSchema = Type.String({ minLength: 1, maxLength: MAX_MONITOR_ID_LENGTH });
@@ -53,57 +57,28 @@ async function monitorToolResult(
   return {
     content: [{ type: 'text' as const, text: renderMonitorToolOutcome(outcome) }],
     details: outcome,
-    isError:
-      outcome.kind === 'invalid' ||
-      outcome.kind === 'not-found' ||
-      outcome.kind === 'not-active' ||
-      outcome.kind === 'stop-failed',
+    isError: outcome.kind === 'invalid' || outcome.kind === 'not-found' || outcome.kind === 'not-active',
   };
 }
 
-const timerFields = {
-  after: Type.Optional(Type.String({ ...timeOptions, description: 'Delay from now for a one-time trigger' })),
-  at: Type.Optional(Type.String({ ...timeOptions, description: 'Absolute ISO timestamp with a time zone' })),
-  every: Type.Optional(
-    Type.String({ ...timeOptions, description: `Repeat interval of at least ${MIN_MONITOR_INTERVAL_MS}ms` }),
-  ),
-};
+export const START_MONITOR_DESCRIPTION = `Run a JavaScript module in the background that watches or drives work and reports back. A monitor can:
+- start long-running commands, follow their output line by line, react to a line, and move on while they keep running;
+- chain stages: when one process exits, start the next, and report progress as each step completes;
+- poll a command or HTTP endpoint on an interval and remember what it already reported;
+- follow lines appended to a file, or events from a server-sent events stream.
+Only notify(), the final result, and failures reach you; a quiet monitor costs nothing.
 
-export const monitorSourceSchema = Type.Union([
-  Type.Object({ type: Type.Literal('file'), path: Type.String({ minLength: 1 }) }, { additionalProperties: false }),
-  Type.Object(
-    {
-      type: Type.Literal('process'),
-      command: Type.String({ minLength: 1 }),
-      args: Type.Optional(Type.Array(Type.String())),
-    },
-    { additionalProperties: false },
-  ),
-  Type.Object(
-    {
-      type: Type.Literal('sse'),
-      url: Type.String({ minLength: 1 }),
-      headers: Type.Optional(
-        Type.Record(
-          Type.String(),
-          Type.Union([
-            Type.String(),
-            Type.Object(
-              { env: Type.String({ minLength: 1 }), prefix: Type.Optional(Type.String()) },
-              { additionalProperties: false },
-            ),
-          ]),
-        ),
-      ),
-    },
-    { additionalProperties: false },
-  ),
-]);
+The code is an ES module: export default the function that runs the monitor (it may be anonymous). Optional exports: onError(error) for an error that escapes it, onStop(reason) when stopped from outside. Return a string, done(summary, data), or fail(summary, data). The API is global; there are no imports, Node APIs, or timers:
+${monitorApiIndex()}
+Look up signatures, outcomes, limits, and examples with monitor_api before writing a monitor.`;
 
-export function registerMonitorTools(
-  pi: ExtensionAPI,
-  { host, scheduler, discard, scriptRegistered }: MonitorTools,
-): void {
+export function registerMonitorTools(pi: ExtensionAPI, tools: MonitorTools): void {
+  const { reminders, scripts, discard, logFile, scriptStarted, now } = tools;
+  const ensureFree = (id: string) => {
+    if (reminders().has(id) || scripts().has(id))
+      throw new MonitorInputError('A monitor with this id is already active');
+  };
+
   pi.registerTool({
     name: 'set_reminder',
     label: 'Set Reminder',
@@ -115,7 +90,11 @@ export function registerMonitorTools(
     parameters: Type.Object(
       {
         id: idSchema,
-        ...timerFields,
+        after: Type.Optional(Type.String({ ...timeOptions, description: 'Delay from now for a one-time trigger' })),
+        at: Type.Optional(Type.String({ ...timeOptions, description: 'Absolute ISO timestamp with a time zone' })),
+        every: Type.Optional(
+          Type.String({ ...timeOptions, description: `Repeat interval of at least ${MIN_MONITOR_INTERVAL_MS}ms` }),
+        ),
         repeat_for: Type.Optional(
           Type.String({
             ...timeOptions,
@@ -128,8 +107,8 @@ export function registerMonitorTools(
     ),
     async execute(_toolCallId, input, signal) {
       return monitorToolResult(signal, input.id, () => {
-        const monitor = scheduler().setReminder(input);
-        return { domain: 'monitor', kind: 'registered', monitor };
+        if (scripts().has(input.id)) throw new MonitorInputError('A monitor with this id is already active');
+        return { domain: 'monitor', kind: 'registered', monitor: reminders().setReminder(input) };
       });
     },
   });
@@ -139,47 +118,71 @@ export function registerMonitorTools(
     label: 'Start Monitor',
     exposure: 'deferred',
     promptSnippet:
-      'Run an inline, bounded JavaScript handler when a timer fires or a process, file, or SSE stream emits events',
+      'Run a background JavaScript module that starts commands, follows output, polls, and reports progress',
     promptGuidelines: [
-      'In start_monitor handlers, return quiet() for unchanged input and done() when monitoring should stop.',
+      'In start_monitor scripts, call notify() only when something changed, and return or fail() when the work is done.',
     ],
-    description:
-      "Choose one trigger and register one inline JavaScript handler: on('tick', ...) for after, at, or every; on('event', ...) for a source. " +
-      'Registration uses simulated I/O. Each run gets a fresh QuickJS VM; only state persists. ' +
-      'Use the API below. No Node APIs, agent tools, or timers.\n\n' +
-      MONITOR_SCRIPT_API,
+    description: START_MONITOR_DESCRIPTION,
     parameters: Type.Object(
       {
         id: idSchema,
-        ...timerFields,
-        expires_after: Type.String({
-          ...timeOptions,
-          description:
-            'Total monitor lifetime from now, including any wait before the first run. Not a per-run timeout. Use ms, s, m, h, or d (e.g. 1h).',
-        }),
-        source: Type.Optional(monitorSourceSchema),
-        code: Type.String({ minLength: 1, maxLength: MAX_MONITOR_CODE_LENGTH }),
+        code: Type.String({ minLength: 1, maxLength: MAX_MONITOR_CODE_LENGTH, description: 'The ES module' }),
+        expires_after: Type.Optional(
+          Type.String({
+            ...timeOptions,
+            description:
+              'Optional total lifetime from now, such as 2h; generous values are fine. onStop runs at expiry.',
+          }),
+        ),
+        cwd: Type.Optional(
+          Type.String({ minLength: 1, description: 'Working directory for commands and relative paths' }),
+        ),
+        restartable: Type.Optional(
+          Type.Boolean({
+            description:
+              'Allow running the module again from the start after a restart when it cannot resume where it stopped.',
+          }),
+        ),
       },
       { additionalProperties: false },
     ),
     renderCall: renderStartMonitorCall,
     renderResult: renderStartMonitorResult,
-    async execute(toolCallId, { code, ...input }, signal, _onUpdate, ctx) {
+    async execute(toolCallId, input, signal, _onUpdate, ctx) {
       return monitorToolResult(signal, input.id, async () => {
-        const program = createMonitorProgram(code, createMonitorIO(host, ctx.cwd));
-        const { monitor, warnings } = await scheduler().startMonitor(
-          input,
-          program,
-          createMonitorSourceOpener(host, ctx.cwd),
-          signal,
-        );
-        scriptRegistered(monitor, {
-          toolCallId,
-          code,
-          ...(input.source === undefined ? {} : { source: input.source }),
-        });
-        return { domain: 'monitor', kind: 'registered', monitor, warnings };
+        ensureFree(input.id);
+        const registeredAtMs = now();
+        const expiresAtMs =
+          input.expires_after === undefined
+            ? null
+            : registeredAtMs + parseMonitorDuration(input.expires_after, 'expires_after');
+        const spec: ScriptMonitorSpec = {
+          id: input.id,
+          code: input.code,
+          cwd: input.cwd ?? ctx.cwd,
+          registeredAtMs,
+          expiresAtMs,
+        };
+        const { listing, warnings } = await scripts().start(spec);
+        scriptStarted(spec, { toolCallId, code: input.code, restartable: input.restartable ?? false });
+        return { domain: 'monitor', kind: 'registered', monitor: listing, warnings };
       });
+    },
+  });
+
+  pi.registerTool({
+    name: 'monitor_api',
+    label: 'Monitor API',
+    description:
+      'Look up the start_monitor script API as TypeScript declarations: a function name (spawn, poll), a topic (module, outcomes, hooks, limits, examples), a list of these, or text to search. Without a query, lists the functions and topics.',
+    promptSnippet: 'Look up start_monitor script signatures, outcomes, limits, and examples',
+    exposure: 'deferred',
+    parameters: Type.Object(
+      { query: Type.Optional(Type.Union([Type.String({ minLength: 1 }), Type.Array(Type.String({ minLength: 1 }))])) },
+      { additionalProperties: false },
+    ),
+    async execute(_toolCallId, { query }) {
+      return { content: [{ type: 'text', text: lookupMonitorApi(query) }], details: undefined };
     },
   });
 
@@ -187,14 +190,23 @@ export function registerMonitorTools(
     name: 'list_monitors',
     label: 'List Monitors',
     description:
-      'List active and recently finished reminders and scripted monitors. Pass an ID for its results and recent events.',
-    promptSnippet: 'List reminders and monitors or inspect recent runs by ID',
+      'List active and recently finished reminders and scripted monitors. Pass an ID for its recent updates and the path of its full log.',
+    promptSnippet: 'List reminders and monitors or inspect recent updates by ID',
     exposure: 'deferred',
     parameters: Type.Object({ id: Type.Optional(idSchema) }, { additionalProperties: false }),
     async execute(_toolCallId, { id }, signal) {
       return monitorToolResult(signal, id, () => {
-        if (id === undefined) return { domain: 'monitor', kind: 'listed', monitors: scheduler().listMonitors() };
-        const monitor = scheduler().listMonitors(id);
+        if (id === undefined) {
+          const monitors = [...reminders().listMonitors(), ...scripts().listings()].sort(
+            (a, b) => b.registeredAtMs - a.registeredAtMs,
+          );
+          return { domain: 'monitor', kind: 'listed', monitors };
+        }
+        const script = scripts().details(id);
+        const file = logFile(id);
+        const monitor = script
+          ? { ...script, ...(file === undefined ? {} : { logFile: file }) }
+          : reminders().listMonitors(id);
         return monitor === undefined
           ? { domain: 'monitor', kind: 'not-found', id }
           : { domain: 'monitor', kind: 'details', monitor };
@@ -206,16 +218,21 @@ export function registerMonitorTools(
     name: 'stop_monitor',
     label: 'Stop Monitor',
     description:
-      'Stop a monitor or cancel a reminder by ID. Its timer, event source and any running handler are cancelled.',
+      'Stop a monitor or cancel a reminder by ID. A monitor runs its onStop hook, then its processes and streams stop.',
     promptSnippet: 'Stop an active monitor or reminder by ID',
     exposure: 'deferred',
     parameters: Type.Object({ id: idSchema }, { additionalProperties: false }),
     async execute(_toolCallId, { id }, signal) {
-      return monitorToolResult(signal, id, () => {
-        const monitor = scheduler().stopMonitor(id);
-        if (monitor === undefined) return { domain: 'monitor', kind: 'not-active', id };
-        discard(monitor.id);
-        return { domain: 'monitor', kind: monitor.status === 'failed' ? 'stop-failed' : 'stopped', monitor };
+      return monitorToolResult(signal, id, async () => {
+        const reminder = reminders().stopMonitor(id);
+        if (reminder) {
+          discard(id);
+          return { domain: 'monitor', kind: 'stopped', monitor: reminder };
+        }
+        const script = await scripts().stop(id);
+        return script === undefined
+          ? { domain: 'monitor', kind: 'not-active', id }
+          : { domain: 'monitor', kind: 'stopped', monitor: script };
       });
     },
   });

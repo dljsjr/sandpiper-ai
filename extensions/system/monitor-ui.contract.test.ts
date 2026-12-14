@@ -92,7 +92,11 @@ it('toggles the live details overlay with Alt+M and closes it when the last entr
       },
       {
         toolCall: 'start_monitor',
-        arguments: { id: 'quiet-probe', every: '5m', expires_after: '1h', code: 'on("tick", quiet);' },
+        arguments: {
+          id: 'quiet-probe',
+          expires_after: '1h',
+          code: 'export default async () => { await sleep("1h"); };',
+        },
       },
       { text: 'Scheduled' },
       { toolCall: 'stop_monitor', arguments: { id: 'build-ready' } },
@@ -111,7 +115,7 @@ it('toggles the live details overlay with Alt+M and closes it when the last entr
   expect(grid()).toMatch(/│ alt\+m to close +│[^\n]*\n[^\n]*╰─+╯/);
   expect(grid()).toMatch(/1 monitor active.*1 reminder pending/);
   expect(grid()).toMatch(/quiet-probe[\s\S]*build-ready[\s\S]*Check CI|build-ready[\s\S]*Check CI[\s\S]*quiet-probe/);
-  expect(grid()).toContain('Next run:');
+  expect(grid()).toContain('Next reminder:');
   expect(grid()).toContain('Expires:');
 
   terminal.press(shortcut);

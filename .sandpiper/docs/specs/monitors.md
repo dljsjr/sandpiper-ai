@@ -1,7 +1,7 @@
 # Monitors: design notes
 
 - **Diátaxis mode**: Explanation / working design notes
-- **Status**: Implemented; awaiting acceptance. Superseded by the agreed [redesign](monitors-redesign.md), not yet implemented. See [Reminders](../../../docs/features/reminders.md) and [Scripted monitors](../../../docs/features/monitors.md) for the tool contracts.
+- **Status**: Implemented; awaiting acceptance. The scripted-monitor design below is superseded by the [redesign](monitors-redesign.md), now implemented; the reminder parts still apply. See [Reminders](../../../docs/features/reminders.md) and [Scripted monitors](../../../docs/features/monitors.md) for the tool contracts.
 - **Task**: AGENT-362
 - **Related**: [Background processes](background-processes.md), Pi's `docs/codemode.md` (under `$PI_CODING_AGENT_PACKAGE`), the `@earendil-works/pi-codemode` package README
 

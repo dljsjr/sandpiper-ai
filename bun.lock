@@ -7,11 +7,11 @@
       "dependencies": {
         "@1password/sdk": "0.6.0",
         "@earendil-works/pi-ai": "1.9.0",
-        "@earendil-works/pi-codemode": "1.9.0",
         "@earendil-works/pi-coding-agent": "1.9.0",
         "@earendil-works/pi-mcp": "1.9.0",
         "@earendil-works/pi-tui": "1.9.0",
         "jsdom": "30.0.1",
+        "quickjs-wasi": "3.6.2",
       },
       "devDependencies": {
         "@biomejs/biome": "2.5.13",
@@ -29,6 +29,7 @@
         "@types/node": "26.5.0",
         "@types/turndown": "5.0.6",
         "@xterm/headless": "6.0.0",
+        "acorn": "8.18.0",
         "diff": "9.0.0",
         "happy-dom": "20.11.2",
         "knip": "6.35.1",
@@ -430,6 +431,8 @@
     "@vitest/spy": ["@vitest/spy@5.0.0", "", {}, "sha512-uy+luWBAPw9XfthoHi5AkfHUnuPYEESjl0p/r+meoBnU8bxg5GDQ3Ey8MjcJ6sqahkL4PFyrvfMJJBw7LbU06g=="],
 
     "@xterm/headless": ["@xterm/headless@6.0.0", "", {}, "sha512-5Yj1QINYCyzrZtf8OFIHi47iQtI+0qYFPHmouEfG8dHNxbZ9Tb9YGSuLcsEwj9Z+OL75GJqPyJbyoFer80a2Hw=="],
+
+    "acorn": ["acorn@8.18.0", "", { "bin": { "acorn": "bin/acorn" } }, "sha512-lGq+9yr1/GuAWaVYIHRjvvySG5/4VfKIvC8EWxStPdcDh/Ka7FG3twP6v4d5BkravUilhIAsG4Qj83t02LWUPQ=="],
 
     "agent-base": ["agent-base@9.0.0", "", {}, "sha512-TQf59BsZnytt8GdJKLPfUZ54g/iaUL2OWDSFCCvMOhsHduDQxO8xC4PNeyIkVcA5KwL2phPSv0douC0fgWzmnA=="],
 

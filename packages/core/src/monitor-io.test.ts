@@ -1,27 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import { createTestChild, createTestHost } from '../../../devtools/testing/test-host.js';
+import { createTestHost } from '../../../devtools/testing/test-host.js';
 import type { Host } from './host.js';
 import { createMonitorIO, parseMonitorIOArgs } from './monitor-io.js';
 import type { MonitorIOName } from './monitor-script.js';
 
 describe('monitor I/O arguments', () => {
   it('parses positional calls without running any host I/O', () => {
-    expect(parseMonitorIOArgs('exec', ['tool', ['literal;arg'], { timeoutMs: 15 }])).toEqual({
-      name: 'exec',
-      command: 'tool',
-      args: ['literal;arg'],
-      timeoutMs: 15,
-    });
     expect(parseMonitorIOArgs('read', ['notes.txt'])).toEqual({ name: 'read', path: 'notes.txt' });
-    expect(parseMonitorIOArgs('exec', ['tool', null, { timeoutMs: 23 }])).toMatchObject({ args: [], timeoutMs: 23 });
+    expect(parseMonitorIOArgs('http', ['https://example.test/', { timeoutMs: 600_000 }])).toMatchObject({
+      name: 'http',
+      method: 'GET',
+      timeoutMs: 600_000,
+    });
   });
 
   it.each([
-    () => parseMonitorIOArgs('exec', { command: 'tool' }),
-    () => parseMonitorIOArgs('exec', ['tool', ['\0']]),
-    () => parseMonitorIOArgs('exec', ['tool', [], { shell: true }]),
-    () => parseMonitorIOArgs('exec', ['tool', [], { timeoutMs: 1.5 }]),
-    () => parseMonitorIOArgs('exec', ['tool', [], { timeoutMs: 2 ** 31 }]),
+    () => parseMonitorIOArgs('http', ['https://example.test/', { timeoutMs: 1.5 }]),
+    () => parseMonitorIOArgs('http', ['https://example.test/', { timeoutMs: 600_001 }]),
     () => parseMonitorIOArgs('read', ['one', 'two']),
     () => parseMonitorIOArgs('http', ['file:///tmp/secret']),
     () => parseMonitorIOArgs('http', ['https:////example.test/']),
@@ -116,66 +111,6 @@ it('cancels a stalled response stream when the caller aborts', async () => {
   await cancel.promise;
 });
 
-it('cancels children and releases shutdown hooks after output overflow', async () => {
-  const fixture = createTestHost({ env: { PROBE: 'isolated' } });
-  const child = createTestChild(1234);
-  fixture.child('tool', ['unsafe;$literal'], child.process);
-  const io = testIO(fixture.host);
-  const result = io('exec', ['tool', ['unsafe;$literal']], signal());
-  expect(fixture.spawns).toMatchObject([
-    { options: { cwd: fixture.host.cwd, stdin: 'ignore', processGroup: true, env: { PROBE: 'isolated' } } },
-  ]);
-  expect(fixture.exitHandlerCount).toBe(1);
-  child.output('stdout', Buffer.alloc(128 * 1024));
-  child.output('stderr', Buffer.alloc(128 * 1024 + 1));
-  await expect(result).rejects.toBeInstanceOf(RangeError);
-  expect(child.signals).toEqual(['SIGKILL']);
-  expect(child.disposed).toBe(true);
-  expect(fixture.exitHandlerCount).toBe(0);
-});
-
-it('rejects exec on Windows rather than running an uncontained process', async () => {
-  const fixture = createTestHost({ platform: 'win32' });
-  const io = testIO(fixture.host);
-  await expect(io('exec', ['tool'], signal())).rejects.toThrow('POSIX');
-  expect(fixture.spawns).toHaveLength(0);
-});
-
-it('closes pipes on a failed signal and keeps the group for a shutdown retry', async () => {
-  const fixture = createTestHost();
-  const child = createTestChild(1234);
-  let fail = true;
-  fixture.child('tool', [], {
-    ...child.process,
-    kill(signal) {
-      if (fail) throw new Error('Simulated signal failure');
-      return child.process.kill(signal);
-    },
-  });
-  const io = testIO(fixture.host);
-  const result = io('exec', ['tool'], signal());
-  child.output('stdout', Buffer.alloc(256 * 1024 + 1));
-  await expect(result).rejects.toBeInstanceOf(Error);
-  expect(child.stdioClosed).toBe(true);
-  expect(child.disposed).toBe(false);
-  expect(fixture.exitHandlerCount).toBe(1);
-  fail = false;
-  fixture.exit();
-  expect(child.signals).toEqual(['SIGKILL']);
-  expect(child.disposed).toBe(true);
-  expect(fixture.exitHandlerCount).toBe(0);
-});
-
-it('does not start a command after cancellation', async () => {
-  const fixture = createTestHost();
-  const io = testIO(fixture.host);
-  const controller = new AbortController();
-  controller.abort();
-  await expect(io('exec', ['tool'], controller.signal)).rejects.toBeInstanceOf(Error);
-  expect(fixture.spawns).toHaveLength(0);
-  expect(fixture.exitHandlerCount).toBe(0);
-});
-
 it('still caps pending filesystem operations after their callers abort', async () => {
   const fixture = createTestHost();
   const pending: Array<PromiseWithResolvers<never>> = [];
@@ -195,17 +130,4 @@ it('still caps pending filesystem operations after their callers abort', async (
   } finally {
     for (const operation of pending) operation.reject(new Error('Test open completed'));
   }
-});
-
-it('kills and closes running children during host shutdown', async () => {
-  const fixture = createTestHost();
-  const child = createTestChild(1234);
-  fixture.child('tool', [], child.process);
-  const io = testIO(fixture.host);
-  const result = io('exec', ['tool'], signal());
-  fixture.exit();
-  await expect(result).rejects.toBeInstanceOf(Error);
-  expect(child.signals).toEqual(['SIGKILL']);
-  expect(child.disposed).toBe(true);
-  expect(fixture.exitHandlerCount).toBe(0);
 });

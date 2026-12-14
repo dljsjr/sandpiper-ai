@@ -66,7 +66,7 @@ it('schedules a one-shot reminder and wakes an idle agent at its scheduled time'
 
   expect(model.requests).toHaveLength(3);
   expect(monitorNotices(proc)).toMatchObject([
-    { details: { sourceId: 'monitor', data: { notice1: { id: ID, kind: 'reminder', message: 'Check the build' } } } },
+    { details: { sourceId: 'monitor', data: { update1: { id: ID, kind: 'reminder', message: 'Check the build' } } } },
   ]);
 });
 
@@ -94,7 +94,7 @@ it('schedules an absolute reminder for tomorrow with no expiry field', async () 
   expect(monitorNotices(proc)).toHaveLength(0);
   await vi.advanceTimersByTimeAsync(1);
   await proc.session.waitForIdle();
-  expect(monitorNotices(proc)).toMatchObject([{ details: { data: { notice1: { id: ID, kind: 'reminder' } } } }]);
+  expect(monitorNotices(proc)).toMatchObject([{ details: { data: { update1: { id: ID, kind: 'reminder' } } } }]);
 });
 
 it('steers exactly once at the completed turn boundary when a reminder fires during a run', async () => {
@@ -112,7 +112,7 @@ it('steers exactly once at the completed turn boundary when a reminder fires dur
 
   expect(model.requests).toHaveLength(3);
   expect(monitorNotices(proc)).toMatchObject([
-    { details: { data: { notice1: { id: ID, kind: 'reminder', message: 'Check the build' } } } },
+    { details: { data: { update1: { id: ID, kind: 'reminder', message: 'Check the build' } } } },
   ]);
   expect(model.requests[2]?.messages).toContainEqual(
     expect.objectContaining({
@@ -243,7 +243,7 @@ it('discards a queued one-shot notification when its completed ID is reused', as
   await proc.session.waitForIdle();
 
   expect(monitorNotices(proc)).toMatchObject([
-    { details: { data: { notice1: { id: ID, kind: 'reminder', message: 'Replacement' } } } },
+    { details: { data: { update1: { id: ID, kind: 'reminder', message: 'Replacement' } } } },
   ]);
 });
 
@@ -266,7 +266,7 @@ it('holds a reminder that fires during manual compaction until the session is id
   await proc.session.waitForIdle();
 
   expect(model.requests).toHaveLength(4);
-  expect(monitorNotices(proc)).toMatchObject([{ details: { data: { notice1: { id: ID, kind: 'reminder' } } } }]);
+  expect(monitorNotices(proc)).toMatchObject([{ details: { data: { update1: { id: ID, kind: 'reminder' } } } }]);
 });
 
 it('/new cancels the old scheduler and permits its IDs in the new runtime', async () => {
@@ -296,5 +296,5 @@ it('/reload replaces the old scheduler with one that delivers the saved reminder
   await vi.advanceTimersByTimeAsync(1_000);
   await proc.session.waitForIdle();
 
-  expect(monitorNotices(proc)).toMatchObject([{ details: { data: { notice1: { id: ID, kind: 'reminder' } } } }]);
+  expect(monitorNotices(proc)).toMatchObject([{ details: { data: { update1: { id: ID, kind: 'reminder' } } } }]);
 });

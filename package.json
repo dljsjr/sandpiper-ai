@@ -41,7 +41,7 @@
     "test:vitest": "bun ./node_modules/vitest/vitest.mjs run",
     "test:unit": "bun ./node_modules/vitest/vitest.mjs run --project unit",
     "test:contract:node": "node ./node_modules/vitest/vitest.mjs run --project contract",
-    "build": "rm -rf dist && bun build --sourcemap --production --minify --target=bun --splitting --chunk-naming 'chunks/[name]-[hash].[ext]' --external @1password/sdk --external jsdom --external '@earendil-works/*' ./packages/cli/sandpiper_standalone.ts ./packages/cli/sandpiper_system_prompt.ts --outdir ./dist",
+    "build": "rm -rf dist && bun build --sourcemap --production --minify --target=bun --splitting --chunk-naming 'chunks/[name]-[hash].[ext]' --external @1password/sdk --external jsdom --external '@earendil-works/*' ./packages/cli/sandpiper_standalone.ts ./packages/cli/sandpiper_system_prompt.ts --outdir ./dist && bun build --sourcemap --production --minify --target=bun ./packages/core/src/monitor-worker.ts --outdir ./dist",
     "pack:cli": "bun run build && bun pm pack --ignore-scripts --destination ./dist",
     "sandpiper-dev": "bun run --bun ./packages/cli/sandpiper_standalone.ts",
     "sandpiper-built": "bun ./packages/cli/bin/sandpiper",
@@ -52,20 +52,20 @@
   "dependencies": {
     "@1password/sdk": "0.6.0",
     "@earendil-works/pi-ai": "1.9.0",
-    "@earendil-works/pi-codemode": "1.9.0",
     "@earendil-works/pi-coding-agent": "1.9.0",
     "@earendil-works/pi-mcp": "1.9.0",
     "@earendil-works/pi-tui": "1.9.0",
-    "jsdom": "30.0.1"
+    "jsdom": "30.0.1",
+    "quickjs-wasi": "3.6.2"
   },
   "bundledDependencies": [
     "@1password/sdk",
     "@earendil-works/pi-ai",
-    "@earendil-works/pi-codemode",
     "@earendil-works/pi-coding-agent",
     "@earendil-works/pi-mcp",
     "@earendil-works/pi-tui",
-    "jsdom"
+    "jsdom",
+    "quickjs-wasi"
   ],
   "devDependencies": {
     "@biomejs/biome": "2.5.13",
@@ -83,6 +83,7 @@
     "@types/node": "26.5.0",
     "@types/turndown": "5.0.6",
     "@xterm/headless": "6.0.0",
+    "acorn": "8.18.0",
     "diff": "9.0.0",
     "happy-dom": "20.11.2",
     "knip": "6.35.1",

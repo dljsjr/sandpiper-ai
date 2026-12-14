@@ -10,11 +10,12 @@ import {
   visibleWidth,
 } from '@earendil-works/pi-tui';
 import type { MonitorSnapshot } from '../../packages/core/src/monitor-scheduler.js';
+import type { MonitorListing } from './monitor-outcome.js';
 
 const WIDGET_KEY = 'sandpiper:monitors';
 const SHORTCUT = 'alt+m';
 
-function summary(monitors: readonly MonitorSnapshot[]): string {
+function summary(monitors: readonly MonitorListing[]): string {
   const reminders = monitors.filter(({ type }) => type === 'reminder').length;
   const scripts = monitors.length - reminders;
   return [
@@ -35,30 +36,47 @@ const clock = new Intl.DateTimeFormat(undefined, {
 });
 
 function triggerLabel(trigger: MonitorSnapshot['trigger']): string {
-  if (trigger.kind === 'source') return `Source: ${trigger.type}`;
   if (trigger.kind !== 'every') return 'One time';
   const interval = trigger.durationMs;
   if (interval % 60_000 === 0) return `Every ${interval / 60_000}m`;
   return `Every ${interval / 1_000}s`;
 }
 
-function monitorText(monitor: MonitorSnapshot, theme: Theme): string {
-  const { id, type, trigger, nextRunAtMs, expiresAtMs, message, lastResult } = monitor;
-  const name = theme.fg('accent', theme.bold(replaceControlCharacters(id)));
-  const kind = type === 'reminder' ? 'Reminder' : 'Monitor';
-  const nextLabel = type === 'reminder' ? 'Next reminder' : 'Next run';
-  const detail = message ?? lastResult?.message;
+function monitorText(monitor: MonitorListing, theme: Theme): string {
+  const name = theme.fg('accent', theme.bold(replaceControlCharacters(monitor.id)));
+  if (monitor.type === 'script') {
+    const { expiresAtMs, lastNotice, failuresInRow, lastFailure, throttledMs, liveProcesses } = monitor;
+    return [
+      `${name} · Monitor${liveProcesses > 0 ? ` · ${liveProcesses} ${liveProcesses === 1 ? 'process' : 'processes'}` : ''}`,
+      ...(expiresAtMs === null ? [] : [`Expires: ${clock.format(expiresAtMs)}`]),
+      ...(lastNotice === null
+        ? []
+        : [`Last update: ${clock.format(lastNotice.atMs)}`, replaceControlCharacters(lastNotice.summary)]),
+      ...(failuresInRow > 0
+        ? [
+            theme.fg(
+              'warning',
+              `Failing: ${failuresInRow} in a row${lastFailure ? ` (${replaceControlCharacters(lastFailure)})` : ''}`,
+            ),
+          ]
+        : []),
+      ...(throttledMs > 0
+        ? [theme.fg('warning', `Throttled for ${Math.round(throttledMs / 1000)}s of computing`)]
+        : []),
+    ].join('\n');
+  }
+  const { trigger, nextRunAtMs, expiresAtMs, message, lastResult } = monitor;
   return [
-    `${name} · ${kind} · ${triggerLabel(trigger)}`,
-    ...(nextRunAtMs === null ? [] : [`${nextLabel}: ${clock.format(nextRunAtMs)}`]),
+    `${name} · Reminder · ${triggerLabel(trigger)}`,
+    ...(nextRunAtMs === null ? [] : [`Next reminder: ${clock.format(nextRunAtMs)}`]),
     ...(expiresAtMs === null ? [] : [`Expires: ${clock.format(expiresAtMs)}`]),
     ...(lastResult === null ? [] : [`Last result: ${lastResult.kind} at ${clock.format(lastResult.atMs)}`]),
-    ...(detail ? [replaceControlCharacters(detail)] : []),
+    ...(message ? [replaceControlCharacters(message)] : []),
   ].join('\n');
 }
 
 interface MonitorOverlay extends Component {
-  update(monitors: readonly MonitorSnapshot[]): void;
+  update(monitors: readonly MonitorListing[]): void;
   close(): void;
 }
 
@@ -67,7 +85,7 @@ function createOverlay(
   theme: Theme,
   keys: KeybindingsManager,
   close: () => void,
-  monitors: readonly MonitorSnapshot[],
+  monitors: readonly MonitorListing[],
 ): MonitorOverlay {
   const body = new Text('', 1, 0);
   let scroll = 0;
@@ -117,7 +135,7 @@ function createOverlay(
   };
 }
 
-export function registerMonitorUi(pi: ExtensionAPI, active: () => readonly MonitorSnapshot[]): () => void {
+export function registerMonitorUi(pi: ExtensionAPI, active: () => readonly MonitorListing[]): () => void {
   let ui: ExtensionUIContext | undefined;
   let overlay: MonitorOverlay | undefined;
   let lastSummary = '';

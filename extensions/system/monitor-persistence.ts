@@ -1,59 +1,93 @@
 import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import type { ExtensionAPI, ExtensionContext, SessionEntry } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
 import { Value } from 'typebox/value';
-import type { Host } from '../../packages/core/src/host.js';
-import { createMonitorIO } from '../../packages/core/src/monitor-io.js';
-import type { MonitorNotice, MonitorScheduler, MonitorSnapshot } from '../../packages/core/src/monitor-scheduler.js';
-import { createMonitorSourceOpener } from '../../packages/core/src/monitor-source.js';
-import { createMonitorProgram } from '../../packages/core/src/monitor-vm.js';
+import { MONITOR_SNAPSHOT_FORMAT } from '../../packages/core/src/monitor-runtime.js';
+import type { MonitorScheduler, MonitorSnapshot } from '../../packages/core/src/monitor-scheduler.js';
+import type {
+  ScriptListing,
+  ScriptMonitorSpec,
+  ScriptResumeState,
+} from '../../packages/core/src/monitor-script-host.js';
+import type { ScriptMonitors } from '../../packages/core/src/monitor-scripts.js';
+import { SANDPIPER_SYSTEM_NOTIFICATION_CUSTOM_TYPE } from '../../packages/core/src/system-notification.js';
 import { errorMessage } from '../../packages/core/src/utils.js';
-import { monitorSourceSchema } from './monitor-tools.js';
+import type { MonitorUpdate } from './monitor-notifications.js';
+import type { ScriptOrigin } from './monitor-tools.js';
 
 export const MONITORS_ENTRY_TYPE = 'sandpiper:monitors';
+export const MONITOR_RESULT_ENTRY_TYPE = 'sandpiper:monitor-result';
+/** Updates from a resumed script this soon after it resumed join the next turn instead of starting one. */
+const RESUME_GRACE_MS = 2_000;
 
-const planFields = {
+const reminderPlan = Type.Object({
   id: Type.String(),
+  type: Type.Literal('reminder'),
   trigger: Type.Union([
     Type.Object({ kind: Type.Union([Type.Literal('after'), Type.Literal('every')]), durationMs: Type.Number() }),
     Type.Object({ kind: Type.Literal('at'), atMs: Type.Number() }),
-    Type.Object({
-      kind: Type.Literal('source'),
-      type: Type.Union([Type.Literal('file'), Type.Literal('process'), Type.Literal('sse')]),
-    }),
   ]),
   message: Type.Optional(Type.String()),
   registeredAtMs: Type.Number(),
   expiresAtMs: Type.Union([Type.Number(), Type.Null()]),
-};
-const scriptOrigin = Type.Object({
-  toolCallId: Type.String(),
-  codeSha256: Type.String(),
-  source: Type.Optional(monitorSourceSchema),
 });
-
-const entrySchema = Type.Object({
-  version: Type.Literal(1),
-  monitors: Type.Array(
+const snapshotRef = Type.Object({
+  file: Type.String(),
+  sha256: Type.String(),
+  format: Type.String(),
+  calls: Type.Array(
+    Type.Object({
+      callId: Type.Number(),
+      name: Type.String(),
+      args: Type.Array(Type.Unknown()),
+      deadlineAt: Type.Optional(Type.Number()),
+    }),
+  ),
+  handles: Type.Array(
     Type.Union([
-      Type.Object({ plan: Type.Object({ ...planFields, type: Type.Literal('reminder') }) }),
-      Type.Object({ plan: Type.Object({ ...planFields, type: Type.Literal('script') }), script: scriptOrigin }),
+      Type.Object({ kind: Type.Literal('process'), id: Type.Number() }),
+      Type.Object({ kind: Type.Literal('follow'), id: Type.Number(), path: Type.String(), offset: Type.Number() }),
+      Type.Object({
+        kind: Type.Literal('stream'),
+        id: Type.Number(),
+        url: Type.String(),
+        headers: Type.Unknown(),
+        lastEventId: Type.String(),
+      }),
     ]),
   ),
 });
+const scriptRecord = Type.Object({
+  id: Type.String(),
+  registeredAtMs: Type.Number(),
+  expiresAtMs: Type.Union([Type.Number(), Type.Null()]),
+  cwd: Type.String(),
+  restartable: Type.Boolean(),
+  toolCallId: Type.String(),
+  codeSha256: Type.String(),
+  snapshot: Type.Optional(snapshotRef),
+});
+const entrySchema = Type.Object({
+  version: Type.Literal(2),
+  monitors: Type.Array(Type.Union([Type.Object({ plan: reminderPlan }), Type.Object({ script: scriptRecord })])),
+});
 
 type SavedMonitor = Type.Static<typeof entrySchema>['monitors'][number];
-type ScriptOrigin = Type.Static<typeof scriptOrigin>;
+type ScriptRecord = Type.Static<typeof scriptRecord>;
+type SnapshotRef = Type.Static<typeof snapshotRef>;
 
-/** What restores a scripted monitor: the tool call that registered it, and the code it ran. */
-export interface ScriptRegistration {
-  readonly toolCallId: string;
-  readonly code: string;
-  readonly source?: Type.Static<typeof monitorSourceSchema>;
+function sha256(data: string | Uint8Array): string {
+  return createHash('sha256').update(data).digest('hex');
 }
 
-function sha256(code: string): string {
-  return createHash('sha256').update(code).digest('hex');
+function idOf(monitor: SavedMonitor): string {
+  return 'plan' in monitor ? monitor.plan.id : monitor.script.id;
+}
+
+function registeredOf(monitor: SavedMonitor): number {
+  return 'plan' in monitor ? monitor.plan.registeredAtMs : monitor.script.registeredAtMs;
 }
 
 /** Returns undefined when the latest saved set exists but cannot be read. */
@@ -63,7 +97,7 @@ function latestSaved(branch: readonly SessionEntry[]): readonly SavedMonitor[] |
   return Value.Check(entrySchema, entry.data) ? entry.data.monitors : undefined;
 }
 
-function registeredCode(branch: readonly SessionEntry[], toolCallId: string): string {
+function registeredCode(branch: readonly SessionEntry[], toolCallId: string): string | undefined {
   for (const entry of branch) {
     if (entry.type !== 'message' || entry.message.role !== 'assistant') continue;
     const call = entry.message.content.find((block) => block.type === 'toolCall' && block.id === toolCallId);
@@ -71,112 +105,276 @@ function registeredCode(branch: readonly SessionEntry[], toolCallId: string): st
       return call.arguments.code;
     }
   }
-  throw new Error('its start_monitor call is not on this branch');
+  return undefined;
 }
+
+function reminderRecord(monitor: MonitorSnapshot): SavedMonitor {
+  const { id, trigger, message, registeredAtMs, expiresAtMs } = monitor;
+  return {
+    plan: { id, type: 'reminder', trigger, ...(message === undefined ? {} : { message }), registeredAtMs, expiresAtMs },
+  };
+}
+
+interface Origin extends Omit<ScriptRecord, 'snapshot'> {}
 
 interface MonitorPersistenceOptions {
-  readonly host: Host;
-  readonly live: () => readonly MonitorSnapshot[];
-  readonly scheduler: () => MonitorScheduler;
-  readonly withdraw: (id: string) => void;
+  readonly reminders: () => MonitorScheduler;
+  readonly scripts: () => ScriptMonitors;
+  readonly activeReminders: () => readonly MonitorSnapshot[];
+  readonly runningScripts: () => readonly ScriptListing[];
+  readonly withdrawReminder: (id: string) => void;
+  readonly deliver: (update: MonitorUpdate, wake: boolean) => void;
+  readonly logFile: (id: string) => string | undefined;
+  readonly now: () => number;
 }
 
-export function createMonitorPersistence(
-  pi: ExtensionAPI,
-  { host, live, scheduler, withdraw }: MonitorPersistenceOptions,
-) {
+export function createMonitorPersistence(pi: ExtensionAPI, options: MonitorPersistenceOptions) {
+  const { reminders, scripts, activeReminders, runningScripts, withdrawReminder, deliver, logFile, now } = options;
   let written = '[]';
   let paused = false;
-  const origins = new Map<string, ScriptOrigin & { readonly registeredAtMs: number }>();
+  const origins = new Map<string, Origin>();
   const restoredAtMs = new Map<string, number>();
+  const resumedAtMs = new Map<string, number>();
+  const parked = new Map<string, ScriptResumeState>();
   const warned = new Set<string>();
 
-  function saved(monitor: MonitorSnapshot): SavedMonitor | undefined {
-    const { id, type, trigger, message, registeredAtMs, expiresAtMs } = monitor;
-    const plan = { id, trigger, ...(message === undefined ? {} : { message }), registeredAtMs, expiresAtMs };
-    if (type === 'reminder') return { plan: { ...plan, type } };
-    const origin = origins.get(id);
-    // A monitor still finishing registration is saved once its origin is known.
-    if (origin?.registeredAtMs !== registeredAtMs) return undefined;
-    const { toolCallId, codeSha256, source } = origin;
-    return {
-      plan: { ...plan, type },
-      script: { toolCallId, codeSha256, ...(source === undefined ? {} : { source }) },
-    };
+  function records(): SavedMonitor[] {
+    const scriptsSaved = runningScripts().flatMap((listing): SavedMonitor[] => {
+      const origin = origins.get(listing.id);
+      return origin?.registeredAtMs === listing.registeredAtMs ? [{ script: origin }] : [];
+    });
+    return [...activeReminders().map(reminderRecord), ...scriptsSaved].sort(
+      (a, b) => registeredOf(a) - registeredOf(b) || idOf(a).localeCompare(idOf(b)),
+    );
   }
 
-  function save() {
-    const monitors = live()
-      .flatMap((monitor) => saved(monitor) ?? [])
-      .sort((a, b) => a.plan.registeredAtMs - b.plan.registeredAtMs || a.plan.id.localeCompare(b.plan.id));
-    const json = JSON.stringify(monitors);
-    if (paused || json === written) return;
-    written = json;
-    pi.appendEntry(MONITORS_ENTRY_TYPE, { version: 1, monitors });
+  function write(monitors: readonly SavedMonitor[]): void {
+    written = JSON.stringify(monitors);
+    pi.appendEntry(MONITORS_ENTRY_TYPE, { version: 2, monitors });
   }
 
-  async function restore(monitor: SavedMonitor, ctx: ExtensionContext): Promise<void> {
-    if (!('script' in monitor)) {
-      scheduler().restoreReminder(monitor.plan);
-      return;
+  function save(): void {
+    if (paused) return;
+    const monitors = records();
+    if (JSON.stringify(monitors) !== written) write(monitors);
+  }
+
+  function snapshotDir(ctx: ExtensionContext): string | undefined {
+    const file = ctx.sessionManager.getSessionFile();
+    return file
+      ? join(
+          dirname(file),
+          `${file
+            .replace(/\.jsonl$/, '')
+            .split('/')
+            .at(-1)}.monitors`,
+        )
+      : undefined;
+  }
+
+  function readSnapshot(ref: SnapshotRef): ScriptResumeState {
+    if (ref.format !== MONITOR_SNAPSHOT_FORMAT) throw new Error('its snapshot was written by another QuickJS version');
+    let bytes: Uint8Array;
+    try {
+      bytes = new Uint8Array(readFileSync(ref.file));
+    } catch {
+      throw new Error('its snapshot file is missing');
     }
-    const { plan, script } = monitor;
-    const code = registeredCode(ctx.sessionManager.getBranch(), script.toolCallId);
-    if (sha256(code) !== script.codeSha256) throw new Error('its code changed since registration');
-    const program = createMonitorProgram(code, createMonitorIO(host, ctx.cwd));
-    await scheduler().restoreMonitor(plan, script.source, program, createMonitorSourceOpener(host, ctx.cwd));
-    origins.set(plan.id, { ...script, registeredAtMs: plan.registeredAtMs });
+    if (sha256(bytes) !== ref.sha256) throw new Error('its snapshot file changed since it was written');
+    return { snapshot: bytes, calls: ref.calls, handles: ref.handles };
+  }
+
+  async function restoreScript(record: ScriptRecord, branch: readonly SessionEntry[]): Promise<void> {
+    if (record.expiresAtMs !== null && now() >= record.expiresAtMs) throw new Error('it expired while inactive');
+    const code = registeredCode(branch, record.toolCallId);
+    const spec: ScriptMonitorSpec = {
+      id: record.id,
+      code: code ?? '',
+      cwd: record.cwd,
+      registeredAtMs: record.registeredAtMs,
+      expiresAtMs: record.expiresAtMs,
+    };
+    const { snapshot: _snapshot, ...origin } = record;
+    const key = `${record.id}@${record.registeredAtMs}`;
+    const memory = parked.get(key);
+    let reason = 'it has no snapshot to resume from and is not restartable';
+    if (memory) {
+      parked.delete(key);
+      await scripts().resume(spec, memory);
+    } else {
+      let resumed = false;
+      if (record.snapshot) {
+        try {
+          await scripts().resume(spec, readSnapshot(record.snapshot));
+          resumed = true;
+        } catch (error) {
+          reason = errorMessage(error);
+        }
+      }
+      if (!resumed) {
+        if (!record.restartable) throw new Error(reason);
+        if (code === undefined) throw new Error('its start_monitor call is not on this branch');
+        if (sha256(code) !== record.codeSha256) throw new Error('its code changed since registration');
+        await scripts().start(spec);
+      }
+    }
+    origins.set(record.id, origin);
+    resumedAtMs.set(record.id, now());
+  }
+
+  function deliverUndeliveredResults(branch: readonly SessionEntry[]): void {
+    branch.forEach((entry, index) => {
+      if (entry.type !== 'custom' || entry.customType !== MONITOR_RESULT_ENTRY_TYPE) return;
+      const result = entry.data as { id: string; status: string; summary: string; data?: unknown; atMs: number };
+      const delivered = branch.slice(index + 1).some((later) => {
+        if (later.type !== 'custom_message' || later.customType !== SANDPIPER_SYSTEM_NOTIFICATION_CUSTOM_TYPE)
+          return false;
+        const updates = Object.values((later.details as { data?: Record<string, unknown> } | undefined)?.data ?? {});
+        return updates.some(
+          (update) =>
+            typeof update === 'object' &&
+            update !== null &&
+            (update as { id?: unknown }).id === result.id &&
+            (update as { atMs?: unknown }).atMs === result.atMs,
+        );
+      });
+      if (!delivered) {
+        deliver(
+          {
+            id: result.id,
+            kind: result.status,
+            summary: result.summary,
+            ...(result.data === undefined ? {} : { data: result.data }),
+            atMs: result.atMs,
+          },
+          false,
+        );
+      }
+    });
   }
 
   return {
     save,
-    registered(monitor: MonitorSnapshot, { toolCallId, code, source }: ScriptRegistration) {
-      const origin = { toolCallId, codeSha256: sha256(code), ...(source === undefined ? {} : { source }) };
-      origins.set(monitor.id, { ...origin, registeredAtMs: monitor.registeredAtMs });
+    scriptStarted(spec: ScriptMonitorSpec, origin: ScriptOrigin): void {
+      origins.set(spec.id, {
+        id: spec.id,
+        registeredAtMs: spec.registeredAtMs,
+        expiresAtMs: spec.expiresAtMs,
+        cwd: spec.cwd,
+        restartable: origin.restartable,
+        toolCallId: origin.toolCallId,
+        codeSha256: sha256(origin.code),
+      });
       save();
     },
-    /** A notice is late when it was due before its monitor was restored. */
-    late({ id, scheduledAtMs }: MonitorNotice): boolean {
-      return scheduledAtMs < (restoredAtMs.get(id) ?? Number.NEGATIVE_INFINITY);
+    /** Record a script's final result in the transcript, outside the model's context. */
+    scriptEnded(listing: ScriptListing): void {
+      const notice = listing.lastNotice;
+      const file = logFile(listing.id);
+      pi.appendEntry(MONITOR_RESULT_ENTRY_TYPE, {
+        version: 1,
+        id: listing.id,
+        registeredAtMs: listing.registeredAtMs,
+        status: listing.status,
+        summary: notice?.summary ?? listing.status,
+        ...(notice?.data === undefined ? {} : { data: notice.data }),
+        atMs: notice?.atMs ?? now(),
+        ...(file === undefined ? {} : { log: file }),
+      });
     },
-    /** The runtime is ending, so the monitors it stops stay saved for the next one. */
-    close() {
-      paused = true;
+    /** An update is late when it was due before its monitor was restored, or arrives as a script resumes. */
+    late(update: MonitorUpdate): boolean {
+      const restored = restoredAtMs.get(update.id);
+      if (restored !== undefined && (update.scheduledAtMs ?? update.atMs) < restored) return true;
+      const resumed = resumedAtMs.get(update.id);
+      return resumed !== undefined && update.atMs - resumed < RESUME_GRACE_MS;
     },
-    /** Makes the live monitors match the latest saved set on the current branch. */
-    async reconcile(ctx: ExtensionContext) {
+    /** Make the live monitors match the latest saved set on the current branch. */
+    async reconcile(ctx: ExtensionContext, sessionStart: boolean): Promise<void> {
       const warnOnce = (key: string, message: string) => {
         if (warned.has(key)) return;
         warned.add(key);
         ctx.ui.notify(message, 'warning');
       };
-      const readable = latestSaved(ctx.sessionManager.getBranch());
+      const branch = ctx.sessionManager.getBranch();
+      const readable = latestSaved(branch);
       if (!readable)
         warnOnce('unreadable', 'Could not restore reminders or monitors: their saved state is not readable');
       const monitors = readable ?? [];
-      const missing = new Map(monitors.map((monitor) => [monitor.plan.id, monitor]));
+      const missing = new Map(monitors.map((monitor) => [idOf(monitor), monitor]));
       const failed = new Set<SavedMonitor>();
       paused = true;
       try {
-        for (const { id, registeredAtMs } of live()) {
-          if (missing.get(id)?.plan.registeredAtMs === registeredAtMs) missing.delete(id);
-          else withdraw(id);
+        for (const { id, registeredAtMs } of activeReminders()) {
+          const wanted = missing.get(id);
+          if (wanted && registeredOf(wanted) === registeredAtMs) missing.delete(id);
+          else withdrawReminder(id);
+        }
+        for (const { id, registeredAtMs } of runningScripts()) {
+          const wanted = missing.get(id);
+          if (wanted && registeredOf(wanted) === registeredAtMs) {
+            missing.delete(id);
+            continue;
+          }
+          const state = await scripts().withdraw(id, true);
+          if (state) parked.set(`${id}@${registeredAtMs}`, state);
         }
         for (const monitor of missing.values()) {
-          const { plan } = monitor;
-          restoredAtMs.set(plan.id, host.now());
           try {
-            await restore(monitor, ctx);
+            if ('plan' in monitor) {
+              restoredAtMs.set(monitor.plan.id, now());
+              reminders().restoreReminder(monitor.plan);
+            } else await restoreScript(monitor.script, branch);
           } catch (error) {
             failed.add(monitor);
-            warnOnce(JSON.stringify(monitor), `Could not restore ${plan.type} ${plan.id}: ${errorMessage(error)}`);
+            const kind = 'plan' in monitor ? 'reminder' : 'monitor';
+            warnOnce(JSON.stringify(monitor), `Could not restore ${kind} ${idOf(monitor)}: ${errorMessage(error)}`);
           }
         }
       } finally {
         paused = false;
       }
-      written = JSON.stringify(monitors.filter((monitor) => !failed.has(monitor)));
+      written = JSON.stringify(
+        monitors
+          .filter((monitor) => !failed.has(monitor))
+          .map((monitor) => ('script' in monitor ? { script: { ...omitSnapshot(monitor.script) } } : monitor)),
+      );
       save();
+      if (sessionStart) deliverUndeliveredResults(branch);
+    },
+    /** Snapshot running scripts to files beside the session so the next runtime can resume them. */
+    async shutdown(ctx: ExtensionContext): Promise<void> {
+      paused = true;
+      const dir = snapshotDir(ctx);
+      const running = runningScripts();
+      if (!dir || running.length === 0) return;
+      const saved = records();
+      for (const listing of running) {
+        const state = await scripts().withdraw(listing.id, true);
+        const origin = origins.get(listing.id);
+        if (!state || origin?.registeredAtMs !== listing.registeredAtMs) continue;
+        mkdirSync(dir, { recursive: true });
+        const file = join(dir, `${listing.id.replace(/[^A-Za-z0-9_-]/g, '_')}-${listing.registeredAtMs}.snapshot.gz`);
+        writeFileSync(file, state.snapshot);
+        const record = saved.find((monitor) => 'script' in monitor && monitor.script.id === listing.id);
+        if (record && 'script' in record) {
+          Object.assign(record.script, {
+            snapshot: {
+              file,
+              sha256: sha256(state.snapshot),
+              format: MONITOR_SNAPSHOT_FORMAT,
+              calls: state.calls,
+              handles: state.handles,
+            },
+          });
+        }
+      }
+      write(saved);
     },
   };
+}
+
+function omitSnapshot(record: ScriptRecord): Origin {
+  const { snapshot: _snapshot, ...origin } = record;
+  return origin;
 }

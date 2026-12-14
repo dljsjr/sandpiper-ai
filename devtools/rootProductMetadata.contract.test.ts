@@ -59,11 +59,11 @@ describe('root Sandpiper product', () => {
     expect(product.dependencies).toEqual({
       '@1password/sdk': '0.6.0',
       '@earendil-works/pi-ai': '1.9.0',
-      '@earendil-works/pi-codemode': '1.9.0',
       '@earendil-works/pi-coding-agent': '1.9.0',
       '@earendil-works/pi-mcp': '1.9.0',
       '@earendil-works/pi-tui': '1.9.0',
       jsdom: '30.0.1',
+      'quickjs-wasi': '3.6.2',
     });
     expect([...product.bundledDependencies].sort()).toEqual(Object.keys(product.dependencies).sort());
     expect(product.scripts.build).toContain('--external @1password/sdk');
@@ -86,7 +86,7 @@ describe('root Sandpiper product', () => {
     );
   });
 
-  it('builds both commands into a clean root dist without a workspace build graph', () => {
+  it('builds both commands and the monitor worker into a clean root dist without a workspace build graph', () => {
     const box = createIsolatedEnvironment();
     onTestFinished(box.cleanup);
     const { cwd: root, env } = box;
@@ -97,7 +97,10 @@ describe('root Sandpiper product', () => {
     writeFileSync(join(root, 'dist/resources/retired.txt'), 'retired payload');
     writeFileSync(join(root, 'packages/cli/sandpiper_standalone.ts'), 'export const cli = true;\n');
     writeFileSync(join(root, 'packages/cli/sandpiper_system_prompt.ts'), 'export const prompt = true;\n');
+    mkdirSync(join(root, 'packages/core/src'), { recursive: true });
+    writeFileSync(join(root, 'packages/core/src/monitor-worker.ts'), 'export const worker = true;\n');
     execFileSync(bun, ['exec', manifest().scripts.build], { cwd: root, env, stdio: 'pipe' });
+    expect(existsSync(join(root, 'dist/monitor-worker.js'))).toBe(true);
     expect(existsSync(join(root, 'dist/obsolete.js'))).toBe(false);
     expect(existsSync(join(root, 'dist/resources'))).toBe(false);
     for (const entrypoint of ['sandpiper_standalone.js', 'sandpiper_system_prompt.js']) {

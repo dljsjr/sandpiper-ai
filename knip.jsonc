@@ -21,6 +21,8 @@
       "entry": [
         "packages/cli/sandpiper_standalone.ts!",
         "packages/cli/sandpiper_system_prompt.ts!",
+        // The monitor runtime starts this file in worker threads by path.
+        "packages/core/src/monitor-worker.ts!",
         // Test extensions are loaded by path in subprocesses rather than imported.
         "devtools/e2e/mock-provider.ts",
         "devtools/e2e/fixtures/exit-after-run.ts"
