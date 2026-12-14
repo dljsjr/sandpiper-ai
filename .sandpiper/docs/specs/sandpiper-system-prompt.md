@@ -15,7 +15,7 @@ Sandpiper owns Pi's base prompt through Pi's custom base prompt. In the system e
 3. clears `appendSystemPrompt` and `contextFiles`, which Sandpiper renders itself, and clears `skills` when Sandpiper renders them (see [Skill loading behavior](#skill-loading-behavior))
 4. returns no `systemPrompt`: Pi applies a returned prompt to one run only and does not record it
 
-Pi renders its own sections after Sandpiper's text: `tools` and `rules` (the tool list and every active tool's guidelines), `skills` when Sandpiper leaves the skills to Pi, `cwd`, and extension sections such as `codemode` and `mcp_servers`. Pi re-renders them before every model call and sends only changed sections.
+Pi renders its own sections after Sandpiper's text: `tools` and `rules` (the tool list and every active tool's guidelines), `skills` when Sandpiper leaves the skills to Pi, `model`, `cwd`, and extension sections such as `codemode` and `mcp_servers`. Pi re-renders them before every model call and sends only changed sections.
 
 Sandpiper carries a local `bun patch` of `@earendil-works/pi-coding-agent` so that a `customPrompt` keeps Pi's `tools` and `rules` sections; stock Pi drops them along with its default preamble. Pi's `docs` section still goes with the default preamble; Sandpiper's `<harness_docs>` covers it. The patch also adds the `deferredTools` prompt option, which lists the [deferred tools](#deferred-tools) that are not loaded yet inside the `tools` section. [Local Pi patch](../../../docs/dev/build-system.md#local-pi-patch) lists every module the patch changes and how to redo it after a Pi upgrade.
 
@@ -81,7 +81,7 @@ Pi renders the sections again before every model call, against the tools active 
 6. `<skills>` — skill-loading rules plus available skills from Pi's `systemPromptOptions`, as `<available_skills>` entries. Rendered only when the model can reach the `skill` tool.
 7. `<injected_context>` — injected `AGENTS.md` / `CLAUDE.md` context files from Pi's `systemPromptOptions`.
 8. `<user_appended_prompt>` — user-appended system prompt content, if present.
-9. `<system_notification_protocol>` — how to treat hidden system notifications, the `<clock>` element that the clock extension (`extensions/system/clock.ts`) adds at the start of each run, and the `<model>` and `<contextUsage>` elements from the context management hooks (`extensions/system/context-management.ts`).
+9. `<system_notification_protocol>` — how to treat hidden system notifications, the `<clock>` element that the clock extension (`extensions/system/clock.ts`) adds at the start of each run, and the `<model>` and `<contextUsage>` elements from the context management hooks (`extensions/system/context-management.ts`). Pi's own `model` section names the current model in the prompt as well; the notification's `<model>` element also marks where in the conversation the model changed, so Sandpiper keeps both.
 10. `<environment>` — session start date, platform, and session-start VCS detection. Pi's `cwd` section carries the working directory.
 
 ## Templates
@@ -234,12 +234,12 @@ If the user sets a custom prompt (`--system-prompt` or `SYSTEM.md`), Pi reports 
 
 Custom providers, such as `pi-claude-code-cli-provider`, receive a `TranscriptContext` that holds only `messages`. The prompt and the tools travel in system messages:
 
-| Part                           | Shape                                                                                                                                                                                                                                   |
-| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Leading system message         | `content: ""`. `sections` holds `preamble` (the Sandpiper prompt) and Pi's sections: `tools`, `rules`, `skills` when Pi renders the skills, `cwd`, and any extension sections. `toolsAdded` holds the initial tool declarations.        |
-| Later system messages          | Section patches, in which `null` removes a section, and `toolsAdded` and `toolsRemoved` deltas, in transcript order                                                                                                                     |
-| Reading the prompt and tools   | `getCurrentSystemPrompt(messages)` and `getCurrentTools(messages)` from `@earendil-works/pi-ai` replay every system message. `resolveTranscript()` and `collapseSystemMessages()` handle APIs without mid-conversation system messages. |
-| Sessions written before Pi 1.0 | They have no system messages. Pi writes the first one when the next run starts, after the old history, so it does not lead the transcript. A provider that reads the prompt only from a leading system message must handle this case.   |
+| Part                           | Shape                                                                                                                                                                                                                                     |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Leading system message         | `content: ""`. `sections` holds `preamble` (the Sandpiper prompt) and Pi's sections: `tools`, `rules`, `skills` when Pi renders the skills, `model`, `cwd`, and any extension sections. `toolsAdded` holds the initial tool declarations. |
+| Later system messages          | Section patches, in which `null` removes a section, and `toolsAdded` and `toolsRemoved` deltas, in transcript order                                                                                                                       |
+| Reading the prompt and tools   | `getCurrentSystemPrompt(messages)` and `getCurrentTools(messages)` from `@earendil-works/pi-ai` replay every system message. `resolveTranscript()` and `collapseSystemMessages()` handle APIs without mid-conversation system messages.   |
+| Sessions written before Pi 1.0 | They have no system messages. Pi writes the first one when the next run starts, after the old history, so it does not lead the transcript. A provider that reads the prompt only from a leading system message must handle this case.     |
 
 ## Diagnostics
 

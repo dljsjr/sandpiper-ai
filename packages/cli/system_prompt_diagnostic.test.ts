@@ -142,6 +142,50 @@ it('renders the full prompt without using stored credentials or making a remote 
   expect(prompt).toContain('<skill name="diagnostic-skill"');
 });
 
+function probeModels(box: Awaited<ReturnType<typeof diagnosticFixture>>['box']) {
+  box.write(
+    'agent/models.json',
+    JSON.stringify({
+      providers: {
+        'diagnostic-probe': {
+          api: 'openai-completions',
+          baseUrl: 'https://diagnostic-probe.invalid',
+          models: [
+            { id: 'probe-model', name: 'Probe Model' },
+            { id: 'other-model', name: 'Other Model' },
+          ],
+        },
+      },
+    }),
+  );
+}
+
+it('names the default model in the model section', async () => {
+  const fixture = await diagnosticFixture();
+  probeModels(fixture.box);
+  fixture.box.write(
+    'agent/settings.json',
+    JSON.stringify({ defaultProvider: 'diagnostic-probe', defaultModel: 'probe-model' }),
+  );
+
+  const { prompt } = await render([], fixture);
+
+  expect(prompt).toContain(
+    '<model>\nYou are powered by the model Probe Model (id: probe-model, provider: diagnostic-probe).\n</model>',
+  );
+});
+
+it('names the model that --model selects in the model section', async () => {
+  const fixture = await diagnosticFixture();
+  probeModels(fixture.box);
+
+  const { prompt } = await render(['--model', 'diagnostic-probe/other-model'], fixture);
+
+  expect(prompt).toContain(
+    '<model>\nYou are powered by the model Other Model (id: other-model, provider: diagnostic-probe).\n</model>',
+  );
+});
+
 it('returns file-backed prompt sources even when a custom prompt replaces the Sandpiper templates', async () => {
   const fixture = await diagnosticFixture();
   const { box } = fixture;

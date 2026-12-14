@@ -142,7 +142,7 @@ index e10d046adfa26f0bfe696bebe409565a5fa3523a..9d5678f338806c2a86ff67d559804900
                  return provider;
              // OpenRouter narrows the catalog to the models, limits and prices of the user's key.
 diff --git a/dist/core/system-prompt.d.ts b/dist/core/system-prompt.d.ts
-index 4af86187b69e25f58d4f1959df02629da2c53621..f92d1aa673d577760275fdc00c96a53739ee71da 100644
+index 82e6feeff2d89be939db633653b660daff39177f..407295480ff3790f72499c1b7f32a00b71417294 100644
 --- a/dist/core/system-prompt.d.ts
 +++ b/dist/core/system-prompt.d.ts
 @@ -14,6 +14,11 @@ export interface BuildSystemPromptOptions {
@@ -157,7 +157,7 @@ index 4af86187b69e25f58d4f1959df02629da2c53621..f92d1aa673d577760275fdc00c96a537
      /** Optional one-line tool snippets keyed by tool name. */
      toolSnippets?: Record<string, string>;
      /** Guideline bullets contributed by each tool, keyed by tool name. */
-@@ -37,6 +42,8 @@ export interface BuildSystemPromptOptions {
+@@ -48,6 +53,8 @@ export interface SystemPromptModel {
  export type NormalizedBuildSystemPromptOptions = BuildSystemPromptOptions & {
      selectedTools: string[];
      hiddenTools: string[];
@@ -167,7 +167,7 @@ index 4af86187b69e25f58d4f1959df02629da2c53621..f92d1aa673d577760275fdc00c96a537
      toolGuidelines: Record<string, string[]>;
      promptGuidelines: string[];
 diff --git a/dist/core/system-prompt.js b/dist/core/system-prompt.js
-index 94c320ec7175265d067891d044d5b37407bdbbb4..f946b58a31d50a2a92ee6456c5cd12ecf49752f5 100644
+index 6a9b52955fc36128c2c4846c04265530f7d4c974..58a1fc87c71dc4b1e8edfd2b437a89c5ebfa998a 100644
 --- a/dist/core/system-prompt.js
 +++ b/dist/core/system-prompt.js
 @@ -2,7 +2,8 @@
@@ -189,9 +189,9 @@ index 94c320ec7175265d067891d044d5b37407bdbbb4..f946b58a31d50a2a92ee6456c5cd12ec
          toolSnippets: { ...(input.toolSnippets ?? {}) },
          toolGuidelines: Object.fromEntries(Object.entries(input.toolGuidelines ?? {}).map(([name, guidelines]) => [name, [...guidelines]])),
          promptGuidelines: [...(input.promptGuidelines ?? [])],
-@@ -64,6 +67,21 @@ function buildRules(selectedTools, toolGuidelines, promptGuidelines) {
-     addRule("Show file paths clearly when working with files");
-     return rules.map((rule) => `- ${rule}`).join("\n");
+@@ -69,6 +72,21 @@ function renderModel({ id, name, provider }) {
+     const details = name === id ? `provider: ${provider}` : `id: ${id}, provider: ${provider}`;
+     return `You are powered by the model ${name} (${details}).`;
  }
 +// Sandpiper local patch: the deferred tools that are not loaded yet, so the model knows tool_search can
 +// load them. Rendered only when tool_search is declared and at least one deferred tool is not selected.
@@ -211,7 +211,7 @@ index 94c320ec7175265d067891d044d5b37407bdbbb4..f946b58a31d50a2a92ee6456c5cd12ec
  /** Build the ordered, independently replaceable sections of the structured system prompt. */
  export function buildSystemPromptSections(input) {
      const options = normalizeBuildSystemPromptOptions(input);
-@@ -77,6 +95,14 @@ export function buildSystemPromptSections(input) {
+@@ -82,6 +100,14 @@ export function buildSystemPromptSections(input) {
      const promptSections = {};
      if (customPrompt) {
          promptSections.preamble = customPrompt;
@@ -226,7 +226,7 @@ index 94c320ec7175265d067891d044d5b37407bdbbb4..f946b58a31d50a2a92ee6456c5cd12ec
      }
      else {
          promptSections.preamble =
-@@ -85,10 +111,11 @@ export function buildSystemPromptSections(input) {
+@@ -90,10 +116,11 @@ export function buildSystemPromptSections(input) {
          const tools = visibleTools.length > 0 ? visibleTools.map((name) => `- ${name}: ${toolSnippets[name]}`).join("\n") : "(none)";
          promptSections.tools = `${tools}\n\nAdditional tools may be available.`;
          promptSections.rules = buildRules(declaredTools, toolGuidelines, promptGuidelines);
@@ -242,10 +242,10 @@ index 94c320ec7175265d067891d044d5b37407bdbbb4..f946b58a31d50a2a92ee6456c5cd12ec
  - When asked about: extensions (docs/extensions.md, examples/extensions/), themes (docs/themes.md), skills (docs/skills.md), prompt templates (docs/prompt-templates.md), TUI components (docs/tui.md), keybindings (docs/keybindings.md), SDK integrations (docs/sdk.md), custom providers (docs/custom-provider.md), adding models (docs/models.md), packages (docs/packages.md), environment variables (docs/environment-variables.md), MCP servers (docs/mcp.md), codemode scripts and non-LLM models such as classifiers and image models (docs/codemode.md)
  - Before implementing harness changes, read the relevant docs and examples in full, following related cross-references.`;
 diff --git a/dist/extensions/codemode/tool.js b/dist/extensions/codemode/tool.js
-index 39ac00c0a7f83b723c665a6482fb3333d0cf8018..68da02f29e64604a458d47bba571771bc7e7ddbb 100644
+index 62d7a9452f6021cb4dbeeaed725799364e22a505..d4c3cd3e5341e70d2b0d960b971d2e879aa10bc6 100644
 --- a/dist/extensions/codemode/tool.js
 +++ b/dist/extensions/codemode/tool.js
-@@ -20,12 +20,11 @@
+@@ -21,12 +21,11 @@
   * calls; successful scripts append their writes to the session as `codemode-store` custom entries,
   * so each branch sees the values written on its own path.
   */
@@ -259,7 +259,7 @@ index 39ac00c0a7f83b723c665a6482fb3333d0cf8018..68da02f29e64604a458d47bba571771b
  import { SETTINGS_DEFAULTS } from "../../core/settings-defaults.js";
  import { wrapToolDefinition } from "../../core/tools/tool-definition-wrapper.js";
  import { loadCodemodeExecutor } from "./execute.lazy.js";
-@@ -46,7 +45,8 @@ export const codemodeToolSystemPromptContribution = {
+@@ -47,7 +46,8 @@ export const codemodeToolSystemPromptContribution = {
      ],
  };
  /** The reference for scripts: globals, tool results, `store()`, the `models` API, and limits. */
@@ -284,7 +284,7 @@ index 2041fff32a8634f18ea095cf613debbe4b92023e..02c3bdd7620726a6f3bae7bb6d6f3b4e
              requestTimeoutMs: this.timeoutMs,
              ...(connectTimeoutMs === undefined ? {} : { connectTimeoutMs: Math.min(connectTimeoutMs, this.timeoutMs) }),
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index 69cd52b208d7bd8f22e4f71178f0ab80a3185493..22733ee2ae4474e1402a3f74d66573afdbd9a5c0 100644
+index d5974722c7dad52f9ac83664a43dfc5f06848d3b..17af1d2f8352c270f9b7e2b20407598222ad16ec 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
 @@ -1,3 +1,5 @@
@@ -347,7 +347,7 @@ index 203e9bdb75c6645e47db66f763d3a3d4982a4a86..4325d7cbfc800a73fa704e095ce7cc0b
  //# sourceMappingURL=diagnostics-stderr.js.map
 \ No newline at end of file
 diff --git a/dist/modes/interactive/interactive-mode.js b/dist/modes/interactive/interactive-mode.js
-index 06385905b1af736aececac2def79677c2160d599..6618b970ff82b75b8aedb2e5d5dec77da8765cab 100644
+index 8136a0de92de36075b8f0c2839a35aad9d65bbda..687eff8dd1f73b26e2abf81f4814d02422dcd623 100644
 --- a/dist/modes/interactive/interactive-mode.js
 +++ b/dist/modes/interactive/interactive-mode.js
 @@ -11,7 +11,8 @@ import * as TuiLayouts from "@earendil-works/pi-tui";
@@ -360,7 +360,7 @@ index 06385905b1af736aececac2def79677c2160d599..6618b970ff82b75b8aedb2e5d5dec77d
  import { parseSkillBlock, resolveTreeNavigationTarget, } from "../../core/agent-session.js";
  import { SessionImportFileNotFoundError } from "../../core/agent-session-runtime.js";
  import { CACHE_TTL_MS, collectCacheMisses, computeCacheWaste, detectCacheMiss, } from "../../core/cache-stats.js";
-@@ -942,7 +943,8 @@ export class InteractiveMode {
+@@ -948,7 +949,8 @@ export class InteractiveMode {
                  .finally(() => clearTimeout(timeout));
          }
          // Start version check asynchronously
@@ -370,7 +370,7 @@ index 06385905b1af736aececac2def79677c2160d599..6618b970ff82b75b8aedb2e5d5dec77d
              if (newRelease) {
                  this.showNewVersionNotification(newRelease);
              }
-@@ -5427,7 +5429,8 @@ export class InteractiveMode {
+@@ -5438,7 +5440,8 @@ export class InteractiveMode {
              dialog.showDetails([
                  theme.fg("text", "You can also use an AWS profile, IAM keys, or role-based credentials."),
                  theme.fg("muted", "See:"),

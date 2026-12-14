@@ -49,7 +49,7 @@ One root `vitest.config.ts` defines the test projects. See [Testing](testing.md)
 
 ## Local Pi patch
 
-Sandpiper carries a local patch of `@earendil-works/pi-coding-agent` in `patches/@earendil-works%2Fpi-coding-agent@1.9.0.patch`. `bun install` applies it through `patchedDependencies` in the root `package.json`.
+Sandpiper carries a local patch of `@earendil-works/pi-coding-agent` in `patches/@earendil-works%2Fpi-coding-agent@1.10.0.patch`. `bun install` applies it through `patchedDependencies` in the root `package.json`.
 
 The patch changes thirteen JavaScript modules and three TypeScript declaration files:
 

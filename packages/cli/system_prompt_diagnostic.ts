@@ -15,6 +15,7 @@ import {
   createAgentSessionRuntime,
   createAgentSessionServices,
   createToolSearchExtension,
+  type ExtensionAPI,
   type ExtensionFactory,
   hasTrustRequiringProjectResources,
   type InlineExtension,
@@ -22,6 +23,7 @@ import {
   ProjectTrustStore,
   parseArgs,
   type ResourceLoader,
+  resolveCliModel,
   SessionManager,
   SettingsManager,
 } from '@earendil-works/pi-coding-agent';
@@ -120,20 +122,30 @@ function emptyReply(model: Model<Api>): AssistantMessage {
   };
 }
 
+interface PromptCapture {
+  readonly factory: ExtensionFactory;
+  /**
+   * Answer for `model` from now on. The prompt names the model it is sent to, so the capture takes
+   * that model's provider and id instead of naming itself.
+   */
+  standIn(model: Pick<Model<Api>, 'provider' | 'id' | 'name'>): void;
+}
+
 // An in-process provider that records the system prompt of the first request and answers with an
 // empty reply, so the diagnostic shows exactly what Pi sends without credentials or network.
-function createPromptCaptureExtension(onPrompt: (prompt: string) => void): ExtensionFactory {
+function createPromptCapture(onPrompt: (prompt: string) => void): PromptCapture {
   let captured = false;
-  return (pi) => {
-    pi.registerProvider(CAPTURE_PROVIDER, {
-      name: 'Sandpiper prompt capture',
+  let api: Pick<ExtensionAPI, 'registerProvider'> | undefined;
+  const register = (provider: string, id: string, name: string) =>
+    api?.registerProvider(provider, {
+      name,
       baseUrl: 'http://sandpiper-prompt-capture.invalid',
       apiKey: 'unused',
       api: 'openai-completions',
       models: [
         {
-          id: CAPTURE_MODEL,
-          name: 'Sandpiper prompt capture',
+          id,
+          name,
           reasoning: false,
           input: ['text'],
           cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
@@ -156,7 +168,34 @@ function createPromptCaptureExtension(onPrompt: (prompt: string) => void): Exten
         return stream;
       },
     });
+  return {
+    factory: (pi) => {
+      api = pi;
+      register(CAPTURE_PROVIDER, CAPTURE_MODEL, 'Sandpiper prompt capture');
+    },
+    // Registered after startup, so the session never sees the stand-in's placeholder key as a credential.
+    standIn: ({ provider, id, name }) => register(provider, id, name),
   };
+}
+
+/** The model a session would start on: the one `--provider`/`--model` select, else the default in settings. */
+function targetModel(
+  parsed: ReturnType<typeof parseArgs>,
+  settingsManager: SettingsManager,
+  modelRuntime: ModelRuntime,
+): { readonly model?: Model<Api>; readonly warning?: string } {
+  if (parsed.model) {
+    const { model, error, warning } = resolveCliModel({
+      cliProvider: parsed.provider,
+      cliModel: parsed.model,
+      modelRuntime,
+    });
+    if (error) throw new Error(error);
+    return { model, warning };
+  }
+  const provider = settingsManager.getDefaultProvider();
+  const id = settingsManager.getDefaultModel();
+  return { model: provider && id ? modelRuntime.getModel(provider, id) : undefined };
 }
 
 export async function renderSystemPrompt(
@@ -191,6 +230,9 @@ export async function renderSystemPrompt(
   let identitySource: string | undefined;
   let sessionResources: ResourceLoader | undefined;
   const extensionErrors = new Set<string>();
+  const capture = createPromptCapture((prompt) => {
+    renderedPrompt = prompt;
+  });
   const extensionFactories = [
     // Pi's CLI loads tool_search as a built-in extension in this shape, so the prompt lists deferred
     // tools as it does there. The other built-ins (MCP, codemode, llama.cpp) are not loaded.
@@ -218,9 +260,7 @@ export async function renderSystemPrompt(
         appendSystemPromptParts: () => appendSystemPromptParts(sessionResources),
       },
     }),
-    createPromptCaptureExtension((prompt) => {
-      renderedPrompt = prompt;
-    }),
+    capture.factory,
   ];
 
   const createRuntime: CreateAgentSessionRuntimeFactory = async ({
@@ -295,7 +335,14 @@ export async function renderSystemPrompt(
     const flags = runtime.session.extensionRunner.getFlagValues();
     format = flags.get('json') === true ? 'json' : flags.get('blocks') === true ? 'blocks' : 'text';
     await runtime.session.prompt(`/${DIAGNOSTIC_COMMAND}`);
-    const captureModel = runtime.session.modelRuntime.getModel(CAPTURE_PROVIDER, CAPTURE_MODEL);
+    // Extensions may register the provider, so the model is resolved once they are loaded.
+    const target = targetModel(parsed, settingsManager, runtime.session.modelRuntime);
+    if (target.warning) warnings.push(target.warning);
+    if (target.model) capture.standIn(target.model);
+    const captureModel = runtime.session.modelRuntime.getModel(
+      target.model?.provider ?? CAPTURE_PROVIDER,
+      target.model?.id ?? CAPTURE_MODEL,
+    );
     if (!captureModel) {
       throw new Error('Sandpiper prompt capture provider is not registered');
     }

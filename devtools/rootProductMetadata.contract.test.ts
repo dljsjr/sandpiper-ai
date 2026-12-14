@@ -58,10 +58,10 @@ describe('root Sandpiper product', () => {
     const product = manifest();
     expect(product.dependencies).toEqual({
       '@1password/sdk': '0.6.0',
-      '@earendil-works/pi-ai': '1.9.0',
-      '@earendil-works/pi-coding-agent': '1.9.0',
-      '@earendil-works/pi-mcp': '1.9.0',
-      '@earendil-works/pi-tui': '1.9.0',
+      '@earendil-works/pi-ai': '1.10.0',
+      '@earendil-works/pi-coding-agent': '1.10.0',
+      '@earendil-works/pi-mcp': '1.10.0',
+      '@earendil-works/pi-tui': '1.10.0',
       jsdom: '30.0.1',
       'quickjs-wasi': '3.6.2',
     });
