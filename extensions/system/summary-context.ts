@@ -8,8 +8,10 @@ import { Type } from 'typebox';
 import { Value } from 'typebox/value';
 import { SKILL_TOOL_NAME } from '../../packages/core/src/skill-tool-reachability.js';
 import { escapeXml } from '../../packages/core/src/system-notification.js';
+import { loadedSkillTarget } from './skill-loading-tool.js';
 
 type Message = SessionMessageEntry['message'];
+type ToolResult = Extract<Message, { role: 'toolResult' }>;
 
 export interface LoadedSkill {
   readonly name: string;
@@ -26,12 +28,27 @@ export function mergeSkills(...lists: readonly (readonly LoadedSkill[])[]): Load
   return [...byPath.values()];
 }
 
-function skillLoad(message: Message): LoadedSkill | undefined {
+/**
+ * Skills that scripts, such as codemode's, loaded through calls recorded on this result. Only the
+ * script's output reached the model, and the record does not say whether it included the skill, so
+ * every successful load counts: listing a skill that was not read costs a reload, while missing one
+ * leaves the agent working without its instructions.
+ */
+function nestedSkillLoads(message: ToolResult, commands: readonly SlashCommandInfo[]): LoadedSkill[] {
+  return (message.nestedCalls?.calls ?? []).flatMap((call) =>
+    call.name === SKILL_TOOL_NAME && call.status === 'ok' && call.arguments
+      ? (loadedSkillTarget(call.arguments, commands) ?? [])
+      : [],
+  );
+}
+
+function skillLoad(message: Message, commands: readonly SlashCommandInfo[]): LoadedSkill[] {
   if (message.role === 'toolResult') {
-    if (message.toolName !== SKILL_TOOL_NAME || message.isError) return undefined;
-    return Value.Check(loadedSkillSchema, message.details) ? message.details : undefined;
+    const nested = nestedSkillLoads(message, commands);
+    if (message.toolName !== SKILL_TOOL_NAME || message.isError) return nested;
+    return Value.Check(loadedSkillSchema, message.details) ? [...nested, message.details] : nested;
   }
-  if (message.role !== 'user') return undefined;
+  if (message.role !== 'user') return [];
   // A /skill:name command reaches the model as a user message that starts with Pi's skill block.
   const text =
     typeof message.content === 'string'
@@ -40,12 +57,12 @@ function skillLoad(message: Message): LoadedSkill | undefined {
         ? message.content[0].text
         : '';
   const block = parseSkillBlock(text);
-  return block ? { name: block.name, path: block.location } : undefined;
+  return block ? [{ name: block.name, path: block.location }] : [];
 }
 
 /** Skills whose instructions these messages brought into context. */
-export function skillLoads(messages: readonly Message[]): LoadedSkill[] {
-  return mergeSkills(messages.flatMap((message) => skillLoad(message) ?? []));
+export function skillLoads(messages: readonly Message[], commands: readonly SlashCommandInfo[]): LoadedSkill[] {
+  return mergeSkills(messages.flatMap((message) => skillLoad(message, commands)));
 }
 
 /** Whether a summary entry's details came from these hooks. */

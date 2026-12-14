@@ -1,3 +1,4 @@
+import { createCodemodeExtension } from '@earendil-works/pi-coding-agent';
 import { expect, it } from 'vitest';
 import { createModelScript, type ScriptStep } from '../../devtools/testing/session-harness.js';
 import { testSandbox, testSession } from '../../devtools/testing/test-session.js';
@@ -11,6 +12,17 @@ async function open(...steps: ScriptStep[]) {
 }
 
 async function openWith(extraSkills: readonly string[], ...steps: ScriptStep[]) {
+  return openSession({ extraSkills }, ...steps);
+}
+
+async function openWithCodemode(...steps: ScriptStep[]) {
+  return openSession({ extraSkills: [], codemode: true }, ...steps);
+}
+
+async function openSession(
+  { extraSkills, codemode = false }: { readonly extraSkills: readonly string[]; readonly codemode?: boolean },
+  ...steps: ScriptStep[]
+) {
   const box = await testSandbox();
   const skill = box.write('skills/trail/SKILL.md', '---\nname: trail\ndescription: Task board\n---\nUse trail.\n');
   const extra = extraSkills.map((name) =>
@@ -21,9 +33,11 @@ async function openWith(extraSkills: readonly string[], ...steps: ScriptStep[]) 
     extensions: [
       (pi) => registerSkillLoadingTool(pi, createSkillLoadingOperations(box.agentDir)),
       createSessionSummaryExtension(),
+      ...(codemode ? [createCodemodeExtension({ models: false })] : []),
     ],
     resources: { additionalSkillPaths: [skill, ...extra] },
     settings: { compaction: { keepRecentTokens: 300 } },
+    ...(codemode ? { tools: ['+codemode'] } : {}),
   });
   box.write('project/notes.txt', 'Notes');
   return { proc, model, box };
@@ -185,6 +199,71 @@ it('lists a skill expanded from a /skill: command', async () => {
   await proc.compact();
 
   expect(compactions(proc).at(-1)?.summary).toContain('<skill>trail</skill>');
+});
+
+const script = (code: string): ScriptStep => ({ toolCall: 'codemode', arguments: { code } });
+
+it('lists a skill loaded from a codemode script', async () => {
+  const { proc } = await openWithCodemode(
+    script("return await tools.skill({ name: 'trail' });"),
+    { text: 'Loaded' },
+    { text: 'ok' },
+    { text: 'Summary of the work.' },
+  );
+  await proc.prompt('Load the trail skill.');
+  await proc.prompt(long('Keep this'));
+
+  await proc.compact();
+
+  expect(compactions(proc).at(-1)?.summary).toContain('<skill>trail</skill>');
+});
+
+it('names the file of a skill a codemode script loaded from outside the catalog', async () => {
+  const { proc, box, model } = await openWithCodemode();
+  const path = box.write('project/local/SKILL.md', '---\nname: local\ndescription: Local\n---\nUse local.\n');
+  model.enqueue(
+    script(`return await tools.skill({ source: 'filesystem', path: ${JSON.stringify(path)} });`),
+    { text: 'Loaded' },
+    { text: 'ok' },
+    { text: 'Summary of the work.' },
+  );
+  await proc.prompt('Load the local skill.');
+  await proc.prompt(long('Keep this'));
+
+  await proc.compact();
+
+  expect(compactions(proc).at(-1)?.summary).toContain(`<skill path="${path}">local</skill>`);
+});
+
+it('leaves out a skill a codemode script failed to load', async () => {
+  const { proc } = await openWithCodemode(
+    script("return await tools.skill({ name: 'missing' }).catch(() => 'none');"),
+    { text: 'Not loaded' },
+    { text: 'ok' },
+    { text: 'Summary of the work.' },
+  );
+  await proc.prompt('Load the missing skill.');
+  await proc.prompt(long('Keep this'));
+
+  await proc.compact();
+
+  expect(compactions(proc).at(-1)?.summary).not.toContain('<skills-loaded>');
+});
+
+it('leaves out a skill a codemode script loads again after the compaction cut', async () => {
+  const { proc } = await openWithCodemode(
+    { toolCall: 'skill', arguments: { name: 'trail' } },
+    { text: 'Loaded' },
+    script("return await tools.skill({ name: 'trail' });"),
+    { text: 'Loaded again' },
+    { text: 'Summary of the work.' },
+  );
+  await proc.prompt('Load the trail skill.');
+  await proc.prompt(long('Load it again'));
+
+  await proc.compact();
+
+  expect(compactions(proc).at(-1)?.summary).toBe('Summary of the work.');
 });
 
 it('names the file of a skill loaded from outside the catalog', async () => {

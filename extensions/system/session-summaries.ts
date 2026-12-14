@@ -68,9 +68,9 @@ export function registerSessionSummaryHooks(pi: ExtensionAPI): void {
     const skills = withoutSkills(
       mergeSkills(
         savedSkills(branchEntries),
-        skillLoads([...preparation.messagesToSummarize, ...preparation.turnPrefixMessages]),
+        skillLoads([...preparation.messagesToSummarize, ...preparation.turnPrefixMessages], pi.getCommands()),
       ),
-      skillLoads(messagesFrom(kept)),
+      skillLoads(messagesFrom(kept), pi.getCommands()),
     );
     carryFileLists(preparation.fileOps, branchEntries);
     const result = await compact(
@@ -98,8 +98,8 @@ export function registerSessionSummaryHooks(pi: ExtensionAPI): void {
     const entries = preparation.entriesToSummarize;
     if (!preparation.userWantsSummary || entries.length === 0 || !model) return;
     const skills = withoutSkills(
-      mergeSkills(savedSkills(entries), skillLoads(messagesFrom(entries))),
-      skillLoads(contextAt(ctx, preparation.targetId)),
+      mergeSkills(savedSkills(entries), skillLoads(messagesFrom(entries), pi.getCommands())),
+      skillLoads(contextAt(ctx, preparation.targetId), pi.getCommands()),
     );
     const result = await generateBranchSummary(asPiSummaries(entries), {
       model,

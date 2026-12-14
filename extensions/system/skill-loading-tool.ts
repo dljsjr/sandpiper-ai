@@ -630,6 +630,27 @@ function resolveFilesystemSkillTarget(target: string): { readonly filePath: stri
   return { filePath: join(resolvedTarget, SKILL_FILE_NAME), baseDir: resolvedTarget };
 }
 
+/**
+ * The skill a successful call with these arguments loaded, worked out without reading the file. A
+ * skill's name matches its directory, so a file loaded by path is named after its directory.
+ */
+export function loadedSkillTarget(
+  params: SkillToolParams,
+  commands: readonly SlashCommandInfo[],
+): { readonly name: string; readonly path: string } | undefined {
+  if (params.source === 'filesystem') {
+    const requestedPath = typeof params.path === 'string' ? params.path.trim() : '';
+    if (!requestedPath) return undefined;
+    const { filePath, baseDir } = resolveFilesystemSkillTarget(requestedPath);
+    return { name: basename(baseDir), path: filePath };
+  }
+  const requestedName = typeof params.name === 'string' ? normalizeRequestedSkillName(params.name) : '';
+  const command = commands
+    .map(toSkillCommand)
+    .find((candidate) => candidate !== undefined && candidate.name === requestedName);
+  return command && { name: command.name, path: command.filePath };
+}
+
 async function executeFilesystemSkillTool(
   params: SkillToolParams,
   operations: SkillLoadingToolOperations,

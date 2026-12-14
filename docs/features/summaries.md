@@ -18,7 +18,7 @@ The full conversation before this summary is still in the session file. To recal
 </earlier-conversation>
 ```
 
-- **`<skills-loaded>`** names each skill whose instructions left the model's context. A skill from the catalog appears by name; the catalog stays in the system prompt. A skill loaded from a path outside the catalog also carries its `path`. The block lists skills loaded with the `skill` tool or a `/skill:name` command. It leaves out a skill that is loaded again in the messages that stay in context, and is omitted when no skill qualifies.
+- **`<skills-loaded>`** names each skill whose instructions left the model's context. A skill from the catalog appears by name; the catalog stays in the system prompt. A skill loaded from a path outside the catalog also carries its `path`. The block lists skills loaded with the `skill` tool or a `/skill:name` command. A skill that a `codemode` script loads counts too, whether or not the script's output included its instructions; like Pi's file lists, the block counts a script's calls without knowing what reached the model. It leaves out a skill that is loaded again in the messages that stay in context, and is omitted when no skill qualifies.
 - **`<earlier-conversation>`** appears only when the `rutter` skill is in the catalog.
 
 ## Across later summaries
