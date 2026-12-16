@@ -48,7 +48,6 @@ pi-session*.html
 !AGENTS.md
 !.sandpiper
 
-.sandpiper/tasks/
 .sandpiper/jj-workspaces/
 .sandpiper/.journal.lock
 

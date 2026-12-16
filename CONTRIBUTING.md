@@ -11,7 +11,7 @@ bun install
 bun run build
 ```
 
-Sandpiper tracks its work in Trail, on the `tasks` branch. Maintainers create and update the tasks, because a pull request cannot carry changes to that branch. To read them locally, install the `trail` CLI and run `trail sync`.
+Sandpiper tracks its work in Trail, in the `refs/trail/data` ref. Maintainers create and update the tasks, because a pull request cannot carry changes to that ref. To read them locally, install the `trail` CLI and run `trail sync`.
 
 Sandpiper pins Bun 1.4.4 for package management and scripts. Run installs from the repository root. One root manifest and lockfile own all dependencies. Installation only installs dependencies. `bun run build` writes both commands and shared chunks under root `dist/`.
 
