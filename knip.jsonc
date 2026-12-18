@@ -11,9 +11,11 @@
   "ignoreDependencies": [
     "@earendil-works/pi-ai!",
     "@earendil-works/pi-coding-agent!",
-    "@earendil-works/pi-mcp!",
+    // Pi and the monitor worker resolve these at runtime in the installed CLI.
+    "@earendil-works/pi-mcp",
     "@earendil-works/pi-tui!",
-    "jsdom!"
+    "jsdom!",
+    "quickjs-wasi"
   ],
 
   "workspaces": {
@@ -21,8 +23,6 @@
       "entry": [
         "packages/cli/sandpiper_standalone.ts!",
         "packages/cli/sandpiper_system_prompt.ts!",
-        // The monitor runtime starts this file in worker threads by path.
-        "packages/core/src/monitor-worker.ts!",
         // Test extensions are loaded by path in subprocesses rather than imported.
         "devtools/e2e/mock-provider.ts",
         "devtools/e2e/fixtures/exit-after-run.ts"

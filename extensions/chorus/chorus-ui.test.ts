@@ -1,5 +1,5 @@
+import { type ChorusReplyRouteV0, roomId, type TattlerMessageId } from 'pi-tattler/tattler-protocol';
 import { describe, expect, test } from 'vitest';
-import { type ChorusReplyRouteV0, roomId, type TattlerMessageId } from '../tattler/tattler-protocol';
 import type { ChorusIncomingMessageDetails, ChorusTranscriptEntry } from './chorus-runtime';
 import {
   computeChorusTranscriptLineBudget,

@@ -1,5 +1,7 @@
 import { fauxAssistantMessage, fauxToolCall, getCurrentTools } from '@earendil-works/pi-ai';
 import type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
+import { createMonitorExtension } from 'pi-background';
+import { SYSTEM_NOTIFICATION_CUSTOM_TYPE } from 'pi-system-notifications';
 import { Type } from 'typebox';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import {
@@ -10,8 +12,6 @@ import {
 } from '../../devtools/testing/session-harness.js';
 import { createTestHost } from '../../devtools/testing/test-host.js';
 import { testSandbox, testSession } from '../../devtools/testing/test-session.js';
-import { SANDPIPER_SYSTEM_NOTIFICATION_CUSTOM_TYPE } from '../../packages/core/src/system-notification.js';
-import { createMonitorExtension } from './extension-factories.js';
 
 const NOW = Date.parse('2026-12-04T22:00:00Z');
 const ID = 'check-build';
@@ -40,9 +40,7 @@ async function open(model: ModelScript, options: ProcessOptions = {}) {
 function monitorNotices(proc: HarnessProcess) {
   return proc
     .entries()
-    .filter(
-      (entry) => entry.type === 'custom_message' && entry.customType === SANDPIPER_SYSTEM_NOTIFICATION_CUSTOM_TYPE,
-    );
+    .filter((entry) => entry.type === 'custom_message' && entry.customType === SYSTEM_NOTIFICATION_CUSTOM_TYPE);
 }
 
 it('schedules a one-shot reminder and wakes an idle agent at its scheduled time', async () => {
@@ -117,7 +115,7 @@ it('steers exactly once at the completed turn boundary when a reminder fires dur
   expect(model.requests[2]?.messages).toContainEqual(
     expect.objectContaining({
       content: expect.arrayContaining([
-        expect.objectContaining({ text: expect.stringContaining('<sandpiper_system_notification') }),
+        expect.objectContaining({ text: expect.stringContaining('<system_notification') }),
       ]),
     }),
   );

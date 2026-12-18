@@ -1,11 +1,11 @@
 import { readFile, writeFile } from 'node:fs/promises';
+import { createMonitorExtension } from 'pi-background';
+import type { MonitorToolOutcome } from 'pi-background/src/monitor-outcome';
+import { SYSTEM_NOTIFICATION_CUSTOM_TYPE } from 'pi-system-notifications';
 import { expect, it, vi } from 'vitest';
 import { createModelScript, type HarnessProcess, type ScriptStep } from '../../devtools/testing/session-harness.js';
 import { createTestHost } from '../../devtools/testing/test-host.js';
 import { testSandbox, testSession } from '../../devtools/testing/test-session.js';
-import { SANDPIPER_SYSTEM_NOTIFICATION_CUSTOM_TYPE } from '../../packages/core/src/system-notification.js';
-import { createMonitorExtension } from './extension-factories.js';
-import type { MonitorToolOutcome } from './monitor-outcome.js';
 
 const list = (): ScriptStep => ({ toolCall: 'list_monitors', arguments: {} });
 
@@ -29,9 +29,7 @@ async function openSession(session: 'memory' | 'new-file', ...steps: ScriptStep[
 function monitorNotices(proc: HarnessProcess) {
   return proc
     .entries()
-    .filter(
-      (entry) => entry.type === 'custom_message' && entry.customType === SANDPIPER_SYSTEM_NOTIFICATION_CUSTOM_TYPE,
-    );
+    .filter((entry) => entry.type === 'custom_message' && entry.customType === SYSTEM_NOTIFICATION_CUSTOM_TYPE);
 }
 
 function listedIds(proc: HarnessProcess) {

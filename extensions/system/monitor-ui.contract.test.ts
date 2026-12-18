@@ -1,11 +1,11 @@
 import { InteractiveMode } from '@earendil-works/pi-coding-agent';
 import type { Terminal } from '@earendil-works/pi-tui';
 import xterm from '@xterm/headless';
+import { createMonitorExtension } from 'pi-background';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { buildUnboundRuntime, createModelScript, type ModelScript } from '../../devtools/testing/session-harness.js';
 import { createTestHost } from '../../devtools/testing/test-host.js';
 import { testSandbox } from '../../devtools/testing/test-session.js';
-import { createMonitorExtension } from './extension-factories.js';
 
 async function open(model: ModelScript) {
   onTestFinished(() => {

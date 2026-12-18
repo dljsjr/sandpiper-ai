@@ -1,14 +1,14 @@
 import type { JsonObject } from '@earendil-works/pi-ai';
 import type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
+import init from 'pi-web/web-fetch/index';
+import { RendererFetchAdapter, WEB_FETCH_RENDERER_CHANNEL, type WebFetchRenderer } from 'pi-web/web-fetch/render';
+import type { executeWebFetchTool as execute, WebFetchToolResult } from 'pi-web/web-fetch/tool-operation';
+import { type FetchAdapter, WebFetchFilterType } from 'pi-web/web-fetch/types';
 import { expect, it, vi } from 'vitest';
 import { createModelScript, type ScriptStep } from '../../../devtools/testing/session-harness.js';
 import { createTestHost } from '../../../devtools/testing/test-host.js';
 import { testSandbox, testSession } from '../../../devtools/testing/test-session.js';
 import { isRecord } from '../../../packages/core/src/utils.js';
-import init from './index.js';
-import { RendererFetchAdapter, WEB_FETCH_RENDERER_CHANNEL, type WebFetchRenderer } from './render.js';
-import type { executeWebFetchTool as execute, WebFetchToolResult } from './tool-operation.js';
-import { type FetchAdapter, WebFetchFilterType } from './types.js';
 
 const url = 'https://fetch.test/article';
 const tool = 'web_fetch';

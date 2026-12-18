@@ -1,5 +1,3 @@
-import { describe, expect, onTestFinished, test } from 'vitest';
-import { createModelScript, createSandbox, startProcess } from '../../devtools/testing/session-harness.js';
 import {
   createTattlerPendingInbox,
   drainPendingInboxToBatch,
@@ -7,13 +5,15 @@ import {
   TATTLER_PENDING_BATCH_ENTRY_TYPE,
   type TattlerPendingBatchDetails,
   type TattlerPendingChorusMessage,
-} from './tattler-inbox';
+} from 'pi-tattler/tattler-inbox';
 import {
   registerTattlerPendingBatchRenderer,
   renderPendingBatchEntry,
   renderPendingBatchMessage,
-} from './tattler-inbox-renderer';
-import { buildMessage, roomId, type TattlerMessageId } from './tattler-protocol';
+} from 'pi-tattler/tattler-inbox-renderer';
+import { buildMessage, roomId, type TattlerMessageId } from 'pi-tattler/tattler-protocol';
+import { describe, expect, onTestFinished, test } from 'vitest';
+import { createModelScript, createSandbox, startProcess } from '../../devtools/testing/session-harness.js';
 
 const plainTheme = {
   fg: (_color: string, text: string) => text,

@@ -3,6 +3,7 @@ import { chmodSync, existsSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { contentText, getCurrentSystemMessage } from '@earendil-works/pi-ai';
 import { createToolSearchExtension, type ExtensionFactory } from '@earendil-works/pi-coding-agent';
+import { isSystemNotificationType } from 'pi-system-notifications';
 import { Type } from 'typebox';
 import { expect, it, vi } from 'vitest';
 import {
@@ -15,7 +16,6 @@ import { createTestTattlerTransport } from '../../devtools/testing/tattler-trans
 import { createTestHost } from '../../devtools/testing/test-host.js';
 import { testSandbox, testSession } from '../../devtools/testing/test-session.js';
 import { createSandpiperExtensionFactories } from '../../packages/cli/sandpiper_resources.js';
-import { SANDPIPER_SYSTEM_NOTIFICATION_CUSTOM_TYPE } from '../../packages/core/src/system-notification.js';
 import { isRecord } from '../../packages/core/src/utils.js';
 import { OnePasswordStartup } from '../onepassword/startup.js';
 import { createReporter } from '../system/reporter.js';
@@ -192,7 +192,7 @@ function preamble(request: RecordedRequest): string {
 function requestNotices(proc: HarnessProcess, request: RecordedRequest): (string | null)[] {
   const byContent = new Map<string, string | null>();
   for (const entry of proc.entries()) {
-    if (entry.type !== 'custom_message' || entry.customType !== SANDPIPER_SYSTEM_NOTIFICATION_CUSTOM_TYPE) continue;
+    if (entry.type !== 'custom_message' || !isSystemNotificationType(entry.customType)) continue;
     const { details } = entry;
     if (!isRecord(details) || details.sourceId !== 'github-identity' || !isRecord(details.data)) continue;
     const credential = details.data.credential;
@@ -305,6 +305,34 @@ it('keeps both credential sections when an earlier session_start hook starts a t
   expect(first.systemPrompt).toContain('<onepassword_environment>');
   expect(preamble(next)).toBe(preamble(first));
   expect(proc.ui.filter((event) => event.kind === 'notify')).toEqual([]);
+});
+
+it('corrects a legacy expiry notice once when the saved identity becomes available again', async () => {
+  const f = await fixture();
+  const first = await f.start({ flag: f.identityPath, session: 'new-file' });
+  await f.prompt(first.proc, 'Initial reply');
+  first.proc.session.sessionManager.appendCustomMessageEntry(
+    'sandpiper:system-notification',
+    '<sandpiper_system_notification source_type="harness" source_id="github-identity">Expired</sandpiper_system_notification>',
+    false,
+    { sourceType: 'harness', sourceId: 'github-identity', data: { credential: { version: 1, botName: null } } },
+  );
+  const file = savedFile(first.proc);
+  await first.proc.dispose();
+
+  const resumed = await f.start({ session: { open: file } });
+  await f.prompt(resumed.proc, 'After resume');
+  await f.prompt(resumed.proc, 'Next turn');
+  const corrections = resumed.proc
+    .entries()
+    .filter(
+      (entry) =>
+        entry.type === 'custom_message' &&
+        typeof entry.content === 'string' &&
+        entry.content.startsWith('<system_notification ') &&
+        entry.content.includes('source_id="github-identity"'),
+    );
+  expect(corrections).toHaveLength(1);
 });
 
 it('switches to the saved GitHub identity on another branch without changing the preamble', async () => {

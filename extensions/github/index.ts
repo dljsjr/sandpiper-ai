@@ -1,12 +1,12 @@
 import { resolve } from 'node:path';
 import type { ExtensionAPI, ExtensionContext, ExtensionFactory } from '@earendil-works/pi-coding-agent';
-import type { Host } from '../../packages/core/src/host.js';
-import { emitSecretMask, type SecretEventBus } from '../../packages/core/src/secret-channel.js';
 import {
-  SANDPIPER_SYSTEM_NOTIFICATION_CUSTOM_TYPE,
+  isSystemNotificationType,
   SystemNotificationSourceType,
   sendSystemNotification,
-} from '../../packages/core/src/system-notification.js';
+} from 'pi-system-notifications';
+import type { Host } from '../../packages/core/src/host.js';
+import { emitSecretMask, type SecretEventBus } from '../../packages/core/src/secret-channel.js';
 import { isRecord } from '../../packages/core/src/utils.js';
 import type { Reporter } from '../system/reporter.js';
 import type { CredentialPromptSources } from '../system/startup-hooks.js';
@@ -53,7 +53,7 @@ function latestVisibleBotName(ctx: ExtensionContext): string | null | undefined 
   const { messages } = ctx.sessionManager.buildSessionProjection();
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i];
-    if (message?.role !== 'custom' || message.customType !== SANDPIPER_SYSTEM_NOTIFICATION_CUSTOM_TYPE) continue;
+    if (message?.role !== 'custom' || !isSystemNotificationType(message.customType)) continue;
     const { details } = message;
     if (
       !isRecord(details) ||

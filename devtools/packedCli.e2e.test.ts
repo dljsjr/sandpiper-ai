@@ -43,6 +43,13 @@ it('installs offline and runs both shipped commands from a read-only installatio
   const marker = 'line 1: exec() is not awaited';
   const box = createIsolatedEnvironment({
     [MOCK_SCRIPT_ENV_VAR]: encodeMockScript([
+      {
+        type: 'toolCall',
+        toolName: 'bash',
+        arguments: {
+          command: `printf '%s' '${JSON.stringify(Array.from({ length: 40 }, (_, id) => ({ id, status: 'ready' })))}'`,
+        },
+      },
       { type: 'toolCall', toolName: 'tool_search', arguments: { query: 'start_monitor' } },
       {
         type: 'toolCall',
@@ -154,6 +161,12 @@ export default (pi) => pi.on('session_start', () => {
     const modelRequests = readFileSync(recordPath, 'utf8').trimEnd().split('\n');
     const finalRequest = JSON.parse(modelRequests.at(-1) ?? '{}') as { messages?: readonly ToolResultMessage[] };
     expect(
+      finalRequest.messages?.find(({ role, toolName }) => role === 'toolResult' && toolName === 'bash'),
+    ).toMatchObject({
+      isError: false,
+      content: [{ type: 'text', text: expect.stringMatching(/^\[TOON\]\n/) }],
+    });
+    expect(
       finalRequest.messages?.find(({ role, toolName }) => role === 'toolResult' && toolName === 'start_monitor'),
     ).toMatchObject({
       isError: false,
@@ -175,6 +188,19 @@ export default (pi) => pi.on('session_start', () => {
       );
     }
     expect(diagnostic.prompt).not.toContain(repoRoot);
+    expect(diagnostic.prompt.match(/<system_notification_protocol>/g)).toHaveLength(1);
+    for (const tool of [
+      'skill',
+      'done',
+      'start_background_process',
+      'start_monitor',
+      'web_fetch',
+      'web_search',
+      'list_peers',
+      'tattler_receive',
+    ]) {
+      expect(diagnostic.prompt.split('\n').filter((line) => line.trimStart().startsWith(`- ${tool}:`))).toHaveLength(1);
+    }
   }
   expect(readdirSync(consumer, { recursive: true }).sort()).toEqual(installedPaths);
 }, 150_000);

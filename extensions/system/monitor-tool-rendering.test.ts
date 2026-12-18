@@ -1,10 +1,10 @@
 import { initTheme, type Theme, type ToolDefinition } from '@earendil-works/pi-coding-agent';
 import { stripTerminalSequences } from '@earendil-works/pi-tui';
+import { createMonitorExtension } from 'pi-background';
 import { expect, it } from 'vitest';
 import { createModelScript } from '../../devtools/testing/session-harness.js';
 import { createTestHost } from '../../devtools/testing/test-host.js';
 import { testSandbox, testSession } from '../../devtools/testing/test-session.js';
-import { createMonitorExtension } from './extension-factories.js';
 
 const args = { id: 'probe', after: '1m', expires_after: '2m' };
 const theme = {

@@ -22,26 +22,23 @@
         "@codemirror/view": "6.43.8",
         "@lezer/common": "1.5.2",
         "@lezer/highlight": "1.2.3",
-        "@mozilla/readability": "0.6.0",
-        "@toon-format/toon": "4.1.1",
         "@types/bun": "1.4.4",
-        "@types/jsdom": "30.0.0",
         "@types/node": "26.5.0",
-        "@types/turndown": "5.0.6",
         "@xterm/headless": "6.0.0",
-        "acorn": "8.18.0",
         "diff": "9.0.0",
         "happy-dom": "20.11.2",
         "knip": "6.35.1",
-        "mdast-util-from-markdown": "2.1.0",
-        "mdast-util-to-string": "4.0.0",
+        "pi-autotoon": "git+https://git.dougstephen.dev/git/sandpiper/pi-autotoon#49c429e899bd91856bce47daa84fcf945e764dd4",
+        "pi-background": "git+https://git.dougstephen.dev/git/sandpiper/pi-background#95eca1fbcdf2504240f8e81b4f97623f21f2669f",
+        "pi-session": "git+https://git.dougstephen.dev/git/sandpiper/pi-session#822f1f250250b52981765cac79363a114afd7fb4",
+        "pi-system-notifications": "git+https://git.dougstephen.dev/git/sandpiper/pi-system-notifications#63249835ec3165754949aa67928660cfbd83db29",
+        "pi-tattler": "git+https://git.dougstephen.dev/git/sandpiper/pi-tattler#278e790a359c301cca0e5eb1bbe796d588797658",
+        "pi-web": "git+https://git.dougstephen.dev/git/sandpiper/pi-web#73d84c6f9bf63974853b007bba85626e62d49063",
         "prettier": "3.10.0",
         "sanitize-filename": "1.6.4",
         "signal-exit": "4.1.0",
-        "turndown": "7.2.4",
         "typebox": "1.3.27",
         "typescript": "7.0.2",
-        "uuid": "14.0.2",
         "vitest": "5.0.0",
       },
     },
@@ -671,6 +668,18 @@
     "partial-json": ["partial-json@0.1.7", "", {}, "sha512-Njv/59hHaokb/hRUjce3Hdv12wd60MtM9Z5Olmn+nehe0QDAsRtRbJPvJ0Z91TusF0SuZRIvnM+S4l6EIP8leA=="],
 
     "path-key": ["path-key@3.1.1", "", {}, "sha512-ojmeN0qd+y0jszEtoY48r0Peq5dwMEkIlCOu6Q5f41lfkswXuKtYrhgoTpLnyIcHm24Uhqx+5Tqm2InSwLhE6Q=="],
+
+    "pi-autotoon": ["pi-autotoon@git+https://git.dougstephen.dev/git/sandpiper/pi-autotoon#49c429e899bd91856bce47daa84fcf945e764dd4", { "dependencies": { "@toon-format/toon": "4.1.1" }, "peerDependencies": { "@earendil-works/pi-coding-agent": "*", "typebox": "*" } }, "49c429e899bd91856bce47daa84fcf945e764dd4"],
+
+    "pi-background": ["pi-background@git+https://git.dougstephen.dev/git/sandpiper/pi-background#95eca1fbcdf2504240f8e81b4f97623f21f2669f", { "dependencies": { "acorn": "8.18.0", "pi-system-notifications": "git+https://git.dougstephen.dev/git/sandpiper/pi-system-notifications#63249835ec3165754949aa67928660cfbd83db29", "quickjs-wasi": "3.6.2", "signal-exit": "4.1.0" }, "peerDependencies": { "@earendil-works/pi-ai": "*", "@earendil-works/pi-coding-agent": "*", "@earendil-works/pi-tui": "*", "typebox": "*" } }, "95eca1fbcdf2504240f8e81b4f97623f21f2669f"],
+
+    "pi-session": ["pi-session@git+https://git.dougstephen.dev/git/sandpiper/pi-session#822f1f250250b52981765cac79363a114afd7fb4", { "dependencies": { "pi-system-notifications": "git+https://git.dougstephen.dev/git/sandpiper/pi-system-notifications#63249835ec3165754949aa67928660cfbd83db29" }, "peerDependencies": { "@earendil-works/pi-ai": "*", "@earendil-works/pi-coding-agent": "*", "@earendil-works/pi-tui": "*", "typebox": "*" } }, "822f1f250250b52981765cac79363a114afd7fb4"],
+
+    "pi-system-notifications": ["pi-system-notifications@git+https://git.dougstephen.dev/git/sandpiper/pi-system-notifications#63249835ec3165754949aa67928660cfbd83db29", {}, "63249835ec3165754949aa67928660cfbd83db29"],
+
+    "pi-tattler": ["pi-tattler@git+https://git.dougstephen.dev/git/sandpiper/pi-tattler#278e790a359c301cca0e5eb1bbe796d588797658", { "dependencies": { "pi-system-notifications": "git+https://git.dougstephen.dev/git/sandpiper/pi-system-notifications#63249835ec3165754949aa67928660cfbd83db29", "sanitize-filename": "1.6.4", "uuid": "14.0.2" }, "peerDependencies": { "@earendil-works/pi-ai": "*", "@earendil-works/pi-coding-agent": "*", "@earendil-works/pi-tui": "*", "typebox": "*" } }, "278e790a359c301cca0e5eb1bbe796d588797658"],
+
+    "pi-web": ["pi-web@git+https://git.dougstephen.dev/git/sandpiper/pi-web#73d84c6f9bf63974853b007bba85626e62d49063", { "dependencies": { "@earendil-works/pi-mcp": "1.10.0", "@mozilla/readability": "0.6.0", "@types/jsdom": "30.0.0", "@types/turndown": "5.0.6", "jsdom": "30.0.1", "mdast-util-from-markdown": "2.1.0", "mdast-util-to-string": "4.0.0", "turndown": "7.2.4" }, "peerDependencies": { "@earendil-works/pi-ai": "*", "@earendil-works/pi-coding-agent": "*", "@earendil-works/pi-tui": "*", "typebox": "*" } }, "73d84c6f9bf63974853b007bba85626e62d49063"],
 
     "picocolors": ["picocolors@1.1.1", "", {}, "sha512-xceH2snhtb5M9liqDsmEw56le376mTZkEX/jEb/RxNFyegNul7eNslCXP9FDj/Lcu0X8KEyMceP2ntpaHrDEVA=="],
 

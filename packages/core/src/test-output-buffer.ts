@@ -1,4 +1,8 @@
-import type { CreateProcessOutputBuffer, ProcessOutputBuffer, ProcessOutputStream } from './process-manager.js';
+import type {
+  CreateProcessOutputBuffer,
+  ProcessOutputBuffer,
+  ProcessOutputStream,
+} from 'pi-background/src/process-manager';
 
 /** Keeps all output in memory and records its lifecycle calls, for ProcessManager tests. */
 export class RecordingOutputBuffer implements ProcessOutputBuffer {

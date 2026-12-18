@@ -1,9 +1,9 @@
 import { createEventBus, type ExtensionAPI, type ExtensionCommandContext } from '@earendil-works/pi-coding-agent';
+import { TATTLER_PENDING_BATCH_CUSTOM_TYPE, TATTLER_PENDING_BATCH_ENTRY_TYPE } from 'pi-tattler/tattler-inbox';
+import { onTattlerPendingMessageQueueRequest, requestChorusRoomPost } from 'pi-tattler/tattler-pi-events';
+import { roomId, type TattlerMessageId } from 'pi-tattler/tattler-protocol';
 import { describe, expect, test, vi } from 'vitest';
 import chorusExtension, { sendChorusMessageToChatOrQueue } from './chorus';
-import { TATTLER_PENDING_BATCH_CUSTOM_TYPE, TATTLER_PENDING_BATCH_ENTRY_TYPE } from './tattler/tattler-inbox';
-import { onTattlerPendingMessageQueueRequest, requestChorusRoomPost } from './tattler/tattler-pi-events';
-import { roomId, type TattlerMessageId } from './tattler/tattler-protocol';
 
 type RegisteredCommand = {
   readonly description?: string;

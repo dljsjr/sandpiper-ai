@@ -70,15 +70,21 @@ describe('root Sandpiper product', () => {
     for (const retired of ['mcporter', 'sandpiper-ai-core', 'syncpack']) {
       expect(product.devDependencies).not.toHaveProperty(retired);
     }
+    for (const name of [
+      'pi-autotoon',
+      'pi-background',
+      'pi-session',
+      'pi-system-notifications',
+      'pi-tattler',
+      'pi-web',
+    ]) {
+      const [source, revision] = (product.devDependencies[name] ?? '').split('#');
+      expect(source).toBe(`git+https://git.dougstephen.dev/git/sandpiper/${name}`);
+      expect(revision).toMatch(/^[0-9a-f]{40}$/);
+    }
     expect(product.devDependencies).toMatchObject({
-      '@mozilla/readability': '0.6.0',
-      '@toon-format/toon': '4.1.1',
-      '@types/jsdom': '30.0.0',
-      '@types/turndown': '5.0.6',
       diff: '9.0.0',
       'sanitize-filename': '1.6.4',
-      turndown: '7.2.4',
-      uuid: '14.0.2',
     });
     expect(product.scripts).not.toHaveProperty('check:deps');
     expect(product.scripts.check).toBe(
@@ -97,8 +103,8 @@ describe('root Sandpiper product', () => {
     writeFileSync(join(root, 'dist/resources/retired.txt'), 'retired payload');
     writeFileSync(join(root, 'packages/cli/sandpiper_standalone.ts'), 'export const cli = true;\n');
     writeFileSync(join(root, 'packages/cli/sandpiper_system_prompt.ts'), 'export const prompt = true;\n');
-    mkdirSync(join(root, 'packages/core/src'), { recursive: true });
-    writeFileSync(join(root, 'packages/core/src/monitor-worker.ts'), 'export const worker = true;\n');
+    mkdirSync(join(root, 'node_modules/pi-background/src'), { recursive: true });
+    writeFileSync(join(root, 'node_modules/pi-background/src/monitor-worker.js'), 'export const worker = true;\n');
     execFileSync(bun, ['exec', manifest().scripts.build], { cwd: root, env, stdio: 'pipe' });
     expect(existsSync(join(root, 'dist/monitor-worker.js'))).toBe(true);
     expect(existsSync(join(root, 'dist/obsolete.js'))).toBe(false);
@@ -130,7 +136,7 @@ describe('root Sandpiper product', () => {
 
   it.each([
     ['packages/core', 'src/utils.ts'],
-    ['extensions/autotoon', 'core.ts'],
+    ['extensions/system', 'extension-factories.ts'],
   ])('%s keeps source modules without a package barrel or emitted build', (directory, source) => {
     expect(existsSync(join(repoRoot, directory, source))).toBe(true);
     expect(existsSync(join(repoRoot, directory, 'src/index.ts'))).toBe(false);

@@ -1,8 +1,7 @@
 import type { InlineExtension } from '@earendil-works/pi-coding-agent';
+import type { TattlerRuntimeDirWarning, TattlerTransport } from 'pi-tattler';
 import type { OnePasswordStartup } from '../../extensions/onepassword/startup.js';
 import { createReporter, type Reporter } from '../../extensions/system/reporter.js';
-import type { TattlerTransport } from '../../extensions/tattler/tattler-ipc.js';
-import type { TattlerRuntimeDirWarning } from '../../extensions/tattler/tattler-outcome.js';
 import type { Host } from '../core/src/host.js';
 import type { OutputPort } from './cli_output.js';
 import { type CliStartupFailure, reportStartupFailure, startupFailure } from './cli_startup_failure.js';

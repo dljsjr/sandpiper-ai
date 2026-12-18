@@ -1,14 +1,18 @@
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
+import {
+  type BackgroundProcessOutcome,
+  renderBackgroundProcessOutcome,
+} from 'pi-background/src/background-process-outcome';
+import { formatSkillLoadFailure, type SkillOutcome } from 'pi-session/skill-outcome';
+// The launcher creates the reporter before Pi reads its package environment. Import only the renderers here.
+import { renderTattlerOutcome, type TattlerOutcome } from 'pi-tattler/tattler-outcome';
+import { renderWebFetchOutcome, type WebFetchOutcome } from 'pi-web/web-fetch/web-fetch-outcome';
+import { renderWebSearchOutcome, type WebSearchOutcome } from 'pi-web/web-search/web-search-outcome';
 import { type GitHubOutcome, renderGitHubOutcome } from '../github/github-outcome.js';
 import { type OnePasswordOutcome, renderOnePasswordOutcome } from '../onepassword/onepassword-outcome.js';
-import { renderTattlerOutcome, type TattlerOutcome } from '../tattler/tattler-outcome.js';
-import { renderWebFetchOutcome, type WebFetchOutcome } from '../web-fetch/src/web-fetch-outcome.js';
-import { renderWebSearchOutcome, type WebSearchOutcome } from '../web-search/src/web-search-outcome.js';
-import { type BackgroundProcessOutcome, renderBackgroundProcessOutcome } from './background-process-outcome.js';
 import { type DeferredToolOutcome, renderDeferredToolOutcome } from './deferred-tool-outcome.js';
 import { type IdentityOutcome, renderIdentityOutcome } from './identity-outcome.js';
 import { type PromptOutcome, renderPromptOutcome } from './prompt-outcome.js';
-import { formatSkillLoadFailure, type SkillOutcome } from './skill-outcome.js';
 
 export type Outcome =
   | IdentityOutcome

@@ -1,9 +1,9 @@
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { createSkillLoadingOperations, registerSkillLoadingTool } from 'pi-session/skill-loading-tool';
 import { expect, it } from 'vitest';
 import { createModelScript } from '../../devtools/testing/session-harness.js';
 import { testSandbox, testSession } from '../../devtools/testing/test-session.js';
-import { createSkillLoadingOperations, registerSkillLoadingTool } from './skill-loading-tool.js';
 
 it('sends the filesystem skill to the model and records one activation for the successful call', async () => {
   const box = await testSandbox();

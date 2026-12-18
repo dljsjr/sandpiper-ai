@@ -4,13 +4,13 @@ import {
   type SocketProbeResult,
   type TattlerIpcRuntime,
   type TattlerTransport,
-} from '../../extensions/tattler/tattler-ipc.js';
+} from 'pi-tattler/tattler-ipc';
 import {
   parseSendReplyLine,
   serializeToJsonl,
   type TattlerAgentMessageV0,
   type TattlerIdentityV0,
-} from '../../extensions/tattler/tattler-protocol.js';
+} from 'pi-tattler/tattler-protocol';
 
 /** Keeps protocol dispatch in-process and uses ordinary sandbox files for endpoint watches. */
 export function createTestTattlerTransport() {

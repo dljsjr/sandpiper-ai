@@ -1,18 +1,18 @@
 import { fauxAssistantMessage } from '@earendil-works/pi-ai';
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
+import { createBackgroundProcessExtension } from 'pi-background';
+import { formatStreamOutput, registerBackgroundProcessTools } from 'pi-background/src/background-process-tools';
+import { ProcessManager, type ProcessOutput } from 'pi-background/src/process-manager';
+import {
+  SYSTEM_NOTIFICATION_CUSTOM_TYPE,
+  type SystemNotification,
+  sendSystemNotification,
+} from 'pi-system-notifications';
 import { describe, expect, it, vi } from 'vitest';
 import { createModelScript, runPrint } from '../../devtools/testing/session-harness.js';
 import { createTestChild, createTestHost } from '../../devtools/testing/test-host.js';
 import { testSandbox, testSession } from '../../devtools/testing/test-session.js';
-import { ProcessManager, type ProcessOutput } from '../../packages/core/src/process-manager.js';
-import {
-  SANDPIPER_SYSTEM_NOTIFICATION_CUSTOM_TYPE,
-  type SandpiperSystemNotification,
-  sendSystemNotification,
-} from '../../packages/core/src/system-notification.js';
 import { recordingOutputBuffers } from '../../packages/core/src/test-output-buffer.js';
-import { formatStreamOutput, registerBackgroundProcessTools } from './background-process-tools.js';
-import { createBackgroundProcessExtension } from './neutral-capability-extension.js';
 
 const START = 'start_background_process';
 const CHECK = 'check_background_process';
@@ -80,7 +80,7 @@ it('wakes the agent on exit after closing the output buffers', async () => {
   expect(notices).toEqual(
     expect.arrayContaining([
       expect.objectContaining({
-        customType: SANDPIPER_SYSTEM_NOTIFICATION_CUSTOM_TYPE,
+        customType: SYSTEM_NOTIFICATION_CUSTOM_TYPE,
         details: expect.objectContaining({
           sourceId: 'background_process',
           data: { process: { id: request.id, exitCode: 0, exitSignal: null } },
@@ -133,9 +133,7 @@ it('reports a requested stop itself without a second exit notification', async (
   expect(
     proc
       .entries()
-      .some(
-        (entry) => entry.type === 'custom_message' && entry.customType === SANDPIPER_SYSTEM_NOTIFICATION_CUSTOM_TYPE,
-      ),
+      .some((entry) => entry.type === 'custom_message' && entry.customType === SYSTEM_NOTIFICATION_CUSTOM_TYPE),
   ).toBe(false);
 });
 
@@ -237,7 +235,7 @@ it('does not notify the print session when the child exits after disposal', asyn
   const buffers = recordingOutputBuffers();
   const processManager = new ProcessManager({ host: fake.host, createOutputBuffer: buffers.create });
   const model = createModelScript(start, { text: 'done' });
-  const notices: SandpiperSystemNotification[] = [];
+  const notices: SystemNotification[] = [];
   let sessionManager: ExtensionContext['sessionManager'] | undefined;
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   try {
@@ -284,9 +282,7 @@ it('does not notify the print session when the child exits after disposal', asyn
   expect(
     sessionManager
       ?.getEntries()
-      .filter(
-        (entry) => entry.type === 'custom_message' && entry.customType === SANDPIPER_SYSTEM_NOTIFICATION_CUSTOM_TYPE,
-      ),
+      .filter((entry) => entry.type === 'custom_message' && entry.customType === SYSTEM_NOTIFICATION_CUSTOM_TYPE),
   ).toEqual([]);
 });
 

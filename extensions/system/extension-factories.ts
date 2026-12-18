@@ -12,16 +12,6 @@ import {
   type StartupPromptDiagnosticCommand,
 } from './startup-hooks.js';
 
-export {
-  createBackgroundProcessExtension,
-  createClockExtension,
-  createContextManagementExtension,
-  createMonitorExtension,
-  createSessionSummaryExtension,
-  createSkillLoadingExtension,
-  createTurnControlExtension,
-} from './neutral-capability-extension.js';
-
 export interface SandpiperIdentityExtensionOptions {
   readonly host: Pick<Host, 'env' | 'platform' | 'now' | 'run' | 'setExitCode'>;
   readonly startupPrompt?: StartupPromptDependencies;

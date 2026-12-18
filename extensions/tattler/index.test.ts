@@ -1,26 +1,26 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { TattlerTransport } from 'pi-tattler';
+import { createTattlerExtension } from 'pi-tattler';
+import { createTattlerPendingAgentMessage } from 'pi-tattler/tattler-inbox';
+import {
+  type HasPiEventBus,
+  requestListPeers,
+  requestOwnIdentity,
+  requestTattlerPendingMessageQueue,
+} from 'pi-tattler/tattler-pi-events';
+import {
+  buildMessage,
+  MAX_MESSAGE_BYTES,
+  MAX_PROTOCOL_REQUEST_BYTES,
+  TATTLER_ID_ENTRY_KEY,
+} from 'pi-tattler/tattler-protocol';
 import { expect, it, vi } from 'vitest';
 import { createModelScript, type Sandbox } from '../../devtools/testing/session-harness.js';
 import { createTestTattlerTransport } from '../../devtools/testing/tattler-transport.js';
 import { createTestHost } from '../../devtools/testing/test-host.js';
 import { createTestReporter } from '../../devtools/testing/test-reporter.js';
 import { testSandbox, testSession } from '../../devtools/testing/test-session.js';
-import { createTattlerExtension } from './index.js';
-import { createTattlerPendingAgentMessage } from './tattler-inbox.js';
-import type { TattlerTransport } from './tattler-ipc.js';
-import {
-  type HasPiEventBus,
-  requestListPeers,
-  requestOwnIdentity,
-  requestTattlerPendingMessageQueue,
-} from './tattler-pi-events.js';
-import {
-  buildMessage,
-  MAX_MESSAGE_BYTES,
-  MAX_PROTOCOL_REQUEST_BYTES,
-  TATTLER_ID_ENTRY_KEY,
-} from './tattler-protocol.js';
 
 async function startTattler(options: {
   box: Sandbox;

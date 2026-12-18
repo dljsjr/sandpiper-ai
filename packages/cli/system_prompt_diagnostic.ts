@@ -27,9 +27,9 @@ import {
   SessionManager,
   SettingsManager,
 } from '@earendil-works/pi-coding-agent';
+import type { TattlerTransport } from 'pi-tattler';
 import type { OnePasswordStartup } from '../../extensions/onepassword/startup.js';
 import { createReporter } from '../../extensions/system/reporter.js';
-import type { TattlerTransport } from '../../extensions/tattler/tattler-ipc.js';
 import type { Host } from '../core/src/host.js';
 import { type EditableSpan, type RenderedText, verifyEditableSpans } from '../core/src/prompt-template.js';
 import type { SandpiperAppendSystemPromptPart, SystemPromptBlock } from '../core/src/system-prompt.js';

@@ -1,14 +1,14 @@
 import { fauxAssistantMessage, fauxToolCall } from '@earendil-works/pi-ai';
-import { describe, expect, onTestFinished, test, vi } from 'vitest';
-import { createModelScript, createSandbox, startProcess } from '../../devtools/testing/session-harness.js';
-import { createTattlerPendingInbox, TATTLER_PENDING_BATCH_CUSTOM_TYPE } from './tattler-inbox';
-import { registerTattlerPendingInboxHooks } from './tattler-inbox-hooks';
-import { buildMessage, type TattlerAgentMessageV0 } from './tattler-protocol';
+import { createTattlerPendingInbox, TATTLER_PENDING_BATCH_CUSTOM_TYPE } from 'pi-tattler/tattler-inbox';
+import { registerTattlerPendingInboxHooks } from 'pi-tattler/tattler-inbox-hooks';
+import { buildMessage, type TattlerAgentMessageV0 } from 'pi-tattler/tattler-protocol';
 import {
   createTattlerReceiveDelivery,
   registerTattlerReceiveTool,
   type TattlerReceiveBatchSender,
-} from './tattler-receive';
+} from 'pi-tattler/tattler-receive';
+import { describe, expect, onTestFinished, test, vi } from 'vitest';
+import { createModelScript, createSandbox, startProcess } from '../../devtools/testing/session-harness.js';
 
 const urgent: TattlerAgentMessageV0 = buildMessage('tattler.agent-message.v0', {
   from: 'Piper',

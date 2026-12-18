@@ -1,10 +1,9 @@
 import { createBashToolDefinition } from '@earendil-works/pi-coding-agent';
+import autotoon, { TOON_HEADER } from 'pi-autotoon';
 import { Type } from 'typebox';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { createModelScript, createSandbox, startProcess } from '../../devtools/testing/session-harness.js';
 import { testSandbox, testSession } from '../../devtools/testing/test-session.js';
-import autotoon, { convertToolResult } from './autotoon.js';
-import { TOON_HEADER } from './core.js';
 
 const records = Array.from({ length: 50 }, () => ({ id: 1, name: 'café', value: 42 }));
 const json = JSON.stringify(records);
@@ -14,40 +13,7 @@ const image = {
   data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jXwAAAABJRU5ErkJggg==',
 } as const;
 
-const result = {
-  toolName: 'probe',
-  content: [{ type: 'text' as const, text: json }],
-  isError: false,
-};
-
 describe('AutoTOON tool results', () => {
-  it('preserves the exact read result even for convertible JSON', () => {
-    const raw = `${JSON.stringify(records, null, 2).replaceAll('\n', '\r\n')}\r\n`;
-    const event = {
-      ...result,
-      toolName: 'read',
-      content: [{ type: 'text' as const, text: raw }, image],
-      details: { truncation: { truncated: false } },
-      structuredContent: { source: 'fixture.json' },
-    };
-    const original = structuredClone(event);
-
-    expect(convertToolResult(event)).toBeUndefined();
-    expect(event).toEqual(original);
-  });
-
-  it('does not modify even a large JSON error result', () => {
-    expect(convertToolResult({ ...result, isError: true })).toBeUndefined();
-  });
-
-  it('does not replace the result when every JSON block is below the size threshold', () => {
-    expect(convertToolResult({ ...result, content: [{ type: 'text', text: '{"key":"value"}' }] })).toBeUndefined();
-  });
-
-  it('leaves nested tool results unchanged', () => {
-    expect(convertToolResult({ ...result, parentToolCallId: 'tc-parent' })).toBeUndefined();
-  });
-
   it('preserves exact text and structured content through the built-in read tool', async () => {
     const box = await testSandbox();
     const source = `${JSON.stringify(records, null, 2)}\n`;

@@ -1,37 +1,44 @@
-import type { ExtensionFactory, InlineExtension } from '@earendil-works/pi-coding-agent';
-import autotoonExtension from '../../extensions/autotoon/autotoon.js';
+import { join } from 'node:path';
+import { CONFIG_DIR_NAME, type ExtensionFactory, type InlineExtension } from '@earendil-works/pi-coding-agent';
+import { createAutotoonExtension } from 'pi-autotoon';
+import { createBackgroundProcessExtension, createMonitorExtension } from 'pi-background';
+import {
+  createClockExtension,
+  createContextManagementExtension,
+  createSessionSummaryExtension,
+  createSkillLoadingExtension,
+  createTurnControlExtension,
+  type SkillLoadingToolOperations,
+} from 'pi-session';
+import { createTattlerExtension, type TattlerTransport } from 'pi-tattler';
+import {
+  createFetchPipeline,
+  createLightpandaExtension,
+  createObscuraExtension,
+  createSearchAdapterSelector,
+  createWebFetchExtension,
+  createWebSearchExtension,
+  type WebFetchExtensionDependencies,
+  type WebSearchExtensionDependencies,
+} from 'pi-web';
 import { createGitHubExtension } from '../../extensions/github/index.js';
 import { createGitHubVersionControl } from '../../extensions/github/vcs.js';
 import { createOnePasswordExtension } from '../../extensions/onepassword/index.js';
 import type { OnePasswordStartup } from '../../extensions/onepassword/startup.js';
 import {
-  createBackgroundProcessExtension,
-  createClockExtension,
-  createContextManagementExtension,
-  createMonitorExtension,
   createSandpiperIdentityExtension,
-  createSessionSummaryExtension,
-  createSkillLoadingExtension,
-  createTurnControlExtension,
   type SandpiperIdentityExtensionOptions,
 } from '../../extensions/system/extension-factories.js';
 import type { Reporter } from '../../extensions/system/reporter.js';
-import type { SkillLoadingToolOperations } from '../../extensions/system/skill-loading-tool.js';
 import { type CredentialPromptSources, createIdentityProcessState } from '../../extensions/system/startup-hooks.js';
-import { createTattlerExtension } from '../../extensions/tattler/index.js';
-import type { TattlerTransport } from '../../extensions/tattler/tattler-ipc.js';
-import webFetchExtension, { type WebFetchExtensionDependencies } from '../../extensions/web-fetch/src/index.js';
-import { createFetchPipeline } from '../../extensions/web-fetch/src/pipeline.js';
-import {
-  createLightpandaExtension,
-  createObscuraExtension,
-} from '../../extensions/web-fetch/src/renderer-extensions.js';
-import { createSearchAdapterSelector } from '../../extensions/web-search/src/adapter-selection.js';
-import webSearchExtension, { type WebSearchExtensionDependencies } from '../../extensions/web-search/src/index.js';
 import type { Host } from '../core/src/host.js';
 
 function inlineExtension(name: string, factory: ExtensionFactory): InlineExtension {
   return { name, factory };
+}
+
+export function webSearchProjectSettingsPath(cwd: string): string {
+  return join(cwd, CONFIG_DIR_NAME, 'settings.json');
 }
 
 export interface NeutralCapabilityExtensionOptions {
@@ -45,7 +52,7 @@ export interface NeutralCapabilityExtensionOptions {
   readonly skillLoading?: SkillLoadingToolOperations;
   readonly tattlerTransport: TattlerTransport;
   readonly webFetch?: Omit<WebFetchExtensionDependencies, 'host'>;
-  readonly webSearch?: Omit<WebSearchExtensionDependencies, 'host' | 'agentDir'>;
+  readonly webSearch?: Omit<WebSearchExtensionDependencies, 'host' | 'agentDir' | 'projectSettingsPath'>;
 }
 
 export function createNeutralCapabilityExtensionFactories(
@@ -60,18 +67,29 @@ export function createNeutralCapabilityExtensionFactories(
     inlineExtension('skill-loading', createSkillLoadingExtension(agentDir, options.skillLoading)),
     inlineExtension('session-summaries', createSessionSummaryExtension()),
     inlineExtension('turn-control', createTurnControlExtension()),
-    inlineExtension('context-management', createContextManagementExtension()),
+    inlineExtension('context-management', createContextManagementExtension({ registerPromptGuidance: false })),
     inlineExtension(
       'clock',
-      createClockExtension(() => host.now(), Intl.DateTimeFormat().resolvedOptions().timeZone),
+      createClockExtension(() => host.now(), Intl.DateTimeFormat().resolvedOptions().timeZone, {
+        registerPromptGuidance: false,
+      }),
     ),
     inlineExtension('background-process', createBackgroundProcessExtension({ host })),
     inlineExtension('monitor', createMonitorExtension(host)),
-    inlineExtension('web-fetch', (pi) => webFetchExtension(pi, { ...webFetch, host, fetchAndExtract })),
+    inlineExtension('web-fetch', createWebFetchExtension({ ...webFetch, host, fetchAndExtract })),
     inlineExtension('web-fetch-lightpanda', createLightpandaExtension(host.env)),
     inlineExtension('web-fetch-obscura', createObscuraExtension(host.env)),
-    inlineExtension('web-search', (pi) => webSearchExtension(pi, { ...webSearch, host, agentDir, selectAdapter })),
-    inlineExtension('autotoon', autotoonExtension),
+    inlineExtension(
+      'web-search',
+      createWebSearchExtension({
+        ...webSearch,
+        host,
+        agentDir,
+        selectAdapter,
+        projectSettingsPath: webSearchProjectSettingsPath,
+      }),
+    ),
+    inlineExtension('autotoon', createAutotoonExtension()),
   ];
   if (tattlerRuntimeDir !== undefined) {
     factories.push(

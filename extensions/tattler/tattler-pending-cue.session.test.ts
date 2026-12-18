@@ -1,6 +1,10 @@
 import { readdir } from 'node:fs/promises';
 import { contentText } from '@earendil-works/pi-ai';
 import type { ExtensionAPI, ExtensionFactory } from '@earendil-works/pi-coding-agent';
+import type { TattlerTransport } from 'pi-tattler';
+import { createTattlerExtension } from 'pi-tattler';
+import { requestOwnIdentity } from 'pi-tattler/tattler-pi-events';
+import { buildMessage } from 'pi-tattler/tattler-protocol';
 import { Type } from 'typebox';
 import { expect, it, onTestFinished } from 'vitest';
 import {
@@ -12,10 +16,6 @@ import {
 } from '../../devtools/testing/session-harness.js';
 import { createTestTattlerTransport } from '../../devtools/testing/tattler-transport.js';
 import { createTestHost } from '../../devtools/testing/test-host.js';
-import { createTattlerExtension } from './index';
-import type { TattlerTransport } from './tattler-ipc';
-import { requestOwnIdentity } from './tattler-pi-events';
-import { buildMessage } from './tattler-protocol';
 
 const CUE_SOURCE = 'source_id="tattler-pending-inbox"';
 const PEER_MESSAGE = 'hello from a peer';

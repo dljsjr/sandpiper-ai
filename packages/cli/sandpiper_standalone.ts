@@ -2,9 +2,9 @@
 
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { nodeTattlerTransport } from 'pi-tattler/tattler-ipc';
+import { resolveTattlerRuntimeDir } from 'pi-tattler/tattler-runtime-dir';
 import { createOnePasswordStartup } from '../../extensions/onepassword/startup.js';
-import { nodeTattlerTransport } from '../../extensions/tattler/tattler-ipc.js';
-import { resolveTattlerRuntimeDir } from '../../extensions/tattler/tattler-runtime-dir.js';
 import { createNodeHost } from '../core/src/node-host.js';
 import { createOutputPort } from './cli_output.js';
 import { loadPiCli } from './deferred_pi_import.js';

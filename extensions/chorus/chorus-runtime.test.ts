@@ -1,11 +1,11 @@
-import { describe, expect, test } from 'vitest';
 import {
   buildMessage,
   createChorusRoomPost,
   roomId,
   type TattlerIdentityV0,
   type TattlerSendableFrame,
-} from '../tattler/tattler-protocol';
+} from 'pi-tattler/tattler-protocol';
+import { describe, expect, test } from 'vitest';
 import {
   createChorusRoomBroker,
   createChorusRoomDeliveryFrame,

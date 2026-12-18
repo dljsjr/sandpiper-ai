@@ -1,4 +1,7 @@
 import { createToolSearchExtension, type ExtensionFactory } from '@earendil-works/pi-coding-agent';
+import webFetchExtension from 'pi-web/web-fetch/index';
+import { type RenderRequest, WEB_FETCH_RENDERER_CHANNEL } from 'pi-web/web-fetch/render';
+import { createRendererExtension } from 'pi-web/web-fetch/renderer-extensions';
 import { Type } from 'typebox';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
@@ -16,9 +19,6 @@ import {
   type BuildSystemPromptOptions,
   buildSystemPromptSections,
 } from '../../node_modules/@earendil-works/pi-coding-agent/dist/core/system-prompt.js';
-import webFetchExtension from '../web-fetch/src/index.js';
-import { type RenderRequest, WEB_FETCH_RENDERER_CHANNEL } from '../web-fetch/src/render.js';
-import { createRendererExtension } from '../web-fetch/src/renderer-extensions.js';
 import { registerDeferredToolHooks } from './deferred-tools.js';
 import { registerStartupPromptHooks } from './startup-hooks.js';
 

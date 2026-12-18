@@ -20,9 +20,9 @@ import {
   TATTLER_PENDING_BATCH_ENTRY_TYPE,
   type TattlerPendingBatchDetails,
   type TattlerPendingChorusMessage,
-} from '../tattler/tattler-inbox';
-import { requestChorusRoomPost } from '../tattler/tattler-pi-events';
-import type { ChorusRoomId, TattlerIdentityV0 } from '../tattler/tattler-protocol';
+} from 'pi-tattler/tattler-inbox';
+import { requestChorusRoomPost } from 'pi-tattler/tattler-pi-events';
+import type { ChorusRoomId, TattlerIdentityV0 } from 'pi-tattler/tattler-protocol';
 import type { ChorusIncomingMessageDetails, ChorusRoomBroker, ChorusTranscriptEntry } from './chorus-runtime';
 
 // Data retention bound: how many recent entries the transcript keeps as render candidates.

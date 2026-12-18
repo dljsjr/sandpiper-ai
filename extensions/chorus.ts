@@ -4,6 +4,24 @@ import type * as net from 'node:net';
 import { dirname, join, normalize } from 'node:path';
 import type { ExtensionAPI, ExtensionCommandContext } from '@earendil-works/pi-coding-agent';
 import type { Component } from '@earendil-works/pi-tui';
+import { createServerWithNotificationSender, isSocketAlive, sendPayloadFrame } from 'pi-tattler/tattler-ipc';
+import {
+  onChorusRoomDelivery,
+  onChorusRoomPostReceived,
+  onChorusRoomPostRequest,
+  requestListPeers,
+  requestOwnIdentity,
+  requestTattlerPendingMessageQueue,
+} from 'pi-tattler/tattler-pi-events';
+import {
+  type ChorusReplyRouteV0,
+  type ChorusRoomDeliveryV0,
+  type ChorusRoomId,
+  type ChorusRoomPostV0,
+  roomId,
+  type TattlerIdentityV0,
+  type TattlerMessageId,
+} from 'pi-tattler/tattler-protocol';
 import sanitize from 'sanitize-filename';
 import { Type } from 'typebox';
 import {
@@ -22,24 +40,6 @@ import {
   sendChorusMessageToChat,
   setChorusRoomUi,
 } from './chorus/chorus-ui';
-import { createServerWithNotificationSender, isSocketAlive, sendPayloadFrame } from './tattler/tattler-ipc';
-import {
-  onChorusRoomDelivery,
-  onChorusRoomPostReceived,
-  onChorusRoomPostRequest,
-  requestListPeers,
-  requestOwnIdentity,
-  requestTattlerPendingMessageQueue,
-} from './tattler/tattler-pi-events';
-import {
-  type ChorusReplyRouteV0,
-  type ChorusRoomDeliveryV0,
-  type ChorusRoomId,
-  type ChorusRoomPostV0,
-  roomId,
-  type TattlerIdentityV0,
-  type TattlerMessageId,
-} from './tattler/tattler-protocol';
 
 interface BrokerEndpoint {
   readonly route: ChorusReplyRouteV0;

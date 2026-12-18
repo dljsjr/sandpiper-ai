@@ -1,8 +1,8 @@
+import { createTattlerPendingInbox, TATTLER_PENDING_BATCH_CUSTOM_TYPE } from 'pi-tattler/tattler-inbox';
+import { registerTattlerPendingInboxHooks } from 'pi-tattler/tattler-inbox-hooks';
+import { buildMessage } from 'pi-tattler/tattler-protocol';
 import { describe, expect, onTestFinished, test, vi } from 'vitest';
 import { createModelScript, createSandbox, startProcess } from '../../devtools/testing/session-harness.js';
-import { createTattlerPendingInbox, TATTLER_PENDING_BATCH_CUSTOM_TYPE } from './tattler-inbox';
-import { registerTattlerPendingInboxHooks } from './tattler-inbox-hooks';
-import { buildMessage } from './tattler-protocol';
 
 const emptyInbox = { pending: 0, reserved: 0, handedToTurn: 0, total: 0 };
 const handedOff = { ...emptyInbox, handedToTurn: 1, total: 1 };

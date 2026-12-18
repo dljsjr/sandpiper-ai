@@ -1,9 +1,10 @@
+import init from 'pi-web/web-search/index.js';
+import type { executeWebSearchTool } from 'pi-web/web-search/tool-operation';
 import { expect, it, vi } from 'vitest';
 import { createModelScript } from '../../../devtools/testing/session-harness.js';
 import { createTestHost } from '../../../devtools/testing/test-host.js';
 import { testSandbox, testSession } from '../../../devtools/testing/test-session.js';
-import init from './index.js';
-import type { executeWebSearchTool } from './tool-operation.js';
+import { webSearchProjectSettingsPath } from '../../../packages/cli/sandpiper_resources.js';
 
 const tool = 'web_search';
 const search = [{ toolCall: tool, arguments: { query: 'fixture' } }, { text: 'done' }] as const;
@@ -27,7 +28,15 @@ async function runSearch(settings: { trusted: boolean; env?: string; agent?: str
     details: { query: input.query, provider: adapter.name, resultCount: 0 },
   }));
   const proc = await testSession(box, model, {
-    extensions: [(pi) => init(pi, { agentDir: box.agentDir, host: fake.host, executeWebSearchTool: execute })],
+    extensions: [
+      (pi) =>
+        init(pi, {
+          agentDir: box.agentDir,
+          host: fake.host,
+          projectSettingsPath: webSearchProjectSettingsPath,
+          executeWebSearchTool: execute,
+        }),
+    ],
     tools: [tool],
   });
   proc.runtime.services.settingsManager.setProjectTrusted(settings.trusted);

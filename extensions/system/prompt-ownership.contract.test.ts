@@ -1,5 +1,6 @@
 import type { Message } from '@earendil-works/pi-ai';
 import type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
+import { createTurnControlExtension } from 'pi-session';
 import { Type } from 'typebox';
 import { beforeEach, expect, it, onTestFinished } from 'vitest';
 import {
@@ -11,7 +12,6 @@ import {
   startProcess,
 } from '../../devtools/testing/session-harness.js';
 import { createTestHost } from '../../devtools/testing/test-host.js';
-import { createTurnControlExtension } from './neutral-capability-extension.js';
 import { registerStartupPromptHooks } from './startup-hooks.js';
 
 const WAKE = { customType: 'test:wake', content: 'Background process finished' };

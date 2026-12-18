@@ -1,9 +1,9 @@
 import { createCodemodeExtension } from '@earendil-works/pi-coding-agent';
+import { createSessionSummaryExtension } from 'pi-session';
+import { createSkillLoadingOperations, registerSkillLoadingTool } from 'pi-session/skill-loading-tool';
 import { expect, it } from 'vitest';
 import { createModelScript, type ScriptStep } from '../../devtools/testing/session-harness.js';
 import { testSandbox, testSession } from '../../devtools/testing/test-session.js';
-import { createSessionSummaryExtension } from './extension-factories.js';
-import { createSkillLoadingOperations, registerSkillLoadingTool } from './skill-loading-tool.js';
 
 const long = (label: string) => `${label} ${'x'.repeat(1_600)}`;
 

@@ -1,4 +1,3 @@
-import { errorMessage } from '../../packages/core/src/utils.js';
 import {
   buildMessage,
   type ChorusReplyRouteV0,
@@ -11,7 +10,8 @@ import {
   type TattlerIdentityV0,
   type TattlerMessageId,
   type TattlerSendableFrame,
-} from '../tattler/tattler-protocol';
+} from 'pi-tattler/tattler-protocol';
+import { errorMessage } from '../../packages/core/src/utils.js';
 
 export interface ChorusRoomPostResult {
   readonly postId: TattlerMessageId;

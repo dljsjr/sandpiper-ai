@@ -1,10 +1,7 @@
+import { type SystemNotificationSender, SystemNotificationSourceType } from 'pi-system-notifications';
+import { createTattlerPendingInboxNotifier, trackAgentRun } from 'pi-tattler/tattler-pending-cue';
 import { describe, expect, onTestFinished, test } from 'vitest';
 import { createModelScript, createSandbox, startProcess } from '../../devtools/testing/session-harness.js';
-import {
-  type SystemNotificationSender,
-  SystemNotificationSourceType,
-} from '../../packages/core/src/system-notification.js';
-import { createTattlerPendingInboxNotifier, trackAgentRun } from './tattler-pending-cue';
 
 type SentCue = Parameters<SystemNotificationSender['sendMessage']>;
 

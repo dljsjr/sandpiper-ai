@@ -1,8 +1,8 @@
+import { WEB_FETCH_RENDERER_CHANNEL, type WebFetchRenderer } from 'pi-web/web-fetch/render';
+import { createRendererExtension } from 'pi-web/web-fetch/renderer-extensions';
 import { expect, it, vi } from 'vitest';
 import { createModelScript } from '../../../devtools/testing/session-harness.js';
 import { testSandbox, testSession } from '../../../devtools/testing/test-session.js';
-import { WEB_FETCH_RENDERER_CHANNEL, type WebFetchRenderer } from './render.js';
-import { createRendererExtension } from './renderer-extensions.js';
 
 it.each([true, false])('publishes a renderer during resource discovery (installed: %s)', async (installed) => {
   const env = { PATH: '/fixture' };

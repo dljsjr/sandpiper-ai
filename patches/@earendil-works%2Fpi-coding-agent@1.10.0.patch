@@ -284,7 +284,7 @@ index 2041fff32a8634f18ea095cf613debbe4b92023e..02c3bdd7620726a6f3bae7bb6d6f3b4e
              requestTimeoutMs: this.timeoutMs,
              ...(connectTimeoutMs === undefined ? {} : { connectTimeoutMs: Math.min(connectTimeoutMs, this.timeoutMs) }),
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index d5974722c7dad52f9ac83664a43dfc5f06848d3b..17af1d2f8352c270f9b7e2b20407598222ad16ec 100644
+index d5974722c7dad52f9ac83664a43dfc5f06848d3b..047a74ab215756ec9c83628e52e4a6adb416a9b6 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
 @@ -1,3 +1,5 @@
@@ -293,19 +293,17 @@ index d5974722c7dad52f9ac83664a43dfc5f06848d3b..17af1d2f8352c270f9b7e2b204075982
  export { type Args, parseArgs } from "./cli/args.ts";
  export { CONFIG_DIR_NAME, getAgentDir, getDocsPath, getExamplesPath, getPackageDir, getReadmePath, VERSION, } from "./config.ts";
  export { AgentSession, type AgentSessionConfig, type AgentSessionEvent, type AgentSessionEventListener, type ModelCycleResult, type ParsedSkillBlock, type PromptOptions, parseSkillBlock, type SessionStats, } from "./core/agent-session.ts";
-@@ -9,6 +11,10 @@ export type { AfterProviderResponseEvent, AgentActivityOutcome, AgentBeforeSettl
+@@ -9,6 +11,8 @@ export type { AfterProviderResponseEvent, AgentActivityOutcome, AgentBeforeSettl
  export { createExtensionRuntime, defineTool, discoverAndLoadExtensions, ExtensionRunner, isBashToolResult, isEditToolResult, isFindToolResult, isGrepToolResult, isLsToolResult, isPowerShellToolResult, isReadToolResult, isToolCallEventType, isWriteToolResult, wrapRegisteredTool, wrapRegisteredTools, } from "./core/extensions/index.ts";
  export type { ReadonlyFooterDataProvider } from "./core/footer-data-provider.ts";
  export type { RegisteredMcpServer } from "./core/mcp-servers.ts";
 +// Sandpiper local patch: Sandpiper's deferred tools list leaves out the tools Pi counts as MCP tools.
 +export { isMcpToolName } from "./core/mcp-servers.ts";
-+// Sandpiper local patch: background processes buffer their output the way the bash tool does.
-+export { OutputAccumulator, type OutputAccumulatorOptions, type OutputSnapshot } from "./core/tools/output-accumulator.ts";
  export { convertToLlm } from "./core/messages.ts";
  export { ModelRegistry } from "./core/model-registry.ts";
  export { type ModelScopeDiagnostic, type ResolveCliModelResult, type ResolveModelScopeResult, resolveCliModel, resolveModelScopeWithDiagnostics, type ScopedModel, } from "./core/model-resolver.ts";
 diff --git a/dist/index.js b/dist/index.js
-index 592c645290d721f2d9ac5b854a1c2b4e9db069eb..9cc304a003791a062e91102bcf7e0a568dd93bae 100644
+index 592c645290d721f2d9ac5b854a1c2b4e9db069eb..fe5ea969c067ed3272d4681e44ade6e40db608ac 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -1,4 +1,6 @@
@@ -315,14 +313,12 @@ index 592c645290d721f2d9ac5b854a1c2b4e9db069eb..9cc304a003791a062e91102bcf7e0a56
  export { parseArgs } from "./cli/args.js";
  // Config paths
  export { CONFIG_DIR_NAME, getAgentDir, getDocsPath, getExamplesPath, getPackageDir, getReadmePath, VERSION, } from "./config.js";
-@@ -8,6 +10,10 @@ export { readStoredCredential } from "./core/auth-storage.js";
+@@ -8,6 +10,8 @@ export { readStoredCredential } from "./core/auth-storage.js";
  export { calculateContextTokens, collectEntriesForBranchSummary, compact, DEFAULT_COMPACTION_SETTINGS, estimateTokens, findCutPoint, findTurnStartIndex, generateBranchSummary, generateSummary, generateSummaryWithUsage, getLastAssistantUsage, prepareBranchEntries, serializeConversation, shouldCompact, } from "./core/compaction/index.js";
  export { createEventBus } from "./core/event-bus.js";
  export { createExtensionRuntime, defineTool, discoverAndLoadExtensions, ExtensionRunner, isBashToolResult, isEditToolResult, isFindToolResult, isGrepToolResult, isLsToolResult, isPowerShellToolResult, isReadToolResult, isToolCallEventType, isWriteToolResult, wrapRegisteredTool, wrapRegisteredTools, } from "./core/extensions/index.js";
 +// Sandpiper local patch: Sandpiper's deferred tools list leaves out the tools Pi counts as MCP tools.
 +export { isMcpToolName } from "./core/mcp-servers.js";
-+// Sandpiper local patch: background processes buffer their output the way the bash tool does.
-+export { OutputAccumulator } from "./core/tools/output-accumulator.js";
  export { convertToLlm } from "./core/messages.js";
  export { ModelRegistry } from "./core/model-registry.js";
  export { resolveCliModel, resolveModelScopeWithDiagnostics, } from "./core/model-resolver.js";

@@ -1,10 +1,10 @@
+import init from 'pi-web/web-search/index';
+import type { executeWebSearchTool } from 'pi-web/web-search/tool-operation';
+import type { SearchAdapter } from 'pi-web/web-search/types';
 import { expect, it, vi } from 'vitest';
 import { createModelScript } from '../../../devtools/testing/session-harness.js';
 import { createTestHost } from '../../../devtools/testing/test-host.js';
 import { testSandbox, testSession } from '../../../devtools/testing/test-session.js';
-import init from './index.js';
-import type { executeWebSearchTool } from './tool-operation.js';
-import type { SearchAdapter } from './types.js';
 
 it('delivers a failed web_search result to the model with its error flag', async () => {
   const box = await testSandbox();

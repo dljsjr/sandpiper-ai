@@ -1,6 +1,6 @@
+import { registerTurnControlTool, renderDone } from 'pi-session/turn-control-tool';
 import { expect, it, onTestFinished } from 'vitest';
 import { createModelScript, createSandbox, startProcess } from '../../devtools/testing/session-harness.js';
-import { registerTurnControlTool, renderDone } from './turn-control-tool.js';
 
 it('declares the narrowly-guided done tool and terminates without a second model request', async () => {
   const box = await createSandbox();
