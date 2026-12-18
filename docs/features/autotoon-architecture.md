@@ -6,10 +6,11 @@ AutoTOON currently does conversion only. It does not inject model guidance about
 
 ## Source layout
 
-| Path                              | Purpose                                          |
-| --------------------------------- | ------------------------------------------------ |
-| `extensions/autotoon/core.ts`     | Host-neutral JSON→TOON transform source of truth |
-| `extensions/autotoon/autotoon.ts` | Pi `tool_result` adapter                         |
+| Path                                                                          | Purpose                                                             |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| `core.ts` in [pi-autotoon](https://git.dougstephen.dev/sandpiper/pi-autotoon) | Host-neutral JSON-to-TOON transform                                 |
+| `autotoon.ts` in pi-autotoon                                                  | Pi `tool_result` adapter and factory, also exported from `index.ts` |
+| `packages/cli/sandpiper_resources.ts` in Sandpiper                            | Bundled factory registration                                        |
 
 ## Conversion pipeline
 
@@ -47,8 +48,10 @@ When it converts a block, the adapter returns the new content together with the 
 
 ## Testing
 
+The transform and adapter unit tests live in pi-autotoon. To run Sandpiper's integration test, run this from the Sandpiper root:
+
 ```bash
-bun run test:vitest -- extensions/autotoon
+bun run test:vitest -- extensions/autotoon/autotoon.test.ts
 ```
 
 ## Future work

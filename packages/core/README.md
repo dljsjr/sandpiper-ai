@@ -4,22 +4,18 @@ Shared core utilities used across Sandpiper CLI modules and extensions. Framewor
 
 ## Modules
 
-| Module                               | Description                                                                               |
-| ------------------------------------ | ----------------------------------------------------------------------------------------- |
-| `background-process-capability.ts`   | Host-neutral background process start/check/completion operations over `ProcessManager`   |
-| `host.ts`, `node-host.ts`            | Process and Fetch API port and its production adapter                                     |
-| `session-continuity.ts`              | Set `SANDPIPER_SESSION_ID` and `SANDPIPER_SESSION_FILE` for a session                     |
-| `monitor-scheduler.ts`               | Session-scoped reminders and scripted monitors, deadlines, and recent results             |
-| `monitor-vm.ts`                      | QuickJS monitor handlers, simulated registration checks, and live runs                    |
-| `monitor-io.ts`, `monitor-source.ts` | Bounded monitor I/O: commands, HTTP, files, process output, and SSE streams               |
-| `process-manager.ts`                 | `ProcessManager` and `ManagedProcess`: spawn, track, and buffer output of child processes |
-| `prompt-template.ts`                 | Parse and render `{{name}}` prompt templates with a source map of editable spans          |
-| `startup-prompt.ts`                  | Assemble Sandpiper startup prompt context for the Pi adapter                              |
-| `system-notification.ts`             | Format and send `<sandpiper_system_notification>` messages                                |
-| `system-prompt.ts`                   | Render the Sandpiper system prompt from the templates in `system-prompt/`                 |
-| `user-profile.ts`                    | Read `USER.md` from the agent directory                                                   |
-| `utils.ts`                           | Small shared helpers (`withTimeout`, `errorMessage`, `isRecord`, session short IDs)       |
-| `version-control.ts`                 | Detect whether the working directory uses jj, git, or neither                             |
+| Module                    | Description                                                                         |
+| ------------------------- | ----------------------------------------------------------------------------------- |
+| `host.ts`, `node-host.ts` | Process and Fetch API port and its production adapter                               |
+| `session-continuity.ts`   | Set `SANDPIPER_SESSION_ID` and `SANDPIPER_SESSION_FILE` for a session               |
+| `prompt-template.ts`      | Parse and render `{{name}}` prompt templates with a source map of editable spans    |
+| `startup-prompt.ts`       | Assemble Sandpiper startup prompt context for the Pi adapter                        |
+| `system-prompt.ts`        | Render the Sandpiper system prompt from the templates in `system-prompt/`           |
+| `user-profile.ts`         | Read `USER.md` from the agent directory                                             |
+| `utils.ts`                | Small shared helpers (`withTimeout`, `errorMessage`, `isRecord`, session short IDs) |
+| `version-control.ts`      | Detect whether the working directory uses jj, git, or neither                       |
+
+The background-process and monitor implementations live in [pi-background](https://git.dougstephen.dev/sandpiper/pi-background). Hidden message formatting and delivery come from [pi-system-notifications](https://git.dougstephen.dev/sandpiper/pi-system-notifications). Sandpiper still owns its prompt templates.
 
 ## System prompt templates
 

@@ -7,7 +7,7 @@ These notes are the curated active summary of Tattler v0's design and the findin
 - v0 started as the smallest useful validation slice and is now in daily use.
   Maintain it to production standards. The v1 redesign (TAT-6 to TAT-10,
   TAT-70 to TAT-78) is parked.
-- Keep Tattler's Pi adapter at `extensions/tattler/index.ts`. The CLI entry points resolve the runtime directory and pass it to the adapter. If no directory is available, the CLI warns and runs without Tattler.
+- [pi-tattler](https://git.dougstephen.dev/sandpiper/pi-tattler) owns the v0 implementation. Sandpiper resolves the runtime directory through the package and passes it to the factory in `packages/cli/sandpiper_resources.ts`. If no directory is available, the CLI warns and runs without Tattler. Stock Pi loads the package's `extensions/tattler.ts` entry instead.
 - The wire format and identity files are not a stable public API: v1 may
   change them.
 - Do not extend into v1 architecture without preserving the existing
@@ -32,19 +32,8 @@ These notes are the curated active summary of Tattler v0's design and the findin
   - macOS fallback uses `tmpdir()` / `$TMPDIR`;
   - Linux fallback probes `/run/user/<uid>` without trying to create it;
   - final fallback uses `${TMPDIR:-/tmp}`.
-- The final runtime dir should consistently append the harness/config namespace
-  and create that final directory with mode `0700`.
-- `process.title` was rejected as a harness namespace source because it is too
-  process/runtime flavored.
-- Deriving the namespace from `getAgentDir()` is lossy if the agent dir is
-  overridden to an arbitrary path with no harness name.
-- v0 currently uses an internal Pi import to read `CONFIG_DIR_NAME` because the
-  upstream package does not currently expose the config dir/app namespace during
-  an upstream refactor.
-- Manual verification:
-  - `pi` resolved `.pi` → `pi` → `$TMPDIR/pi`.
-  - `sandpiper` resolved `.sandpiper` → `sandpiper` → `$TMPDIR/sandpiper`.
-- Revisit for v1 when upstream exposes a stable config/app namespace.
+- The resolver appends a namespace to the base directory and creates it with mode `0700`. It prefers `TATTLER_RUNTIME_NAMESPACE`, then the host's `piConfig.configDir` or `piConfig.name` under `PI_PACKAGE_DIR`. Without those, it uses a usable process title or falls back to `pi`.
+- An overridden Pi agent directory does not determine the namespace. Separate namespaces isolate peer discovery. Sessions that need to exchange messages must use the same runtime directory.
 
 ## Tattler v0 Implementation Notes
 
@@ -142,9 +131,3 @@ The same session produced Navigator feedback, which is not about Tattler. It liv
 in the Navigator repository's
 `.sandpiper/docs/specs/navigator-dogfood-feedback.md`, tracked by
 NAV-51 to NAV-55.
-
-## Open Questions
-
-- Should the v0 internal Pi config import be replaced by a hardcoded Sandpiper
-  namespace for this plugin, or kept because it has been manually verified for
-  both Pi and Sandpiper?

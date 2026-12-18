@@ -1,9 +1,9 @@
 ---
 name: tattler
 description: >-
-  Develops, reviews, and debugs Tattler, Sandpiper's same-host agent-to-agent
-  messaging extension. Use when changing or reviewing extensions/tattler, its
-  wire format (agent-message, ACK, and ERR frames over Unix sockets), identity
+  Develops, reviews, and debugs Tattler, the same-host agent-to-agent
+  messaging extension. Use when changing pi-tattler or its Sandpiper integration,
+  including the wire format (agent-message, ACK, and ERR frames over Unix sockets), identity
   files, peer discovery, the pending inbox and tattler_receive, endpoint
   cleanup, or TAT-* tasks. Not for sending or receiving peer messages during
   ordinary work.
@@ -22,7 +22,7 @@ Read these from the repository root before changing code:
 - `.sandpiper/playbooks/features/session-continuity.md` when the work involves several live sessions or resumed sessions.
 - `.sandpiper/docs/specs/tattler-v0-dogfood-notes.md` for the current design: runtime directory, delivery, endpoint cleanup, self-repair, size limits, ACK timing, and name ownership. Update it when you change any of these.
 
-`extensions/tattler/index.ts` is the Pi adapter. The CLI resolves the runtime directory and passes it in. The inbox, IPC, protocol, identity, room log, receive, and pending-cue logic live in the `tattler-*.ts` modules beside it, each with its tests.
+Work in [pi-tattler](https://git.dougstephen.dev/sandpiper/pi-tattler) for the adapter, protocol, inbox, transport, and unit tests. In Sandpiper, the CLI resolves the runtime directory and passes it to the factory in `packages/cli/sandpiper_resources.ts`. Use Sandpiper's integration tests for host wiring.
 
 ## v0 work and v1 work
 
@@ -66,18 +66,9 @@ For a check by hand, start two live sessions in an isolated environment: their o
 
 ## Verification
 
-Run the Tattler tests first:
+For implementation changes, run the checks and tests in pi-tattler. For shared notification behavior, run the tests in [pi-system-notifications](https://git.dougstephen.dev/sandpiper/pi-system-notifications).
 
-```sh
-bun run test:vitest -- extensions/tattler
-```
-
-Add these when your change reaches them:
-
-- Endpoint cleanup or startup sweeps: `bun run test:vitest -- devtools/e2e/tattler-endpoint-cleanup.e2e.test.ts`.
-- The pending cue or shared system notifications: `bun run test:vitest -- packages/core/src/system-notification.test.ts extensions/web-fetch/src/index.test.ts`.
-
-Then run `bun check` and `bun run test`. The full run includes the Node contract lane, where `tattler-ipc.contract.test.ts` and `tattler-identity.contract.test.ts` also run.
+In Sandpiper, run `bun run test:vitest -- devtools/e2e/tattler-endpoint-cleanup.e2e.test.ts` for RPC and endpoint cleanup. Run `bun check` and `bun run test` for changes to the Sandpiper integration.
 
 ## Review
 

@@ -2,6 +2,8 @@
 
 A reminder wakes the agent at a time you choose. It runs no command. For a wakeup based on a check or an event, use a [scripted monitor](monitors.md). For example, ask: “In five minutes, check whether the credential refresh took effect.” The agent can set the reminder and keep working without polling.
 
+Sandpiper bundles reminders and scripted monitors from [pi-background](https://git.dougstephen.dev/sandpiper/pi-background).
+
 ## Set a reminder
 
 `set_reminder` takes an ID, an optional message, and one of these schedules:

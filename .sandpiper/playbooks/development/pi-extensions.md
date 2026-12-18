@@ -16,18 +16,15 @@ Read this before changing Pi extensions, custom tools, TUI behavior, provider ad
 - Use host-neutral package seams where available before adding Sandpiper-specific logic.
 - Store every flag a Sandpiper extension registers with the session so `sandpiper --session <id>` restores it. Flags that apply only to `sandpiper-system-prompt` are exempt. Classify each flag in the [resource adapter test](../../../packages/cli/sandpiper_resources.test.ts).
 - For extension UI, start from "Choose an integration point" in Pi's `docs/tui.md`. Prefer `ctx.ui` methods. For rich chat content the model should not see, use `pi.appendEntry()` with `pi.registerEntryRenderer()`. Do not reach into Pi's component tree, such as the chat container behind a widget factory's `tui`; it changes between Pi versions.
-- Send user notices through the shared reporter, not `ctx.ui.notify` directly. "Outcomes and messages" in `docs/dev/testing.md` has the rule.
+- In Sandpiper-owned code, send user notices through the shared reporter, not `ctx.ui.notify` directly. "Outcomes and messages" in `docs/dev/testing.md` has the rule.
 - Built-in extensions and the core modules they import are bundled into `dist/`. After changing them, run `bun run build` and restart Sandpiper; `/reload` does not replace the bundle.
 - Do not return `systemPrompt` from `before_agent_start`: on Pi 1.0 it forces that text for one run and is not recorded. Add prompt text through `systemPromptOptions.sections` or Sandpiper's prompt contribution channel. See `.sandpiper/docs/specs/sandpiper-system-prompt.md`.
 
 ## Current Extension Surfaces
 
-- `extensions/system/` — Sandpiper identity, system prompt, session continuity, system capabilities
-- `extensions/autotoon/` — Pi adapter for AutoTOON and its framework-independent transform in `core.ts`
-- `extensions/tattler/` — Tattler peer messaging: `list_peers`, `send_peer_message`, and the inbox
-- `extensions/chorus.ts` — Chorus rooms. Parked until a rewrite: the CLI does not load it, and its tests keep it working.
-- `extensions/web-fetch/` — `web_fetch` tool
-- `extensions/web-search/` — `web_search` tool
+- `extensions/system/` owns Sandpiper identity, the system prompt, session environment, and deferred tool discovery. GitHub and 1Password stay inline in `extensions/github/` and `extensions/onepassword/`.
+- `packages/cli/sandpiper_resources.ts` imports and configures the [bundled package factories](../../../extensions/README.md#bundled-packages). For their implementation and unit tests, work in the package repositories. Do not also load their standalone entrypoints in Sandpiper.
+- `extensions/chorus.ts` is parked. The CLI does not load it.
 
 ## References
 

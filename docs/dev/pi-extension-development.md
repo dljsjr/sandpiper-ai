@@ -4,10 +4,12 @@ Sandpiper builds on Pi's extension system. When you change extension behavior in
 
 ## Choose the extension surface
 
-| Surface                | Use for                                                                                                                   |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `extensions/system/`   | Sandpiper identity, startup behavior, system prompt assembly, session continuity, and Sandpiper-owned system capabilities |
-| `extensions/autotoon/` | Pi adapter and framework-independent AutoTOON transform in `core.ts`                                                      |
+| Surface                                                                          | Use for                                                                                      |
+| -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `extensions/system/`                                                             | Sandpiper identity, startup, system prompt, session environment, and deferred tool discovery |
+| `extensions/github/` and `extensions/onepassword/`                               | Sandpiper's credential and identity integrations                                             |
+| [Standalone extension repositories](../../extensions/README.md#bundled-packages) | Session tools, web, background processes and monitors, AutoTOON, and Tattler                 |
+| `packages/cli/sandpiper_resources.ts`                                            | Sandpiper factory registration and host-specific options                                     |
 
 Keep entrypoints thin. Put reusable logic in package-owned modules or extension-local framework-independent modules, then wire that logic to Pi APIs at the edge.
 
@@ -58,9 +60,9 @@ Do not poll `ctx.isIdle()` on a timer or use it to infer run state from inside e
 
 ## Work from source
 
-Extension sources live in `extensions/` and package-owned source directories. The CLI bundles its built-in extensions, so run `bun run build` after you change one. Pi loads user and project extensions from TypeScript through jiti, without a build step.
+To change a bundled package, work in its own repository, then update Sandpiper's dependency pin. To change how Sandpiper uses a package, start in `packages/cli/sandpiper_resources.ts`. Run `bun run build` after changing either the pin or the Sandpiper wiring. Sandpiper bundles the factories. Pi loads additional file-backed extensions through jiti.
 
-Core and capability packages expose source TypeScript and have no build of their own; the root build bundles them. See [Build system](build-system.md) for the build flow.
+Use package tests for the package's behavior. Use Sandpiper integration tests for factory options, prompt and lifecycle behavior, and CLI interactions. See [Build system](build-system.md) for the build flow.
 
 ## Verify behavior
 

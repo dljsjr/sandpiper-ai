@@ -4,6 +4,8 @@ A powerful pair programming coding agent built on [pi-coding-agent](https://gith
 
 The repository builds the `sandpiper` runtime and its system-prompt diagnostic. The CLI also runs from a packed npm installation without a source checkout.
 
+Sandpiper bundles extensions for session tools, background work, web access, JSON conversion, and peer messaging. You can also use these packages in stock Pi without the Sandpiper CLI. See [Extensions](extensions/README.md) for the package list.
+
 ## What Sandpiper Adds
 
 On top of pi's core functionality, Sandpiper provides:
@@ -56,13 +58,11 @@ sandpiper-ai/
 │   ├── features/        # Feature documentation
 │   ├── dev/             # Developer documentation
 │   └── concepts/        # Conceptual/reference documentation
-├── extensions/          # Pi extensions
-│   ├── system/          # Sandpiper identity + system capabilities
-│   ├── autotoon/        # AutoTOON adapter
-│   ├── tattler/         # Peer messaging
-│   ├── chorus.ts        # Chorus rooms (parked, not loaded)
-│   ├── web-fetch/       # web_fetch tool
-│   └── web-search/      # web_search tool
+├── extensions/          # Sandpiper-owned extensions and integration tests
+│   ├── system/          # Startup, identity, and prompt hooks
+│   ├── github/          # GitHub identity integration
+│   ├── onepassword/     # 1Password integration
+│   └── chorus.ts        # Chorus rooms (parked, not loaded)
 ├── dist/                # Built entrypoints and shared chunks
 ├── packages/            # CLI and shared core source modules
 │   ├── cli/             # Sandpiper entrypoints and stable bin launchers

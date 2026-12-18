@@ -37,7 +37,7 @@ Do not use bare `bun test` as the repository gate. It invokes Bun's test runner 
 bun run build
 ```
 
-The command replaces root `dist/` with both JavaScript entrypoints and their shared chunks. It uses one Bun build. No core emission or resource staging step runs.
+The command replaces root `dist/` with both JavaScript entrypoints and their shared chunks. The build also places the monitor worker from `pi-background` in `dist/`. No core emission or resource staging step runs.
 
 ## Pack the CLI
 

@@ -11,7 +11,7 @@ CLI and shared core source modules used by the Sandpiper runtime. The root `pack
 
 ## Build
 
-Run `bun run build` from the repository root. One Bun invocation bundles both CLI entrypoints and their shared chunks under root `dist/`. Core modules use source TypeScript without separate JavaScript or declaration output. AutoTOON's transform lives beside its adapter in `extensions/autotoon/`. `bun install` installs dependencies only.
+Run `bun run build` from the repository root. One Bun invocation bundles both CLI entrypoints and their shared chunks under root `dist/`. Core modules use source TypeScript without separate JavaScript or declaration output. The build imports external [extension factories](../extensions/README.md) from the root dependencies. `bun install` installs dependencies only.
 
 ## Output
 

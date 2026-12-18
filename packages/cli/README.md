@@ -37,7 +37,7 @@ bun run sandpiper-built -- --help
 packages/cli/bin/sandpiper --help
 ```
 
-Built-in extensions load through explicit factories in both source and built entrypoints. Resource discovery uses `resources_discover` without a staging step. The built runtime requires no source checkout and creates no metadata sidecar.
+Both CLI entrypoints use the inline factories in `sandpiper_resources.ts`. These include Sandpiper's identity and credential integrations and the [bundled Pi packages](../../extensions/README.md). Do not install those packages again in Sandpiper's settings. Resource discovery uses `resources_discover` without a staging step. The built runtime requires no source checkout and creates no metadata sidecar.
 
 Sandpiper bundles no skills, prompt templates, or custom themes. Stock themes come from Pi, and user, project, settings-configured, and package resources still load through Pi. `SANDPIPER_STANDALONE_PACKAGE_DIR` selects an existing metadata package and does not generate files.
 

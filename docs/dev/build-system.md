@@ -23,7 +23,7 @@ Bundling is a size choice, not a requirement. Running the source TypeScript dire
 | `packages/core/system-prompt/`                     | System prompt templates, read at run time                                        |
 | `docs/`, `README.md`, `CONTRIBUTING.md`, `LICENSE` | Root-owned documentation and license, packed directly                            |
 
-The CLI bundles its built-in extensions. Pi loads additional user and project extensions from TypeScript through jiti. Core and extension-local modules use source TypeScript. They need no separate JavaScript or declaration build.
+The CLI bundles built-in extensions by importing their factories in `packages/cli/sandpiper_resources.ts`. Pi loads additional user and project extensions from TypeScript through jiti. Core and extension modules need no separate JavaScript or declaration build.
 
 The source shims also run directly in development. Each main function sets the Pi environment before the shim loads Pi. They read product metadata from the same package in either layout. A local Pi patch resolves Pi assets from the coding-agent dependency instead. Startup does not write into the installation.
 
@@ -39,9 +39,9 @@ The mise tools mcporter, jscpd, hike, and lizard are developer conveniences, not
 
 With one root manifest and no workspaces, Bun installs every dependency into the root `node_modules/` directory. Extension dependencies resolve from there.
 
-One root `package.json` and `bun.lock` own all dependencies. Registry dependencies use exact versions. Internal source imports use relative paths to the owning module, without workspace packages or aliases.
+One root `package.json` and `bun.lock` own all dependencies. Use exact registry versions and relative imports for internal source modules. The five [bundled Pi packages](../../extensions/README.md#bundled-packages) and the `pi-system-notifications` library are `devDependencies`. Each uses a public `git+https` URL and the full commit hash, in the form `git+https://git.dougstephen.dev/git/sandpiper/NAME#<full-commit-hash>`. The build bundles their imported code. Sandpiper does not install them as Pi packages at run time.
 
-The Pi packages, jsdom, and the 1Password SDK remain runtime dependencies. Scripted monitors run in a worker built from `packages/core/src/monitor-worker.ts` to `dist/monitor-worker.js` by a second `bun build`, which loads `quickjs.wasm` from the `quickjs-wasi` runtime dependency; the package includes it through `bundledDependencies`. The worker file imports only Node built-ins and `quickjs-wasi`, because Node runs it from source with type stripping, which does not rewrite `.js` import specifiers. The SDK loads the WebAssembly file from its own dependency, `@1password/sdk-core`, at run time. Libraries compiled into the application, such as TOON encoding and web conversion, are build-only `devDependencies`.
+The `@earendil-works/pi-*` packages, jsdom, and the 1Password SDK remain runtime dependencies. A second `bun build` produces `dist/monitor-worker.js` from `node_modules/pi-background/src/monitor-worker.js`. The worker loads `quickjs.wasm` from `quickjs-wasi`, which the CLI packs through `bundledDependencies`. The 1Password SDK loads its WebAssembly file from `@1password/sdk-core` at run time.
 
 `bun check` runs TypeScript, Biome, and Knip. Knip analyzes both CLI entrypoints in one root workspace. Its production-only dependency ignores cover the external runtime packages. Test extensions loaded by file path are explicit non-production entrypoints.
 
@@ -56,7 +56,7 @@ The patch changes thirteen JavaScript modules and three TypeScript declaration f
 - `dist/cli/agent-dir-arg.js` keeps `PI_CODING_AGENT_DIR` equal to `SANDPIPER_CODING_AGENT_DIR` when `--agent-dir` sets the profile.
 - `dist/core/model-runtime.js` registers the Google AI Ultra provider only for stock Pi. Google approves its OAuth client for Pi alone. Sandpiper does not offer that sign-in.
 - `dist/core/system-prompt.js` links the default prompt to Pi's README, docs, and examples. It preserves the tools and rules sections when Sandpiper supplies a custom prompt. It also adds a `deferredTools` option. When `tool_search` is declared, the tools section lists the deferred tools that are not loaded yet in a `<deferred_tools>` block. `dist/core/system-prompt.d.ts` declares the option.
-- `dist/index.js` exports `isMcpToolName`, Pi's check for MCP tool names, `OutputAccumulator`, the output buffer of Pi's `bash` tool, and `applyAgentDirArg`, which selects the agent profile before Sandpiper loads 1Password settings. Sandpiper's deferred tools list uses `isMcpToolName` to leave out MCP tools; background processes buffer their output with `OutputAccumulator`. `dist/index.d.ts` declares the exports.
+- `dist/index.js` exports `isMcpToolName` for Sandpiper's deferred tool prompt hook, which excludes tools covered by Pi's MCP prompt sections. It also exports `applyAgentDirArg`, which selects the agent profile before Sandpiper loads 1Password settings. `dist/index.d.ts` declares both exports. `pi-background` uses its own buffer, so the patch does not export Pi's `OutputAccumulator`.
 - `dist/config.js` resolves themes, UI assets, HTML export templates, and Pi's docs and examples from `PI_CODING_AGENT_PACKAGE`. Product metadata and Sandpiper's docs still come from `PI_PACKAGE_DIR`.
 - `dist/extensions/codemode/tool.js` and `dist/core/auth-guidance.js` link to the codemode, providers, and models guides in the Pi package.
 - `dist/modes/interactive/interactive-mode.js` links its sign-in dialog to Pi's providers guide. It gives Pi's update check the Pi version from `PI_CODING_AGENT_VERSION` instead of the product version from `PI_PACKAGE_DIR`.

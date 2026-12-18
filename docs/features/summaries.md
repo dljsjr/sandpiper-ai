@@ -1,6 +1,6 @@
 # Compaction and branch summaries
 
-Sandpiper writes Pi's compaction summaries and `/tree` branch summaries itself. It uses Pi's own summarizer and prompts, then appends two blocks that Pi does not provide.
+Sandpiper loads the summary extension from [pi-session](https://git.dougstephen.dev/sandpiper/pi-session). It uses Pi's summarizer and prompts for compaction and `/tree` branch summaries, then adds two blocks.
 
 ## What the summary adds
 

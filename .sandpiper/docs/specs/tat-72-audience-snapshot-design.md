@@ -26,7 +26,9 @@ TAT-39 (participant metadata on Chorus room messages) and TAT-50 (broker-owned p
 - C2 reads that participant list from the post and writes it into the `audience_snapshot` column
 - The durable record stores audience as a JSON array — denormalized by design (snapshot, not a join target)
 
-## Current Message Shapes (from tattler-protocol.ts)
+## Message shapes
+
+The wire types live in `tattler-protocol.ts` in [pi-tattler](https://git.dougstephen.dev/sandpiper/pi-tattler). Chorus itself stays parked in Sandpiper.
 
 **ChorusRoomPostV0:** `{ id, roomId, from, broker, message }`
 
@@ -79,7 +81,7 @@ This is a **denormalized point-in-time snapshot**. It is not a relationship. It 
 
 ## Append Path Integration
 
-The `appendMessage()` function in `tattler-room-log.ts` already accepts an `audienceSnapshot` parameter. The C2 work is:
+The `appendMessage()` function in Sandpiper's `extensions/tattler/tattler-room-log.ts` already accepts an `audienceSnapshot` parameter. The C2 work is:
 
 1. At `ChorusRoomPostV0` receipt, extract the participant list (from TAT-50 stamp, or from the broker's known participants if TAT-50 hasn't landed yet)
 2. Transform to `[{ agentId, handle }]` format

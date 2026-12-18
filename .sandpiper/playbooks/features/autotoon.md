@@ -9,8 +9,7 @@ Read this before changing JSON→TOON conversion or AutoTOON adapters.
 
 ## Key Rules
 
-- The host-neutral transform source of truth is `extensions/autotoon/core.ts`.
-- The Pi adapter lives in `extensions/autotoon/autotoon.ts`. It calls the transform from the adjacent `core.ts`.
+- Work in [pi-autotoon](https://git.dougstephen.dev/sandpiper/pi-autotoon) to change the transform or Pi adapter. Sandpiper imports the factory in `packages/cli/sandpiper_resources.ts` and keeps `extensions/autotoon/autotoon.test.ts` for integration coverage.
 - Keep prompt/capability guidance separate from conversion unless the task explicitly reintroduces guidance injection.
 - Preserve size gates and length-guard behavior unless tests are updated to cover the change.
 

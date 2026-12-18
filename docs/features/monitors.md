@@ -11,7 +11,7 @@ A monitor is a JavaScript module that runs in the background and reports back to
 | `expires_after` | Total lifetime from now, such as `2h`. At expiry, `onStop` runs and the monitor ends.   |
 | `cwd`           | Working directory for commands and relative paths. Defaults to the session's directory. |
 
-IDs are shared with reminders. `start_monitor`, `monitor_api`, `stop_monitor`, and `list_monitors` are found through `tool_search`; loading `start_monitor` also loads `monitor_api`, which answers with the script API's TypeScript declarations, outcomes, limits, and examples.
+Sandpiper bundles the monitor extension from [pi-background](https://git.dougstephen.dev/sandpiper/pi-background). IDs are shared with reminders. In Sandpiper, the agent finds `start_monitor`, `monitor_api`, `stop_monitor`, and `list_monitors` through `tool_search`. Loading `start_monitor` also loads `monitor_api`, which provides declarations, outcomes, limits, and examples. The stock Pi entry exposes all four tools directly.
 
 In the terminal, `start_monitor` shows the highlighted script. If it takes more than ten screen lines, expand the tool output to see the rest (`Ctrl+O` by default).
 
@@ -78,7 +78,7 @@ Sandpiper guards your tokens and your machine, not the script's design. A monito
 
 ## Updates
 
-Updates reach the agent in order, at most once per second. While the agent works, they wait for the end of its current turn; between runs, they arrive at once. After you press Esc, waiting updates join your next prompt instead of starting a turn. When one delivery would be too large, the newest updates and the final result appear in full, and the rest are named by count with the path to the monitor's log. The log, in the system temporary directory as `sandpiper-monitor-<id>-log-….jsonl`, holds every update and console line. `list_monitors({ id })` shows recent updates and the log's path.
+Updates reach the agent in order, at most once per second. While the agent works, they wait for the end of its current turn; between runs, they arrive at once. After you press Esc, waiting updates join your next prompt instead of starting a turn. When one delivery would be too large, the newest updates and the final result appear in full, and the rest are named by count with the path to the monitor's log. The log, in the system temporary directory as `pi-monitor-<id>-log-….jsonl`, holds every update and console line. `list_monitors({ id })` shows recent updates and the log's path.
 
 ## Resume after a restart
 

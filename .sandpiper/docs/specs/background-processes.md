@@ -2,14 +2,14 @@
 
 - **Diátaxis mode**: Reference spec with explanatory notes
 - **Status**: Implemented.
-- **Implementation**: `packages/core/src/process-manager.ts`, `packages/core/src/background-process-capability.ts`, `extensions/system/background-process-tools.ts`, `packages/core/src/system-notification.ts`
+- **Implementation**: [pi-background](https://git.dougstephen.dev/sandpiper/pi-background) (`src/process-manager.ts`, `src/background-process-capability.ts`, `src/background-process-tools.ts`, `src/output-buffer.ts`). Hidden notifications use [pi-system-notifications](https://git.dougstephen.dev/sandpiper/pi-system-notifications). Sandpiper registers the factory in `packages/cli/sandpiper_resources.ts`.
 - **Related**: [Deferred tools](sandpiper-system-prompt.md#deferred-tools) (why the start and check tools stay loaded), [original design sketch](../../archive/background-process-framework-design-2026-04.md) (archived)
 
-The system extension lets the model run long-lived commands, such as dev servers, watchers, and test suites, without blocking the conversation. A Pi tool call returns before the model continues, so a background process has to outlive the tool call that starts it.
+The background-process extension lets the model run long-lived commands, such as dev servers, watchers, and test suites, without blocking the conversation. A Pi tool call returns before the model continues, so a background process has to outlive the tool call that starts it.
 
 ## Tools
 
-`start_background_process` and `check_background_process` have `direct` exposure. `stop_background_process` is `deferred`: `tool_search` loads it when the model needs it.
+In Sandpiper, `start_background_process` and `check_background_process` have `direct` exposure. `stop_background_process` is `deferred`: `tool_search` loads it when the model needs it. The standalone Pi entry exposes all three tools directly.
 
 ### `start_background_process`
 
@@ -56,10 +56,10 @@ The result text is `Process "<id>": running` or `exited`, with the PID, then `Ex
 When the original command exits and its captured output closes during a session, the tool sends a hidden system notification with `deliverAs: "steer"` and `triggerTurn: true`. This reports the command's exit, not the exit of every member of the group. No notification follows a requested stop. A busy session receives the notification as a steering message. An idle session starts a run for it, which carries the Sandpiper prompt like any other run. Pi records the notification in the session.
 
 ```text
-<sandpiper_system_notification source_type="tool" source_id="background_process">
+<system_notification source_type="tool" source_id="background_process">
   <instructions>A background process started with start_background_process completed. Use check_background_process if you need its final output before continuing.</instructions>
   <process id="tests" exitCode="1" exitSignal="null"/>
-</sandpiper_system_notification>
+</system_notification>
 ```
 
 Both tools carry a guideline that tells the model not to poll in a loop and to wait for the notification.
@@ -72,17 +72,17 @@ Both tools carry a guideline that tells the model not to poll in a loop and to w
 
 ## Output buffers
 
-Each stream has its own Pi `OutputAccumulator`, the buffer behind Pi's `bash` tool. The local Pi patch exports it from Pi's root (see [the build system](../../../docs/dev/build-system.md#local-pi-patch)).
+Each stream has its own pi-background buffer. It uses Pi's public `truncateTail` helper and does not need a patched export.
 
 - The output is kept exactly as written, blank lines included, until the process's `id` is reused or the session ends.
 - A read shows at most the last 2000 lines or 50 KB of a stream. Memory holds a bounded tail of about twice that.
-- Once a stream passes either limit, the whole stream, from its first byte, also goes to `$TMPDIR/sandpiper-bg-<id>-<stream>-<random>.log`. Only the user can read it (mode 0600). Characters other than letters, digits, `_`, and `-` in the `id` become `_`. Pi retains saved files, like the `bash` tool does. If writing or closing the file fails, Pi removes any partial file it created.
+- Once a stream passes either limit, the buffer writes the full stream, from its first byte, to `pi-bg-<id>-<stream>-<random>.log` in the system temporary directory (mode `0600`). It replaces characters other than ASCII letters, digits, `_`, and `-` in the file's ID with `_` and trims it to 40 characters. If writing or closing fails, the tool reports the error instead of a saved path.
 - When the process exits, both buffers finish and their files are flushed before the exit handlers run, so the exit notification never points at a partial file.
 - `clear_buffer` swaps in an empty buffer, then waits for the old buffer's file to close. The result reports either the saved path or the error. It reports the process status from before the buffer swap, when it took the output.
 
 ## `ProcessManager`
 
-`packages/core/src/process-manager.ts` is independent of Pi. `new ProcessManager({ host, createOutputBuffer })` takes a Host for process operations and a factory that makes one buffer per process and stream. The system extension passes `createBackgroundProcessOutputBuffer` from `background-process-tools.ts`, which returns Pi's `OutputAccumulator`.
+`src/process-manager.ts` in pi-background is independent of Pi. `new ProcessManager({ host, createOutputBuffer })` takes a host for process operations and a factory for one buffer per stream. The background-process extension supplies `createBackgroundProcessOutputBuffer` by default.
 
 | Member                                                                  | Meaning                                                                                                                                |
 | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |

@@ -40,7 +40,7 @@ This repository uses Jujutsu (`jj`). Use `jj` commands for local version-control
 | ------------- | ------------------------------------------------------------------------------ |
 | `docs/`       | Public Sandpiper documentation                                                 |
 | `packages/`   | CLI and shared core source modules                                             |
-| `extensions/` | Sandpiper Pi extensions and compatibility entrypoints                          |
+| `extensions/` | Sandpiper-owned extensions and integration tests for bundled capabilities      |
 | `devtools/`   | Test environment, lint gate rules, end-to-end tests, and build regressions     |
 | `.sandpiper/` | Project-local agent state, tasks, playbooks, active specs, notes, and archives |
 
@@ -51,6 +51,7 @@ This repository uses Jujutsu (`jj`). Use `jj` commands for local version-control
 - [Build system reference](docs/dev/build-system.md)
 - [Environment variables](docs/dev/env-vars.md)
 - [Pi extension development](docs/dev/pi-extension-development.md)
+- [Bundled extension packages and source repositories](extensions/README.md)
 - [Directory layout](docs/concepts/directory-layout.md)
 
 ## Documentation changes

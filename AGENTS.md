@@ -12,7 +12,7 @@ This repository is the Sandpiper source tree: a Bun/Node repository for the Sand
 
 - Edit source, not generated artifacts. Do not hand-edit root `dist/`.
 - Use Bun as the runtime, package manager, and script runner. Keep one root `package.json` and `bun.lock`, and run installs from the repository root.
-- Pin registry dependencies to exact versions. Import internal source modules by relative path, not workspace names or aliases.
+- Pin registry dependencies to exact versions and bundled extension packages to full commit hashes. Import internal source modules by relative path, not workspace names or aliases.
 - Keep application code runtime-agnostic between Node and Bun unless it is explicitly dev tooling.
 - No `any`, and no `@ts-ignore` or `@ts-expect-error` without explicit justification.
 - Tests must not touch real user or installed production state (`~/.sandpiper`, `~/.pi`, installed shell integrations, real agent config).
@@ -46,7 +46,7 @@ Before changing an area, read its playbook unless you have already read it this 
 | `CONTRIBUTING.md`       | Contributor entry point                                                              |
 | `docs/`                 | Public docs: usage, concepts, contributor guides, reference. Index: `docs/README.md` |
 | `packages/`             | CLI and shared core source modules                                                   |
-| `extensions/`           | Bundled Pi extension source                                                          |
+| `extensions/`           | Sandpiper-owned extensions and integration tests for bundled capabilities            |
 | `devtools/`             | Test environment, lint gate rules, end-to-end tests, and build regressions           |
 | `.sandpiper/playbooks/` | Agent-operational project guidance                                                   |
 | `.sandpiper/skills/`    | Project skills                                                                       |

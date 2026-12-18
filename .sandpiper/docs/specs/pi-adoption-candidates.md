@@ -25,7 +25,7 @@ When a candidate becomes a task, or is rejected, remove it from this list. After
 
 **Idea**: declare `outputSchema` and return `structuredContent` from Sandpiper tools that return data, such as `web_search`, `web_fetch`, `check_background_process`, and `list_peers`.
 
-**State**: not adopted. No Sandpiper tool declares `outputSchema` or returns `structuredContent`. A tool that declares `outputSchema` should always set `structuredContent`. Codemode scripts receive it in place of the text content. AutoTOON already keeps a result's `structuredContent` when it rewrites the text (`extensions/autotoon/autotoon.ts`).
+**State**: not adopted. No Sandpiper tool declares `outputSchema` or returns `structuredContent`. A tool that declares `outputSchema` should always set `structuredContent`. Codemode scripts receive it in place of the text content. AutoTOON already keeps a result's `structuredContent` when it rewrites the text (`autotoon.ts` in [pi-autotoon](https://git.dougstephen.dev/sandpiper/pi-autotoon)).
 
 **Trigger**: a codemode script or another tool that needs to read a Sandpiper tool's result as data rather than parse its text.
 
@@ -41,7 +41,7 @@ When a candidate becomes a task, or is rejected, remove it from this list. After
 
 **Idea**: register `done` with `exposure: "model-only"`, so that the model can call it but codemode scripts cannot.
 
-**State**: not adopted. `extensions/system/turn-control-tool.ts` registers `done` with the default `direct` exposure, so a codemode script can call it. A call from a script returns to the script, so its `terminate` does not end the turn. Pi offers `model-only`: declared to the model while active, never callable from other tools. The migration spec also named `tattler_receive`. That tool is now `deferred`, which excludes `model-only`, so it is no longer a candidate.
+**State**: not adopted. `turn-control-tool.ts` in [pi-session](https://git.dougstephen.dev/sandpiper/pi-session) registers `done` with the default `direct` exposure, so a codemode script can call it. A call from a script returns to the script, so its `terminate` does not end the turn. Pi offers `model-only`: declared to the model while active, never callable from other tools. The migration spec also named `tattler_receive`. Sandpiper loads that tool as `deferred`, so it is not a candidate for `model-only` there.
 
 **Trigger**: codemode scripts calling `done` becomes a measured problem.
 
@@ -49,13 +49,13 @@ When a candidate becomes a task, or is rejected, remove it from this list. After
 
 **Idea**: in the `skill` and `web_fetch` result renderers, use the `keyText()` and `keyHint()` that Pi passes on the tool render context, instead of importing `keyHint` from `@earendil-works/pi-coding-agent`.
 
-**State**: not adopted. `formatExpandHint()` in `extensions/system/skill-loading-tool.ts` and `renderWebFetchResult()` in `extensions/web-fetch/src/tool-rendering.ts` import `keyHint`. Pi's `ToolRenderContext` extends `KeybindingHints`, and Pi's types tell extensions to use those functions: an import can resolve to another copy of Pi, which does not see the host's keybindings. The import works for Sandpiper's bundled extensions, which share Pi's module instance (an inference from the audit, not a test). `extensions/system/startup-header.ts` also imports the hint functions, but a header has no render context, so it is not part of this candidate.
+**State**: not adopted. `formatExpandHint()` in pi-session's `skill-loading-tool.ts` and `renderWebFetchResult()` in [pi-web](https://git.dougstephen.dev/sandpiper/pi-web)'s `web-fetch/tool-rendering.ts` import `keyHint`. Pi's `ToolRenderContext` extends `KeybindingHints`, and Pi's types tell extensions to use those functions: an import can resolve to another copy of Pi, which does not see the host's keybindings. The import works for Sandpiper's bundled extensions, which share Pi's module instance (an inference from the audit, not a test). `extensions/system/startup-header.ts` also imports the hint functions, but a header has no render context, so it is not part of this candidate.
 
 **Trigger**: either extension loading with its own copy of Pi, for example as a separately installed Pi package, or the next change to either renderer.
 
 ## `pi-mcp` helpers in the web search adapter
 
-**Idea**: use the helpers that Pi 1.5.1 moved into `@earendil-works/pi-mcp`, such as `limitMcpContent()` and `MCP_OUTPUT_MAX_BYTES`, in `extensions/web-search/src/parallel-adapter.ts`.
+**Idea**: use the helpers that Pi 1.5.1 moved into `@earendil-works/pi-mcp`, such as `limitMcpContent()` and `MCP_OUTPUT_MAX_BYTES`, in pi-web's `web-search/parallel-adapter.ts`.
 
 **State**: not adopted, and none fits the adapter today. It imports only `McpClient` and `StreamableHttpTransport` from `pi-mcp`.
 

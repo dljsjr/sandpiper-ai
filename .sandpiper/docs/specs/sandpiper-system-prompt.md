@@ -2,7 +2,7 @@
 
 - **Diátaxis mode**: Reference spec
 - **Status**: Implemented
-- **Implementation**: `packages/core/system-prompt/` (templates), `packages/core/src/system-prompt.ts`, `packages/core/src/skill-tool-reachability.ts`, `packages/core/src/prompt-template.ts`, `packages/core/src/startup-prompt.ts`, `packages/core/src/user-profile.ts`, `packages/core/src/version-control.ts`, `extensions/system/startup-hooks.ts`, `extensions/system/deferred-tools.ts`, `extensions/system/skill-loading-tool.ts`, `packages/cli/system_prompt_diagnostic.ts`, `patches/@earendil-works%2Fpi-coding-agent@1.9.0.patch`
+- **Implementation**: `packages/core/system-prompt/` (templates), `packages/core/src/system-prompt.ts`, `packages/core/src/skill-tool-reachability.ts`, `packages/core/src/prompt-template.ts`, `packages/core/src/startup-prompt.ts`, `packages/core/src/user-profile.ts`, `packages/core/src/version-control.ts`, `extensions/system/startup-hooks.ts`, `extensions/system/deferred-tools.ts`, `packages/cli/sandpiper_resources.ts`, `packages/cli/system_prompt_diagnostic.ts`, `patches/@earendil-works%2Fpi-coding-agent@1.10.0.patch`
 - **Related**: [Pi system prompt sections](pi-prompt-sections.md), [Pi adoption candidates](pi-adoption-candidates.md), [Local Pi patch](../../../docs/dev/build-system.md#local-pi-patch), [AGENT-290 Pi 1.0 migration spec](../../archive/agent-290-pi-1-0-migration-spec.md) (archived: the original ownership decision and the alternatives considered)
 - **Supersedes**: archived April 2026 parsing-plan notes
 
@@ -33,14 +33,16 @@ extensions/system/startup-hooks.ts
 
 Most tools that Sandpiper's bundled extensions register have `exposure: "deferred"`. Pi does not declare them to the model, and leaves their snippets and guidelines out of the `tools` and `rules` sections, until Pi's `tool_search` tool loads them.
 
-| Tool                                                   | Exposure   | Registered by                                   |
-| ------------------------------------------------------ | ---------- | ----------------------------------------------- |
-| `list_peers`, `send_peer_message`, `tattler_receive`   | `deferred` | `extensions/tattler/`                           |
-| `stop_background_process`                              | `deferred` | `extensions/system/background-process-tools.ts` |
-| `web_fetch`                                            | `deferred` | `extensions/web-fetch/`                         |
-| `web_search`                                           | `deferred` | `extensions/web-search/`                        |
-| `skill`, `done`                                        | `direct`   | `extensions/system/`                            |
-| `start_background_process`, `check_background_process` | `direct`   | `extensions/system/background-process-tools.ts` |
+| Tool                                                                   | Exposure in Sandpiper | Factory package |
+| ---------------------------------------------------------------------- | --------------------- | --------------- |
+| `list_peers`, `send_peer_message`, `tattler_receive`                   | `deferred`            | `pi-tattler`    |
+| `stop_background_process`                                              | `deferred`            | `pi-background` |
+| `start_monitor`, `monitor_api`, `stop_monitor`, `list_monitors`        | `deferred`            | `pi-background` |
+| `web_fetch`, `web_search`                                              | `deferred`            | `pi-web`        |
+| `skill`, `done`                                                        | `direct`              | `pi-session`    |
+| `start_background_process`, `check_background_process`, `set_reminder` | `direct`              | `pi-background` |
+
+Sandpiper registers these factories in `packages/cli/sandpiper_resources.ts`. The standalone stock Pi entrypoints expose the same tools directly, without Sandpiper's prompt patch or deferred tool hook.
 
 The background process tools stay loaded because Pi lists a tool's guidelines in `rules` only while the tool is declared, and their guideline ("Prefer `start_background_process` over nohup, `&`, or manually backgrounding jobs with bash") steers ordinary coding work.
 
@@ -81,8 +83,10 @@ Pi renders the sections again before every model call, against the tools active 
 6. `<skills>` — skill-loading rules plus available skills from Pi's `systemPromptOptions`, as `<available_skills>` entries. Rendered only when the model can reach the `skill` tool.
 7. `<injected_context>` — injected `AGENTS.md` / `CLAUDE.md` context files from Pi's `systemPromptOptions`.
 8. `<user_appended_prompt>` — user-appended system prompt content, if present.
-9. `<system_notification_protocol>` — how to treat hidden system notifications, the `<clock>` element that the clock extension (`extensions/system/clock.ts`) adds at the start of each run, and the `<model>` and `<contextUsage>` elements from the context management hooks (`extensions/system/context-management.ts`). Pi's own `model` section names the current model in the prompt as well; the notification's `<model>` element also marks where in the conversation the model changed, so Sandpiper keeps both.
+9. `<system_notification_protocol>` — how to treat hidden notifications and the bare `<clock>`, `<model>`, and `<contextUsage>` elements from pi-session. The notification library uses `<system_notification>` and Pi custom message type `system-notification`. Sandpiper's prompt also recognizes the legacy `<sandpiper_system_notification>` tag. Pi's own `model` section names the current model; the bare `<model>` element marks where it changed in the conversation.
 10. `<environment>` — session start date, platform, and session-start VCS detection. Pi's `cwd` section carries the working directory.
+
+Sandpiper disables pi-session's default clock and context prompt guidance when it imports those factories. The reports still run: `<clock>` gives local time, time since the last message, and the previous run's elapsed time when known. `<model>` marks the first run or a model switch. `<contextUsage>` reports each new 10% step and adds a hidden notice at 80%. The hooks read branch history on resume and reset their model and context baselines after compaction.
 
 ## Templates
 

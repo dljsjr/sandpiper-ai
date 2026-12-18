@@ -2,6 +2,7 @@
 
 - **Diátaxis mode**: Explanation / working design notes
 - **Status**: Agreed with Doug on 2026-12-14; implemented for AGENT-2t5h, awaiting review. Replaces the scripted-monitor model in [Monitors](monitors.md). Reminders do not change. User docs: [Scripted monitors](../../../docs/features/monitors.md).
+- **Implementation**: [pi-background](https://git.dougstephen.dev/sandpiper/pi-background). Sandpiper registers the monitor factory in `packages/cli/sandpiper_resources.ts`.
 - **Related**: [Monitors](monitors.md), [Reminders](../../../docs/features/reminders.md), [Compaction and branch summaries](../../../docs/features/summaries.md)
 
 A monitor becomes one long-running async script. Today's model, with one handler per trigger and a fresh VM per run, could not express the work it is most useful for: following a process until a line appears and then moving on, running long stages in sequence, and reporting progress as steps complete. Control flow belongs in the language, not in a scheduler.
@@ -122,7 +123,7 @@ macOS and Linux only, as now: stopping a process tree needs POSIX process groups
 
 - **Deliver on lifecycle hooks, not idle checks**: at `turn_end` during a run, at `agent_settled` when it ends, at `session_compact` or `session_compact_failed` for manual compaction, and at once between runs. Run state comes from a flag set on `agent_start` and cleared on `agent_settled`. After an aborted run, deliver without starting a turn.
 - **One notification per boundary** carries everything waiting, within a size budget. On overflow, the newest notices go inline, final notices always included, and the rest are referenced by path.
-- **Every notice goes to the monitor's log file** in the OS temp directory, `sandpiper-monitor-<id>-….jsonl`, through Pi's output-file utility, like other output overflow. No notice is dropped or replaced by key. Exact repeats collapse inline with a count.
+- **Every notice goes to the monitor's log file** in the OS temp directory, `pi-monitor-<id>-log-….jsonl`, through Pi's output-file utility, like other output overflow. No notice is dropped or replaced by key. Exact repeats collapse inline with a count.
 
 ## Durability
 
@@ -160,7 +161,7 @@ A prototype on 2026-12-14 (Node 26, Apple M-series) confirmed each piece:
 - **Rejection tracking.** `onUnhandledRejection` reports a rejection without a handler, then again with `isHandled: true` if a handler is attached later.
 - **Throttle.** `Atomics.wait` inside the interrupt handler, in a worker, held a busy loop to 0.49 of a core at 100 ms running and 100 ms paused, and to 0.25 at 100 ms and 300 ms. The handler runs roughly every 0.1 ms of computation, about 10,000 calls in 1.2 s, with no measurable overhead.
 - **Snapshots.** A VM parked on a host call snapshots in 0.4 ms to 1.44 MB (122 KB gzipped), restores in 0.8 ms, and finishes correctly once the call is settled.
-- **Packaging.** The worker is built by its own `bun build` into `dist/`; adding it to the main build would move every output under a shared root. With code splitting, the host code can land in a shared chunk, so the worker cannot be found relative to `import.meta.url`. The host finds it from its own location instead: `dist/monitor-worker.js` when built, the TypeScript source otherwise. This worked when built, run with Node and with Bun, and from source with Bun. Node strips the types when it runs the source worker, but it does not rewrite `.js` import specifiers to `.ts`, so **the worker file must import only Node built-ins and `quickjs-wasi`**. All other logic stays on the main thread. `quickjs-wasi` becomes a direct dependency, pinned to the version pi-codemode uses (3.6.2), so its `quickjs.wasm` resolves in installed packages.
+- **Packaging.** The worker source is JavaScript in `pi-background/src/monitor-worker.js`. Sandpiper takes it from `node_modules/pi-background/src/monitor-worker.js` and puts it in `dist/monitor-worker.js`. The host resolves the worker from the source module's directory or from `dist/` when the host lands in a shared chunk. The worker imports Node built-ins and `quickjs-wasi`. The packed CLI includes `quickjs-wasi` and its `quickjs.wasm` at run time.
 
 A VM that is computing delays the host replies of other VMs in its worker. Asynchronous work runs in slices, so those VMs wait at most about one slice plus one pause. A synchronous loop never returns to the worker's event loop, so the worker cannot answer at all until it ends. Each worker therefore shares two cells with the main thread: the VM computing now, and a VM to interrupt. A per-worker watchdog interrupts a VM that has computed for 2 seconds while its worker is needed, by other VMs or by a request; disposing the computing VM interrupts it at once. A request still unanswered after 20 seconds replaces the worker and fails its VMs. `console.log` and `notify` are limited to 200 a second per VM after a burst of 1,000; the excess is dropped and counted in the log. Control messages such as `spawn` and `kill` are never dropped.
 
@@ -170,8 +171,8 @@ These carry over: the `exec`, `http`, and `read` implementations; the process, f
 
 Keep the script API out of `start_monitor`'s description, which is sent with every request once the tool is loaded, as Pi 1.9.0 did for `codemode` with `api()`. A monitor script runs unattended, so a lookup inside it cannot inform the model. The model looks the API up while writing the script instead:
 
-- **`monitor_api({ query? })`**, a deferred tool. `query` is a function name such as `spawn` or `poll`, a topic (`hooks`, `outcomes`, `limits`, `examples`), a list of these, or free text to search. It answers in compact TypeScript with short notes. Without a query, it returns a one-line index of functions.
-- **Activated with `start_monitor`.** Activating `start_monitor` also activates `monitor_api`, so writing a monitor never needs a second `tool_search`.
+- **`monitor_api({ query? })`**, deferred in Sandpiper and direct in stock Pi. `query` is a function name such as `spawn` or `poll`, a topic (`hooks`, `outcomes`, `limits`, `examples`), a list of these, or free text to search. It answers in compact TypeScript with short notes. Without a query, it returns a one-line index of functions.
+- **Activated with `start_monitor` in Sandpiper.** Loading `start_monitor` also loads `monitor_api`, so writing a monitor never needs a second `tool_search`.
 - **Errors that teach.** When a registration check rejects a call, the error includes that function's signature.
 
 ## Guidance

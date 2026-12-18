@@ -3,6 +3,7 @@
 - **Diátaxis mode**: Explanation / working design notes
 - **Status**: Implemented; awaiting acceptance. The scripted-monitor design below is superseded by the [redesign](monitors-redesign.md), now implemented; the reminder parts still apply. See [Reminders](../../../docs/features/reminders.md) and [Scripted monitors](../../../docs/features/monitors.md) for the tool contracts.
 - **Task**: AGENT-362
+- **Implementation**: [pi-background](https://git.dougstephen.dev/sandpiper/pi-background). Sandpiper registers the monitor factory in `packages/cli/sandpiper_resources.ts`.
 - **Related**: [Background processes](background-processes.md), Pi's `docs/codemode.md` (under `$PI_CODING_AGENT_PACKAGE`), the `@earendil-works/pi-codemode` package README
 
 A monitor is a task the agent sets up to wake itself when something happens: a reminder at a time, a check on an interval, or a reaction to events from a stream. It specializes background processes for that job. A background process runs any command and reports its exit. A monitor has a declared trigger, a bounded lifetime, a script with a fixed contract, and checks that run before it goes live.

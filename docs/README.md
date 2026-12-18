@@ -31,6 +31,6 @@ Sandpiper is a local coding-agent workspace built on Pi. It adds AutoTOON conver
 ## Package and extension entrypoints
 
 - [Packages](../packages/README.md)
-- [Extensions](../extensions/README.md)
+- [Extensions bundled with Sandpiper and available in stock Pi](../extensions/README.md)
 
 Agent operating rules for this repository live in [AGENTS.md](../AGENTS.md) and `.sandpiper/playbooks/`; they are separate from the public documentation.
