@@ -40,6 +40,21 @@ it('installs the Sandpiper preamble and clears inputs Sandpiper already renders'
   });
 });
 
+it('keeps just one notification protocol when a standalone extension contributes it first', () => {
+  const options: BuildSystemPromptOptions = {
+    cwd: '/project',
+    sections: { system_notification_protocol: 'Default protocol', other: 'Other section' },
+  };
+
+  takePromptOwnership(
+    options,
+    '<system_notification_protocol>Expanded protocol</system_notification_protocol>',
+    'direct',
+  );
+
+  expect(options.sections).toEqual({ other: 'Other section' });
+});
+
 it.each<{ label: string; exposure?: ToolExposure; selectedTools: string[]; hiddenTools?: string[]; covered: boolean }>([
   { label: 'deferred with tool_search', exposure: 'deferred', selectedTools: ['read', 'tool_search'], covered: true },
   { label: 'unregistered', selectedTools: ['read'], covered: false },

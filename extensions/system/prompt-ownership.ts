@@ -8,6 +8,9 @@ export function takePromptOwnership(
 ): void {
   // Pi records customPrompt in the transcript. A returned systemPrompt applies only to this run.
   options.customPrompt = preamble;
+  if (options.sections && preamble.includes('<system_notification_protocol>')) {
+    delete options.sections.system_notification_protocol;
+  }
   options.appendSystemPrompt = '';
   options.contextFiles = [];
   const { selectedTools, hiddenTools } = options;
