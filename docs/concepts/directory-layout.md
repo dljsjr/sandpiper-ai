@@ -4,12 +4,12 @@ Sandpiper stores global state under `~/.sandpiper` and project-local state under
 
 ## Global `~/.sandpiper`
 
-| Path                             | Purpose                                                                   |
-| -------------------------------- | ------------------------------------------------------------------------- |
-| `~/.sandpiper/agent/`            | Global agent configuration, guidance, skills, and sessions                |
-| `~/.sandpiper/agent/AGENTS.md`   | Global agent instructions loaded at startup                               |
-| `~/.sandpiper/agent/USER.md`     | User profile; see [Context files](context-files.md#usermd)                |
-| `~/.sandpiper/agent/sessions/`   | JSONL session logs                                                        |
+| Path                           | Purpose                                                    |
+| ------------------------------ | ---------------------------------------------------------- |
+| `~/.sandpiper/agent/`          | Global agent configuration, guidance, skills, and sessions |
+| `~/.sandpiper/agent/AGENTS.md` | Global agent instructions loaded at startup                |
+| `~/.sandpiper/agent/USER.md`   | User profile; see [Context files](context-files.md#usermd) |
+| `~/.sandpiper/agent/sessions/` | JSONL session logs                                         |
 
 ## Project `.sandpiper`
 
