@@ -1,6 +1,8 @@
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { SessionManager } from '@earendil-works/pi-coding-agent';
+import { createIdentityProcessState } from 'pi-identity';
+import type { StartupPromptDependencies } from 'pi-system-prompt-ext/startup-prompt';
 import { expect, it, vi } from 'vitest';
 import {
   createModelScript,
@@ -11,10 +13,9 @@ import {
 } from '../../devtools/testing/session-harness.js';
 import { createTestHost } from '../../devtools/testing/test-host.js';
 import { testSandbox, testSession } from '../../devtools/testing/test-session.js';
-import type { StartupPromptDependencies } from '../../packages/core/src/startup-prompt.js';
 import { loadSystemPromptTemplates } from '../../packages/core/src/system-prompt.js';
 import type { Outcome } from './reporter.js';
-import { createIdentityProcessState, registerStartupPromptHooks } from './startup-hooks.js';
+import { registerStartupPromptHooks } from './startup-hooks.js';
 
 const entryType = 'sandpiper:identity';
 const defaultIdentity = 'expert software engineer working as a coding agent';

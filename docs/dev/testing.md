@@ -27,7 +27,7 @@ Do not use bare `bun test`. It runs Bun's own test runner, not Vitest.
 
 No lane replaces modules or touches real user or installed production state. Unit tests use fakes rather than start child processes or assert on their stdout or stderr.
 
-Unit tests for the extracted extensions and the notification library live in their own [repositories](../../extensions/README.md#bundled-packages). Sandpiper keeps integration tests for these capabilities, including `extensions/autotoon/autotoon.test.ts`. These tests cover the factories as Sandpiper uses them.
+Unit tests for the bundled Pi packages and the notification library live in their own [repositories](../../extensions/README.md#bundled-packages). Sandpiper tests the integration of `pi-identity` and `pi-system-prompt-ext` with its CLI and patched Pi. The [prompt ownership contract](../../extensions/system/prompt-ownership.contract.test.ts) covers the prompt that reaches the provider. The [diagnostic tests](../../packages/cli/system_prompt_diagnostic.test.ts) cover the Sandpiper inspection path.
 
 The contract lane runs on both runtimes because the shipped CLI runs on both. Adapters are where Node and Bun differ. For example, Bun reports the exit signal of a process that cannot start as `undefined`, and Node reports `null`. The [end-to-end lane](../../devtools/e2e/README.md) has five scenarios; keep it at ten or fewer tests that start Sandpiper.
 
@@ -51,7 +51,7 @@ The startup snapshot covers the header, editor, and footer. It normalizes the sa
 
 ## Outcomes and messages
 
-Define typed outcomes for each domain, and render their messages in one function. Sandpiper-owned code sends user notices through the [shared reporter](../../extensions/system/reporter.ts). It calls `ctx.ui.notify` in interactive and RPC sessions. Without a UI, it writes to stderr through the output port, as in print and JSON modes.
+Define typed outcomes for each domain, and render their messages in one function. The packages own the types and message renderers for identity and prompt outcomes. Sandpiper-owned code sends user notices through the [shared reporter](../../extensions/system/reporter.ts). It calls `ctx.ui.notify` in interactive and RPC sessions. Without a UI, it writes to stderr through the output port, as in print and JSON modes.
 
 Do not call `console` in production code. If startup produces a notice and a session will start, hold the notice and report it at `session_start`. The interactive UI can overwrite earlier console output. Use the output port for commands that start no session, such as `--help`, `--version`, or the prompt diagnostic. Use it also for fatal startup errors and exit-time fallback notices after the terminal is restored.
 

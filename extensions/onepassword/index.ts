@@ -1,6 +1,6 @@
 import type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
+import type { CredentialPromptSources } from 'pi-system-prompt-ext/startup-hooks';
 import type { Reporter } from '../system/reporter.js';
-import type { CredentialPromptSources } from '../system/startup-hooks.js';
 import { registerSecretProvider } from './provider.js';
 import type { OnePasswordStartup } from './startup.js';
 

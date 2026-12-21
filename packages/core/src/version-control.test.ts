@@ -1,6 +1,6 @@
+import { detectVersionControl } from 'pi-system-prompt-ext/version-control';
 import { describe, expect, it } from 'vitest';
 import { createTestHost } from '../../../devtools/testing/test-host.js';
-import { detectVersionControl } from './version-control.js';
 
 describe('detectVersionControl', () => {
   const fileExists =

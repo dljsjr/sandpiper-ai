@@ -1,18 +1,22 @@
-import { describe, expect, it } from 'vitest';
 import {
   environmentBlock,
   buildSandpiperSystemPrompt as renderPreamble,
   type SandpiperBaseSystemPromptOptions,
   type SandpiperPromptSkill,
   type SandpiperSystemPromptOptions,
-} from './system-prompt.js';
-import type { SandpiperVersionControlContext } from './version-control.js';
+} from 'pi-system-prompt-ext/system-prompt';
+import type { SandpiperVersionControlContext } from 'pi-system-prompt-ext/version-control';
+import { describe, expect, it } from 'vitest';
+import { loadSystemPromptTemplates } from './system-prompt.js';
 
 function buildSandpiperSystemPrompt(
   options: Partial<SandpiperSystemPromptOptions>,
   promptOptions: SandpiperBaseSystemPromptOptions,
 ) {
-  return renderPreamble({ platform: 'darwin', sessionStartDate: '2026-09-08', ...options }, promptOptions);
+  return renderPreamble(
+    { templates: loadSystemPromptTemplates(), platform: 'darwin', sessionStartDate: '2026-09-08', ...options },
+    promptOptions,
+  );
 }
 
 function createPromptOptions(

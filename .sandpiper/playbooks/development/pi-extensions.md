@@ -18,11 +18,11 @@ Read this before changing Pi extensions, custom tools, TUI behavior, provider ad
 - For extension UI, start from "Choose an integration point" in Pi's `docs/tui.md`. Prefer `ctx.ui` methods. For rich chat content the model should not see, use `pi.appendEntry()` with `pi.registerEntryRenderer()`. Do not reach into Pi's component tree, such as the chat container behind a widget factory's `tui`; it changes between Pi versions.
 - In Sandpiper-owned code, send user notices through the shared reporter, not `ctx.ui.notify` directly. "Outcomes and messages" in `docs/dev/testing.md` has the rule.
 - Built-in extensions and the core modules they import are bundled into `dist/`. After changing them, run `bun run build` and restart Sandpiper; `/reload` does not replace the bundle.
-- Do not return `systemPrompt` from `before_agent_start`: on Pi 1.0 it forces that text for one run and is not recorded. Add prompt text through `systemPromptOptions.sections` or Sandpiper's prompt contribution channel. See `.sandpiper/docs/specs/sandpiper-system-prompt.md`.
+- Do not return `systemPrompt` from `before_agent_start`. Pi forces that text for one run and does not record it. Use `systemPromptOptions.sections` or the [`pi-system-prompt-ext` contribution channel](../../../docs/dev/prompt-contributions.md).
 
 ## Current Extension Surfaces
 
-- `extensions/system/` owns Sandpiper identity, the system prompt, session environment, and deferred tool discovery. GitHub and 1Password stay inline in `extensions/github/` and `extensions/onepassword/`.
+- `extensions/system/` owns the startup adapter, header, session environment, and deferred tool discovery. The adapter wires `pi-identity` into `pi-system-prompt-ext`. GitHub and 1Password stay inline in `extensions/github/` and `extensions/onepassword/`. Sandpiper owns its [prompt templates](../../docs/specs/sandpiper-system-prompt.md#templates).
 - `packages/cli/sandpiper_resources.ts` imports and configures the [bundled package factories](../../../extensions/README.md#bundled-packages). For their implementation and unit tests, work in the package repositories. Do not also load their standalone entrypoints in Sandpiper.
 - `extensions/chorus.ts` is parked. The CLI does not load it.
 

@@ -4,12 +4,12 @@ Sandpiper builds on Pi's extension system. When you change extension behavior in
 
 ## Choose the extension surface
 
-| Surface                                                                          | Use for                                                                                      |
-| -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `extensions/system/`                                                             | Sandpiper identity, startup, system prompt, session environment, and deferred tool discovery |
-| `extensions/github/` and `extensions/onepassword/`                               | Sandpiper's credential and identity integrations                                             |
-| [Standalone extension repositories](../../extensions/README.md#bundled-packages) | Session tools, web, background processes and monitors, AutoTOON, and Tattler                 |
-| `packages/cli/sandpiper_resources.ts`                                            | Sandpiper factory registration and host-specific options                                     |
+| Surface                                                                          | Use for                                                                                                               |
+| -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| [`extensions/system/`](../../extensions/system/)                                 | Startup wiring, header, session environment, and deferred tool discovery                                              |
+| `extensions/github/` and `extensions/onepassword/`                               | Sandpiper's credential and identity integrations                                                                      |
+| [Standalone extension repositories](../../extensions/README.md#bundled-packages) | Session tools, web, background processes and monitors, AutoTOON, Tattler, `--identity`, and system prompt composition |
+| `packages/cli/sandpiper_resources.ts`                                            | Sandpiper factory registration and host-specific options                                                              |
 
 Keep entrypoints thin. Put reusable logic in package-owned modules or extension-local framework-independent modules, then wire that logic to Pi APIs at the edge.
 
@@ -60,7 +60,9 @@ Do not poll `ctx.isIdle()` on a timer or use it to infer run state from inside e
 
 ## Work from source
 
-To change a bundled package, work in its own repository, then update Sandpiper's dependency pin. To change how Sandpiper uses a package, start in `packages/cli/sandpiper_resources.ts`. Run `bun run build` after changing either the pin or the Sandpiper wiring. Sandpiper bundles the factories. Pi loads additional file-backed extensions through jiti.
+To change a bundled package, work in its own repository, then update Sandpiper's dependency pin and run `bun install`. To change how Sandpiper uses a package, start in [`packages/cli/sandpiper_resources.ts`](../../packages/cli/sandpiper_resources.ts). Run `bun run build` after changing either the pin or the Sandpiper wiring. Sandpiper bundles the factories. Pi loads additional file-backed extensions through jiti.
+
+For identity and prompts, [`startup-hooks.ts`](../../extensions/system/startup-hooks.ts) connects the typed `pi-identity` resolver to `pi-system-prompt-ext`. Edit the [Sandpiper Markdown templates](../../packages/core/system-prompt/) in this repository to change the product's prompt prose. Use [prompt contributions](prompt-contributions.md) or native Pi sections to add extension-owned text.
 
 Use package tests for the package's behavior. Use Sandpiper integration tests for factory options, prompt and lifecycle behavior, and CLI interactions. See [Build system](build-system.md) for the build flow.
 

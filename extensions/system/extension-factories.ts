@@ -1,16 +1,12 @@
 import type { ExtensionAPI, ExtensionFactory } from '@earendil-works/pi-coding-agent';
+import type { IdentityProcessState } from 'pi-identity';
+import type { CredentialPromptSources, StartupPromptDiagnosticCommand } from 'pi-system-prompt-ext/startup-hooks';
+import type { StartupPromptDependencies } from 'pi-system-prompt-ext/startup-prompt';
 import type { Host } from '../../packages/core/src/host.js';
-import type { StartupPromptDependencies } from '../../packages/core/src/startup-prompt.js';
 import { registerDeferredToolHooks } from './deferred-tools.js';
 import type { Reporter } from './reporter.js';
 import { registerStartupHeader } from './startup-header.js';
-import {
-  type CredentialPromptSources,
-  type IdentityProcessState,
-  registerSessionContinuityHooks,
-  registerStartupPromptHooks,
-  type StartupPromptDiagnosticCommand,
-} from './startup-hooks.js';
+import { registerSessionContinuityHooks, registerStartupPromptHooks } from './startup-hooks.js';
 
 export interface SandpiperIdentityExtensionOptions {
   readonly host: Pick<Host, 'env' | 'platform' | 'now' | 'run' | 'setExitCode'>;

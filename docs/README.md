@@ -26,7 +26,7 @@ Sandpiper is a local coding-agent workspace built on Pi. It adds AutoTOON conver
 - [Testing](dev/testing.md) - test lanes, the test environment, and the lint gate.
 - [Environment variables](dev/env-vars.md) - `SANDPIPER_*` / `PI_*` mirroring and config lookup.
 - [Pi extension development](dev/pi-extension-development.md) - how Sandpiper uses Pi extension surfaces and where to check Pi API docs.
-- [Cross-extension prompt contributions](dev/prompt-contributions.md) - lifecycle-based coordination for extensions contributing system prompt content.
+- [Cross-extension prompt contributions](dev/prompt-contributions.md) - how extensions add prompt content through `pi-system-prompt-ext`.
 
 ## Package and extension entrypoints
 

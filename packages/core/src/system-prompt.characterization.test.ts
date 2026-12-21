@@ -1,16 +1,17 @@
-import { describe, expect, it } from 'vitest';
 import {
   buildSandpiperSystemPrompt,
   type SandpiperBaseSystemPromptOptions,
   type SandpiperSystemPromptOptions,
-} from './system-prompt.js';
+} from 'pi-system-prompt-ext/system-prompt';
+import { describe, expect, it } from 'vitest';
+import { loadSystemPromptTemplates } from './system-prompt.js';
 
 // Each case pins one complete rendered prompt in __snapshots__/system-prompt/<name>.txt. After an
 // intended prompt change, review the snapshot diff and update with `bun run test:vitest -- -u`.
 
 interface PromptCase {
   readonly name: string;
-  readonly options: Omit<SandpiperSystemPromptOptions, 'platform'>;
+  readonly options: Omit<SandpiperSystemPromptOptions, 'platform' | 'templates'>;
   readonly promptOptions: SandpiperBaseSystemPromptOptions;
 }
 
@@ -119,7 +120,7 @@ const CASES: readonly PromptCase[] = [
 
 async function renderPrompt({ options, promptOptions }: PromptCase): Promise<string> {
   const { text } = buildSandpiperSystemPrompt(
-    { platform: 'darwin', sessionStartDate: '2026-09-08', ...options },
+    { templates: loadSystemPromptTemplates(), platform: 'darwin', sessionStartDate: '2026-09-08', ...options },
     promptOptions,
   );
   return text;

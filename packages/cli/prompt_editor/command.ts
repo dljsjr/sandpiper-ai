@@ -1,5 +1,5 @@
+import { getSandpiperUserProfilePath } from 'pi-system-prompt-ext/user-profile';
 import type { Host } from '../../core/src/host.js';
-import { getSandpiperUserProfilePath } from '../../core/src/user-profile.js';
 import { promptEditorPage } from '../build/prompt-editor-page.js' with { type: 'macro' };
 import { runPromptDiagnostic } from './diagnostic.js';
 import { loadGlimpse, openGlimpseWindow } from './glimpse.js';

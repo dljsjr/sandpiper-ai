@@ -32,6 +32,8 @@ A tool is _declared_ when it is in `selectedTools` and not in `hiddenTools`.
 | `cwd`              | Always                                                                                            | The working directory, with backslashes replaced by forward slashes                                                                                                                                                                                                                         |
 | Extension sections | An extension sets `systemPromptOptions.sections[name]` in `before_agent_start`                    | The extension's text                                                                                                                                                                                                                                                                        |
 
+The standalone `pi-identity` and `pi-system-prompt-ext` entries use additive extension sections in stock Pi and do not set `customPrompt`. Sandpiper uses a patched Pi to keep `tools` and `rules` alongside its product preamble.
+
 Section names must match `^[a-z][a-z0-9_-]*$`, and `preamble` is reserved for Pi. Pi throws an error for a name that breaks either rule. An extension section with empty text is ignored. A non-empty extension section named after a built-in section, such as `cwd`, replaces that section's text in place. Other extension sections follow `cwd`, in the order they were added.
 
 ## `codemode`

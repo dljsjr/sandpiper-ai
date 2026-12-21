@@ -1,6 +1,9 @@
 import { join } from 'node:path';
 import { getCurrentSystemMessage } from '@earendil-works/pi-ai';
 import type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
+import { SANDPIPER_PROMPT_CONTRIBUTION_CHANNEL } from 'pi-system-prompt-ext/prompt-contributions';
+import type { RenderedText } from 'pi-system-prompt-ext/prompt-template';
+import type { StartupPromptDependencies } from 'pi-system-prompt-ext/startup-prompt';
 import { expect, it, vi } from 'vitest';
 import {
   createModelScript,
@@ -11,9 +14,6 @@ import {
 import { createTestHost } from '../../devtools/testing/test-host.js';
 import { createTestReporter } from '../../devtools/testing/test-reporter.js';
 import { testSandbox, testSession } from '../../devtools/testing/test-session.js';
-import type { RenderedText } from '../../packages/core/src/prompt-template.js';
-import type { StartupPromptDependencies } from '../../packages/core/src/startup-prompt.js';
-import { SANDPIPER_PROMPT_CONTRIBUTION_CHANNEL } from './prompt-contributions.js';
 import {
   registerSessionContinuityHooks,
   registerStartupPromptHooks,
@@ -100,32 +100,35 @@ it('aborts the turn before a model request and sets a print exit status when con
   expect(model.requests).toEqual([]);
 });
 
-it('persists the first local start date and session paths across turns and resumes', async () => {
-  const box = await testSandbox();
-  const model = createModelScript({ text: 'first' }, { text: 'second' }, { text: 'resumed' });
-  const first = await open(box, model, { session: 'new-file' });
-  await first.proc.prompt('hello');
-  first.fake.setTime(new Date(2026, 8, 10, 10).getTime());
-  await first.proc.prompt('again');
-  const file = first.proc.sessionFile();
-  if (!file) throw new Error('Session not saved');
-  expect(first.fake.host.env).toEqual({
-    SANDPIPER_SESSION_ID: first.proc.session.sessionManager.getSessionId(),
-    SANDPIPER_SESSION_FILE: file,
-  });
-  await first.proc.dispose();
-  const nextHost = createTestHost({ now: new Date(2026, 8, 11, 10).getTime() });
-  const next = await open(box, model, { session: { open: file } }, { host: nextHost.host });
-  await next.proc.prompt('resume');
-  expect(
-    next.proc.entries().filter((entry) => entry.type === 'custom' && entry.customType === dateEntry),
-  ).toMatchObject([{ data: { version: 1, date: '2026-09-09' } }]);
-  expect(
-    [...first.buildSystemPrompt.mock.calls, ...next.buildSystemPrompt.mock.calls].map(
-      ([input]) => input.sessionStartDate,
-    ),
-  ).toEqual(Array(3).fill('2026-09-09'));
-});
+it.each([undefined, 'User-provided prompt'])(
+  'preserves the original start date and session paths across turns and resume (initial prompt: %s)',
+  async (systemPrompt) => {
+    const box = await testSandbox();
+    const model = createModelScript({ text: 'first' }, { text: 'second' }, { text: 'resumed' });
+    const first = await open(box, model, { session: 'new-file', resources: { systemPrompt } });
+    await first.proc.prompt('hello');
+    first.fake.setTime(new Date(2026, 8, 10, 10).getTime());
+    await first.proc.prompt('again');
+    const file = first.proc.sessionFile();
+    if (!file) throw new Error('Session not saved');
+    expect(first.fake.host.env).toEqual({
+      SANDPIPER_SESSION_ID: first.proc.session.sessionManager.getSessionId(),
+      SANDPIPER_SESSION_FILE: file,
+    });
+    await first.proc.dispose();
+    const nextHost = createTestHost({ now: new Date(2026, 8, 11, 10).getTime() });
+    const next = await open(box, model, { session: { open: file } }, { host: nextHost.host });
+    await next.proc.prompt('resume');
+    expect(
+      next.proc.entries().filter((entry) => entry.type === 'custom' && entry.customType === dateEntry),
+    ).toMatchObject([{ data: { version: 1, date: '2026-09-09' } }]);
+    expect(
+      [...first.buildSystemPrompt.mock.calls, ...next.buildSystemPrompt.mock.calls].map(
+        ([input]) => input.sessionStartDate,
+      ),
+    ).toEqual(Array(systemPrompt ? 1 : 3).fill('2026-09-09'));
+  },
+);
 
 it('collects public startup contributions once, deduplicates ids and orders phases', async () => {
   const model = createModelScript({ text: 'first' }, { text: 'second' });

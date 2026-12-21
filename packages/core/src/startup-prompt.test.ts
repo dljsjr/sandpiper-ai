@@ -1,10 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { createTestHost } from '../../../devtools/testing/test-host.js';
 import {
   buildSandpiperStartupPrompt,
   loadStartupPromptContext,
   type StartupPromptDependencies,
-} from './startup-prompt.js';
+} from 'pi-system-prompt-ext/startup-prompt';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createTestHost } from '../../../devtools/testing/test-host.js';
 import { loadSystemPromptTemplates } from './system-prompt.js';
 
 const promptOptions = { cwd: '/repo' };

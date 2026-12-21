@@ -13,7 +13,7 @@ When a candidate becomes a task, or is rejected, remove it from this list. After
 
 **Idea**: return Sandpiper's prompt blocks, such as `<user_profile>`, `<harness_docs>`, and `<environment>`, as Pi sections instead of one preamble, so that a change to one block travels as a per-section update.
 
-**State**: not adopted. `extensions/system/startup-hooks.ts` sets the whole rendered prompt as `customPrompt`, which Pi records as the `preamble` section. Three things constrain it:
+**State**: not adopted in Sandpiper. [`extensions/system/startup-hooks.ts`](../../../extensions/system/startup-hooks.ts) configures `pi-system-prompt-ext` to set the whole rendered prompt as `customPrompt`. Pi records it as the `preamble` section. The package uses additive sections in stock Pi, but switching Sandpiper to that path would change its prompt. Three things constrain it:
 
 - Without a `customPrompt`, Pi renders its own default preamble and `docs` section, so the identity text would stay in the preamble.
 - Extension sections follow Pi's `cwd` section, so the blocks would move after Pi's `tools` and `rules` and change the prompt's order.

@@ -23,7 +23,7 @@ Bundling is a size choice, not a requirement. Running the source TypeScript dire
 | `packages/core/system-prompt/`                     | System prompt templates, read at run time                                        |
 | `docs/`, `README.md`, `CONTRIBUTING.md`, `LICENSE` | Root-owned documentation and license, packed directly                            |
 
-The CLI bundles built-in extensions by importing their factories in `packages/cli/sandpiper_resources.ts`. Pi loads additional user and project extensions from TypeScript through jiti. Core and extension modules need no separate JavaScript or declaration build.
+The CLI bundles built-in extensions through the factory wiring in [`packages/cli/sandpiper_resources.ts`](../../packages/cli/sandpiper_resources.ts). Pi loads additional user and project extensions from TypeScript through jiti. Core and extension modules need no separate JavaScript or declaration build.
 
 The source shims also run directly in development. Each main function sets the Pi environment before the shim loads Pi. They read product metadata from the same package in either layout. A local Pi patch resolves Pi assets from the coding-agent dependency instead. Startup does not write into the installation.
 
@@ -39,7 +39,7 @@ The mise tools mcporter, jscpd, hike, and lizard are developer conveniences, not
 
 With one root manifest and no workspaces, Bun installs every dependency into the root `node_modules/` directory. Extension dependencies resolve from there.
 
-One root `package.json` and `bun.lock` own all dependencies. Use exact registry versions and relative imports for internal source modules. The five [bundled Pi packages](../../extensions/README.md#bundled-packages) and the `pi-system-notifications` library are `devDependencies`. Each uses a public `git+https` URL and the full commit hash, in the form `git+https://git.dougstephen.dev/git/sandpiper/NAME#<full-commit-hash>`. The build bundles their imported code. Sandpiper does not install them as Pi packages at run time.
+One root `package.json` and `bun.lock` own all dependencies. Use exact registry versions and relative imports for internal source modules. The seven [bundled Pi packages](../../extensions/README.md#bundled-packages), including `pi-identity` and `pi-system-prompt-ext`, are `devDependencies`. The shared `pi-system-notifications` library is also a `devDependency`, but is not a Pi package. Each uses a public `git+https` URL and the full commit hash, in the form `git+https://git.dougstephen.dev/git/sandpiper/NAME#<full-commit-hash>`. The build bundles their imported code. Sandpiper does not install them as Pi packages at run time.
 
 The `@earendil-works/pi-*` packages, jsdom, and the 1Password SDK remain runtime dependencies. A second `bun build` produces `dist/monitor-worker.js` from `node_modules/pi-background/src/monitor-worker.js`. The worker loads `quickjs.wasm` from `quickjs-wasi`, which the CLI packs through `bundledDependencies`. The 1Password SDK loads its WebAssembly file from `@1password/sdk-core` at run time.
 
@@ -55,7 +55,7 @@ The patch changes thirteen JavaScript modules and three TypeScript declaration f
 
 - `dist/cli/agent-dir-arg.js` keeps `PI_CODING_AGENT_DIR` equal to `SANDPIPER_CODING_AGENT_DIR` when `--agent-dir` sets the profile.
 - `dist/core/model-runtime.js` registers the Google AI Ultra provider only for stock Pi. Google approves its OAuth client for Pi alone. Sandpiper does not offer that sign-in.
-- `dist/core/system-prompt.js` links the default prompt to Pi's README, docs, and examples. It preserves the tools and rules sections when Sandpiper supplies a custom prompt. It also adds a `deferredTools` option. When `tool_search` is declared, the tools section lists the deferred tools that are not loaded yet in a `<deferred_tools>` block. `dist/core/system-prompt.d.ts` declares the option.
+- `dist/core/system-prompt.js` links the default prompt to Pi's README, docs, and examples. It preserves the tools and rules sections when `customPrompt` is set, whether by the user or by Sandpiper's prompt hook. It also adds a `deferredTools` option. When `tool_search` is declared, the tools section lists the deferred tools that are not loaded yet in a `<deferred_tools>` block. `dist/core/system-prompt.d.ts` declares the option.
 - `dist/index.js` exports `isMcpToolName` for Sandpiper's deferred tool prompt hook, which excludes tools covered by Pi's MCP prompt sections. It also exports `applyAgentDirArg`, which selects the agent profile before Sandpiper loads 1Password settings. `dist/index.d.ts` declares both exports. `pi-background` uses its own buffer, so the patch does not export Pi's `OutputAccumulator`.
 - `dist/config.js` resolves themes, UI assets, HTML export templates, and Pi's docs and examples from `PI_CODING_AGENT_PACKAGE`. Product metadata and Sandpiper's docs still come from `PI_PACKAGE_DIR`.
 - `dist/extensions/codemode/tool.js` and `dist/core/auth-guidance.js` link to the codemode, providers, and models guides in the Pi package.
@@ -72,7 +72,7 @@ The patch is tied to an exact Pi version. Redo it after each Pi upgrade:
 3. Compare each reapplied block with the Pi code around it. A block that copies Pi's text does not follow a change in Pi.
 4. Run `find node_modules/@earendil-works/pi-coding-agent -name '*.orig' -o -name '*.rej'`. It must print nothing.
 5. Run `bun patch --commit 'node_modules/@earendil-works/pi-coding-agent'`. Delete any `.bun-tag-*` entries from the new patch. Remove the old patch file and its `patchedDependencies` entry in `package.json` if Bun leaves them. Run `grep '^diff' patches/*.patch`. It must list only the files named above.
-6. Run `bun run test:vitest -- devtools/testing/session-harness.test.ts extensions/system/identity-resume.test.ts extensions/system/prompt-ownership.contract.test.ts extensions/system/deferred-tools-prompt.test.ts extensions/system/background-process-tools.test.ts packages/cli/pi_asset_paths.contract.test.ts devtools/e2e/identity-resume.e2e.test.ts`, then run the full checks.
+6. Run `bun run test:vitest -- devtools/testing/session-harness.test.ts extensions/system/prompt-ownership.contract.test.ts extensions/system/deferred-tools-prompt.test.ts extensions/system/background-process-tools.test.ts packages/cli/pi_asset_paths.contract.test.ts packages/cli/system_prompt_diagnostic.test.ts devtools/e2e/identity-resume.e2e.test.ts`, then run the full checks.
 7. Compare `PI_SUBCOMMANDS` in `packages/cli/standalone_main.ts` with the commands that Pi's `main.js` dispatches before it parses flags. Pi exports no list, so a new Pi subcommand would otherwise lose `--version` to Sandpiper's version output.
 
 ## CLI tarball

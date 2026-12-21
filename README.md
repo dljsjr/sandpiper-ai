@@ -4,7 +4,7 @@ A powerful pair programming coding agent built on [pi-coding-agent](https://gith
 
 The repository builds the `sandpiper` runtime and its system-prompt diagnostic. The CLI also runs from a packed npm installation without a source checkout.
 
-Sandpiper bundles extensions for session tools, background work, web access, JSON conversion, and peer messaging. You can also use these packages in stock Pi without the Sandpiper CLI. See [Extensions](extensions/README.md) for the package list.
+Sandpiper bundles seven Pi packages. They cover session tools, background work, web access, JSON conversion, peer messaging, identity overrides, and system prompt extensions. You can also use the packages in stock Pi without the Sandpiper CLI. See [Extensions](extensions/README.md) for the package list and the differences in stock Pi.
 
 ## What Sandpiper Adds
 
@@ -35,7 +35,7 @@ packages/cli/bin/sandpiper  # Launch Sandpiper in interactive mode
 
 Run `sandpiper --session <id>` to resume a saved session. Sandpiper restores the values of `--identity` and `--tattler-id` from the session, so you do not need to repeat those flags.
 
-To replace the saved identity, pass `--identity <text-or-file>` when you start Sandpiper. If the flag names a file, Sandpiper saves its text and does not read the file again on resume. A saved Tattler ID takes precedence over a new `--tattler-id` flag.
+To replace the saved identity, pass `--identity <text-or-file>` when you start Sandpiper. The bundled `pi-identity` package saves the text of a file and does not read it again on resume. A saved Tattler ID takes precedence over a new `--tattler-id` flag.
 
 ## Documentation
 
@@ -59,7 +59,7 @@ sandpiper-ai/
 │   ├── dev/             # Developer documentation
 │   └── concepts/        # Conceptual/reference documentation
 ├── extensions/          # Sandpiper-owned extensions and integration tests
-│   ├── system/          # Startup, identity, and prompt hooks
+│   ├── system/          # Startup wiring, header, session environment, and deferred tools
 │   ├── github/          # GitHub identity integration
 │   ├── onepassword/     # 1Password integration
 │   └── chorus.ts        # Chorus rooms (parked, not loaded)
@@ -79,7 +79,7 @@ bun run build     # Build both commands and shared chunks under root dist/
 bun run pack:cli  # Build, then pack the root product under dist/
 ```
 
-`pack:cli` uses ordinary `bun pm pack --ignore-scripts --destination ./dist`, not a pack wrapper. The package includes root documentation, the license, and patched runtime dependencies directly. It ships no built-in skills, prompt templates, or custom themes.
+`pack:cli` uses ordinary `bun pm pack --ignore-scripts --destination ./dist`, not a pack wrapper. The package includes Sandpiper's system prompt templates, root documentation, the license, and patched runtime dependencies. It ships no built-in skills, Pi prompt templates, or custom themes.
 
 See [Pack the CLI](docs/dev/build-workflows.md#pack-the-cli) for tarball installation and verification. The installed commands start on Node.js. To run a command on Bun 1.4.4 or later, pass Bun the path to the installed launcher:
 

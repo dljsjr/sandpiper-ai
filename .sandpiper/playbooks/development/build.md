@@ -17,10 +17,10 @@ Read this before you change build scripts, package metadata, or generated output
 - Keep the product identity `sandpiper-ai-cli` and existing `packages/cli/bin/` launcher paths.
 - Pack root documentation and the license directly. Do not add staging, temporary package directories, or metadata sidecars.
 - The product ships no built-in skills, Pi prompt templates, or custom themes. Pi loads user, project, settings-configured, and package resources. Do not add a product-owned resource location.
-- `packages/core/system-prompt/` holds Sandpiper's system prompt templates. They are not Pi prompt templates. The root file list packs them directly, and core reads them at run time in both layouts.
+- `packages/core/system-prompt/` holds Sandpiper's system prompt templates. They are not Pi prompt templates. The root file list packs them directly. Core loads them at run time in both layouts and passes them to `pi-system-prompt-ext` for rendering.
 - The CLI bundles the extension factories in `packages/cli/sandpiper_resources.ts`. Pi loads additional user and project extensions from source TypeScript. Do not add a separate extension build step.
 - Core and extension-local modules use source TypeScript. Do not restore separate JavaScript or declaration emission.
-- Keep one root manifest and lockfile. Pin registry dependencies to exact versions and external bundled packages to full Git commit hashes. Use relative imports for internal source modules.
+- Keep one root manifest and lockfile. Pin registry dependencies to exact versions. Pin bundled packages and libraries by public `git+https` URL with the full Git commit hash. Use relative imports for internal source modules.
 - Run `bun check` after package metadata changes, including Knip's unused dependency check.
 - Sandpiper patches `@earendil-works/pi-coding-agent` locally through `patches/` and `patchedDependencies`. Redo the patch after each Pi version change. Follow "Local Pi patch" in `docs/dev/build-system.md`.
 

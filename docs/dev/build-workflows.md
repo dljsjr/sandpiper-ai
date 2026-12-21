@@ -4,12 +4,14 @@ Use this guide to select the build and verification commands for a change. Use B
 
 ## Choose the command
 
-| You changed                                  | Build command                                                 |
-| -------------------------------------------- | ------------------------------------------------------------- |
-| CLI, built-in extension, or core source      | `bun run build`                                               |
-| Root build scripts or product metadata       | `bun run build`                                               |
-| Public documentation or license              | No build required. Pack again to refresh the tarball.         |
-| Configured custom skills, prompts, or themes | No application build. Update the separately managed resource. |
+| You changed                                  | Build command                                                       |
+| -------------------------------------------- | ------------------------------------------------------------------- |
+| CLI, built-in extension, or core source      | `bun run build`                                                     |
+| Root build scripts or product metadata       | `bun run build`                                                     |
+| Bundled Pi package pin                       | `bun install`, then `bun run build`                                 |
+| Sandpiper system prompt Markdown             | No build required. Start a new session to read the templates again. |
+| Public documentation or license              | No build required. Pack again to refresh the tarball.               |
+| Configured custom skills, prompts, or themes | No application build. Update the separately managed resource.       |
 
 ## Run tests while developing
 
@@ -57,7 +59,7 @@ bun pm pack --ignore-scripts --destination ./dist
 
 This direct packing command does not build the runtime.
 
-The tarball includes root output, stable launchers, public documentation, the license, and patched runtime dependencies. It omits built-in skills, prompt templates, and custom themes. No staging directory or pack wrapper is needed.
+The tarball includes root output, stable launchers, Sandpiper's system prompt templates, public documentation, the license, and patched runtime dependencies. It omits built-in skills, Pi prompt templates, and custom themes. No staging directory or pack wrapper is needed.
 
 Use npm to install the tarball without installation scripts. The installed commands start on Node.js 24.15.0 or later in the 24.x line, or Node.js 26 or later:
 
@@ -109,7 +111,7 @@ The bin shims require root `dist/` output. Dependency installation does not crea
 
 ### Custom resources use old behavior
 
-Update the configured resource files or their separately installed package. The product ships no resources of its own. Pi loads user, project, settings-configured, and package resources at runtime. Standalone packages such as Journal are installed and updated separately.
+Update the configured resource files or their separately installed package. Pi loads user, project, settings-configured, and package resources at runtime. Standalone packages such as Journal are installed and updated separately.
 
 ### A dependency cannot be resolved
 

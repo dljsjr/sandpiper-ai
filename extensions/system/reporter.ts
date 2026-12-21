@@ -3,7 +3,9 @@ import {
   type BackgroundProcessOutcome,
   renderBackgroundProcessOutcome,
 } from 'pi-background/src/background-process-outcome';
+import { type IdentityOutcome, renderIdentityOutcome } from 'pi-identity/identity-outcome';
 import { formatSkillLoadFailure, type SkillOutcome } from 'pi-session/skill-outcome';
+import { type PromptOutcome, renderPromptOutcome } from 'pi-system-prompt-ext/prompt-outcome';
 // The launcher creates the reporter before Pi reads its package environment. Import only the renderers here.
 import { renderTattlerOutcome, type TattlerOutcome } from 'pi-tattler/tattler-outcome';
 import { renderWebFetchOutcome, type WebFetchOutcome } from 'pi-web/web-fetch/web-fetch-outcome';
@@ -11,8 +13,6 @@ import { renderWebSearchOutcome, type WebSearchOutcome } from 'pi-web/web-search
 import { type GitHubOutcome, renderGitHubOutcome } from '../github/github-outcome.js';
 import { type OnePasswordOutcome, renderOnePasswordOutcome } from '../onepassword/onepassword-outcome.js';
 import { type DeferredToolOutcome, renderDeferredToolOutcome } from './deferred-tool-outcome.js';
-import { type IdentityOutcome, renderIdentityOutcome } from './identity-outcome.js';
-import { type PromptOutcome, renderPromptOutcome } from './prompt-outcome.js';
 
 export type Outcome =
   | IdentityOutcome

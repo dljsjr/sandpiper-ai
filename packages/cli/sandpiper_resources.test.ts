@@ -1,4 +1,5 @@
 import { createToolSearchExtension } from '@earendil-works/pi-coding-agent';
+import type { StartupPromptDependencies } from 'pi-system-prompt-ext/startup-prompt';
 import type { executeWebFetchTool } from 'pi-web/web-fetch/tool-operation';
 import type { executeWebSearchTool } from 'pi-web/web-search/tool-operation';
 import { expect, it, vi } from 'vitest';
@@ -7,7 +8,6 @@ import { createTestTattlerTransport } from '../../devtools/testing/tattler-trans
 import { createTestHost } from '../../devtools/testing/test-host.js';
 import { testSandbox, testSession } from '../../devtools/testing/test-session.js';
 import { createOnePasswordStartup } from '../../extensions/onepassword/startup.js';
-import type { StartupPromptDependencies } from '../core/src/startup-prompt.js';
 import {
   createNeutralCapabilityExtensionFactories,
   createSandpiperExtensionFactories,

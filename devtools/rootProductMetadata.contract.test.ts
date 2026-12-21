@@ -73,8 +73,10 @@ describe('root Sandpiper product', () => {
     for (const name of [
       'pi-autotoon',
       'pi-background',
+      'pi-identity',
       'pi-session',
       'pi-system-notifications',
+      'pi-system-prompt-ext',
       'pi-tattler',
       'pi-web',
     ]) {

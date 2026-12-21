@@ -4,18 +4,14 @@ Shared core utilities used across Sandpiper CLI modules and extensions. Framewor
 
 ## Modules
 
-| Module                    | Description                                                                         |
-| ------------------------- | ----------------------------------------------------------------------------------- |
-| `host.ts`, `node-host.ts` | Process and Fetch API port and its production adapter                               |
-| `session-continuity.ts`   | Set `SANDPIPER_SESSION_ID` and `SANDPIPER_SESSION_FILE` for a session               |
-| `prompt-template.ts`      | Parse and render `{{name}}` prompt templates with a source map of editable spans    |
-| `startup-prompt.ts`       | Assemble Sandpiper startup prompt context for the Pi adapter                        |
-| `system-prompt.ts`        | Render the Sandpiper system prompt from the templates in `system-prompt/`           |
-| `user-profile.ts`         | Read `USER.md` from the agent directory                                             |
-| `utils.ts`                | Small shared helpers (`withTimeout`, `errorMessage`, `isRecord`, session short IDs) |
-| `version-control.ts`      | Detect whether the working directory uses jj, git, or neither                       |
+| Module                                     | Description                                                                         |
+| ------------------------------------------ | ----------------------------------------------------------------------------------- |
+| `host.ts`, `node-host.ts`                  | Process and Fetch API port and its production adapter                               |
+| `session-continuity.ts`                    | Set `SANDPIPER_SESSION_ID` and `SANDPIPER_SESSION_FILE` for a session               |
+| [`system-prompt.ts`](src/system-prompt.ts) | Resolve the product template directory and load its Markdown files                  |
+| `utils.ts`                                 | Small shared helpers (`withTimeout`, `errorMessage`, `isRecord`, session short IDs) |
 
-The background-process and monitor implementations live in [pi-background](https://git.dougstephen.dev/sandpiper/pi-background). Hidden message formatting and delivery come from [pi-system-notifications](https://git.dougstephen.dev/sandpiper/pi-system-notifications). Sandpiper still owns its prompt templates.
+The background-process and monitor implementations live in [pi-background](https://git.dougstephen.dev/sandpiper/pi-background). Hidden message formatting and delivery come from [pi-system-notifications](https://git.dougstephen.dev/sandpiper/pi-system-notifications). The renderer, template syntax, source maps, skill-tool reachability, `USER.md` loading, and version-control detection live in [pi-system-prompt-ext](https://git.dougstephen.dev/sandpiper/pi-system-prompt-ext). Sandpiper owns and loads its template files.
 
 ## System prompt templates
 

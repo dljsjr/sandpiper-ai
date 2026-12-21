@@ -27,12 +27,12 @@ import {
   SessionManager,
   SettingsManager,
 } from '@earendil-works/pi-coding-agent';
+import { type EditableSpan, type RenderedText, verifyEditableSpans } from 'pi-system-prompt-ext/prompt-template';
+import type { SandpiperAppendSystemPromptPart, SystemPromptBlock } from 'pi-system-prompt-ext/system-prompt';
 import type { TattlerTransport } from 'pi-tattler';
 import type { OnePasswordStartup } from '../../extensions/onepassword/startup.js';
 import { createReporter } from '../../extensions/system/reporter.js';
 import type { Host } from '../core/src/host.js';
-import { type EditableSpan, type RenderedText, verifyEditableSpans } from '../core/src/prompt-template.js';
-import type { SandpiperAppendSystemPromptPart, SystemPromptBlock } from '../core/src/system-prompt.js';
 import type { SandpiperExtensionDeps } from './sandpiper_resources.js';
 
 const DIAGNOSTIC_COMMAND = '__sandpiper-system-prompt';

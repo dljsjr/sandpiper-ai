@@ -1,15 +1,15 @@
 import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { type EditableSpan, verifyEditableSpans } from './prompt-template.js';
+import { type EditableSpan, verifyEditableSpans } from 'pi-system-prompt-ext/prompt-template';
 import {
   buildSandpiperSystemPrompt,
   environmentBlock,
-  loadSystemPromptTemplates,
   type SandpiperBaseSystemPromptOptions,
   type SandpiperSystemPromptOptions,
-} from './system-prompt.js';
+} from 'pi-system-prompt-ext/system-prompt';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { loadSystemPromptTemplates } from './system-prompt.js';
 
 function uncovered(text: string, spans: readonly EditableSpan[]): string[] {
   const segments: string[] = [];
@@ -23,7 +23,11 @@ function uncovered(text: string, spans: readonly EditableSpan[]): string[] {
   return segments;
 }
 
-const RENDER_DEFAULTS = { platform: 'darwin', sessionStartDate: '2026-09-08' } as const;
+const RENDER_DEFAULTS = {
+  templates: loadSystemPromptTemplates(),
+  platform: 'darwin',
+  sessionStartDate: '2026-09-08',
+} as const;
 
 describe('system prompt source map', () => {
   let root: string;

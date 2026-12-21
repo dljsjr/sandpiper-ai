@@ -8,7 +8,7 @@ Sandpiper-branded CLI runtime around [pi-coding-agent](https://github.com/badlog
 
 This path does not install Sandpiper into Pi to load its own behavior.
 
-Sandpiper stores the resolved `--identity` and `--tattler-id` values with the session. A resume restores both without the flags. An explicit `--identity` at process startup replaces the stored override.
+The bundled `pi-identity` and `pi-tattler` packages store the resolved `--identity` and `--tattler-id` values with the session. A resume restores both without the flags. An explicit `--identity` at process startup replaces the stored override.
 
 Run `sandpiper --version` to print both the Sandpiper and Pi versions.
 
@@ -37,9 +37,9 @@ bun run sandpiper-built -- --help
 packages/cli/bin/sandpiper --help
 ```
 
-Both CLI entrypoints use the inline factories in `sandpiper_resources.ts`. These include Sandpiper's identity and credential integrations and the [bundled Pi packages](../../extensions/README.md). Do not install those packages again in Sandpiper's settings. Resource discovery uses `resources_discover` without a staging step. The built runtime requires no source checkout and creates no metadata sidecar.
+Both CLI entrypoints use the inline factories in [`sandpiper_resources.ts`](sandpiper_resources.ts). These wire the [bundled Pi packages](../../extensions/README.md#bundled-packages) into Sandpiper's startup and credential integrations. Do not install those packages again in Sandpiper's settings. Resource discovery uses `resources_discover` without a staging step. The built runtime requires no source checkout and creates no metadata sidecar.
 
-Sandpiper bundles no skills, prompt templates, or custom themes. Stock themes come from Pi, and user, project, settings-configured, and package resources still load through Pi. `SANDPIPER_STANDALONE_PACKAGE_DIR` selects an existing metadata package and does not generate files.
+Sandpiper ships its system prompt templates, but no built-in skills, Pi prompt templates, or custom themes. Stock themes come from Pi, and user, project, settings-configured, and package resources still load through Pi. `SANDPIPER_STANDALONE_PACKAGE_DIR` selects an existing metadata package and does not generate files.
 
 The stable launchers start on Node.js. To run an installed launcher on Bun, pass its path to `bun`. See the [build workflow](../../docs/dev/build-workflows.md#pack-the-cli) for runtime versions and commands. Journal is an optional standalone package, not a bundled helper.
 
@@ -47,7 +47,7 @@ Package-management commands such as `install`, `list`, `remove`, and `update` op
 
 ## System prompt diagnostic
 
-`sandpiper-system-prompt` performs the normal extension, tool, skill, context, identity, and appended-prompt discovery path, then writes the rendered system prompt to stdout without making a model request.
+`sandpiper-system-prompt` loads extensions, tools, skills, context files, and appended prompt sources. It uses the same `pi-identity` resolver and `pi-system-prompt-ext` rendering hooks as the main CLI. Sandpiper captures the first request's prompt in-process and prints it to stdout without contacting a model provider.
 
 Run it from source:
 

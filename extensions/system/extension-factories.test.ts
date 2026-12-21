@@ -1,5 +1,6 @@
 import type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
 import { createBackgroundProcessExtension } from 'pi-background';
+import { createIdentityProcessState } from 'pi-identity';
 import { createContextManagementExtension, createSkillLoadingExtension, createTurnControlExtension } from 'pi-session';
 import { expect, it, vi } from 'vitest';
 import { createModelScript, type Sandbox } from '../../devtools/testing/session-harness.js';
@@ -7,7 +8,6 @@ import { createTestHost } from '../../devtools/testing/test-host.js';
 import { testSandbox, testSession } from '../../devtools/testing/test-session.js';
 import type { Host } from '../../packages/core/src/host.js';
 import { createSandpiperIdentityExtension } from './extension-factories.js';
-import { createIdentityProcessState } from './startup-hooks.js';
 
 const factories: ReadonlyArray<{ make: (box: Sandbox, host: Host) => ExtensionFactory; tools: string[] }> = [
   { make: (box) => createSkillLoadingExtension(box.agentDir), tools: ['skill'] },

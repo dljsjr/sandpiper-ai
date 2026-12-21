@@ -60,7 +60,7 @@ The package/version variables below are set by the Sandpiper runtime and are not
 
 `SANDPIPER_CODING_AGENT_PACKAGE` and `PI_CODING_AGENT_PACKAGE` deliberately have different meanings. Do not mirror one into the other.
 
-Both source and built entrypoints resolve the root Sandpiper product before importing Pi. `SANDPIPER_STANDALONE_PACKAGE_DIR` overrides the metadata package. The product ships no built-in skills, prompt templates, or custom themes. User, project, settings-configured, and package resources still load through Pi.
+Both source and built entrypoints resolve the root Sandpiper product before importing Pi. `SANDPIPER_STANDALONE_PACKAGE_DIR` overrides the metadata package. The product ships its own system prompt templates, but no built-in skills, Pi prompt templates, or custom themes. User, project, settings-configured, and package resources still load through Pi.
 
 ```typescript
 // ✅ Correct for runtime-owned package roots

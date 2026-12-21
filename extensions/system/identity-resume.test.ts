@@ -1,6 +1,7 @@
 import { symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { type ExtensionFactory, SessionManager } from '@earendil-works/pi-coding-agent';
+import type { IdentityOutcome } from 'pi-identity/identity-outcome';
 import { beforeEach, expect, it, onTestFinished } from 'vitest';
 import {
   createModelScript,
@@ -17,7 +18,6 @@ import { createTestHost } from '../../devtools/testing/test-host.js';
 import { createTestReporter } from '../../devtools/testing/test-reporter.js';
 import { createSandpiperExtensionFactories } from '../../packages/cli/sandpiper_resources.js';
 import { createOnePasswordStartup } from '../onepassword/startup.js';
-import type { IdentityOutcome } from './identity-outcome.js';
 
 const IDENTITY_A = '<identity>Branch A</identity>';
 const IDENTITY_B = '<identity>Branch B</identity>';

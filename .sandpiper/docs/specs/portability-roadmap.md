@@ -6,19 +6,21 @@ The goal is the smallest maintainable set of Pi changes that preserves the Sandp
 
 ## What already works
 
-The [five public packages](../../../extensions/README.md#bundled-packages) expose 13 entries. Stock Pi can select individual entries with package filters. Sandpiper pins the packages by commit, bundles their factories and supplies host dependencies at startup. No runtime package installation is necessary.
+The [seven public packages](../../../extensions/README.md#bundled-packages) expose 15 entries. Stock Pi can select individual entries with package filters. Sandpiper pins the packages by commit, bundles their factories and supplies host dependencies at startup. No runtime package installation is necessary.
 
-| Package         | Portable behavior                                                                                      |
-| --------------- | ------------------------------------------------------------------------------------------------------ |
-| `pi-session`    | Clock, context and model reports, summaries, `skill` and `done`                                        |
-| `pi-web`        | Fetch, search and optional page renderers                                                              |
-| `pi-background` | Background processes, reminders and monitors. Output buffering no longer requires a patched Pi export. |
-| `pi-autotoon`   | Conversion of JSON tool results to TOON                                                                |
-| `pi-tattler`    | Peer discovery, messages and inbox delivery                                                            |
+| Package                | Portable behavior                                                                                              |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `pi-identity`          | Personality files, the `--identity` text or file override and saved identities (AGENT-ge8h)                    |
+| `pi-system-prompt-ext` | Prompt composition, personalization, contribution collection, stability checks and source mapping (AGENT-6hwa) |
+| `pi-session`           | Clock, context and model reports, summaries, `skill` and `done`                                                |
+| `pi-web`               | Fetch, search and optional page renderers                                                                      |
+| `pi-background`        | Background processes, reminders and monitors. Output buffering no longer requires a patched Pi export.         |
+| `pi-autotoon`          | Conversion of JSON tool results to TOON                                                                        |
+| `pi-tattler`           | Peer discovery, messages and inbox delivery                                                                    |
 
 `pi-system-notifications` is a shared library, not another Pi extension. It emits `<system_notification>`, recognizes older Sandpiper messages and contributes the protocol once. The migration also covered Navigator, Reinforced Guidance, Fling and Birdup.
 
-The standalone entries expose tools directly. They work without `tool_search` and respect explicit tool restrictions (AGENT-x6av). Sandpiper defers selected tools. A deferred tool has no model-facing declaration until Pi loads it. Pi provides the search engine and remembers loaded tools across session changes.
+Standalone entries that register tools expose them directly. They work without `tool_search` and respect explicit tool restrictions (AGENT-x6av). Sandpiper defers selected tools. A deferred tool has no model-facing declaration until Pi loads it. Pi provides the search engine and remembers loaded tools across session changes.
 
 ## Stock Pi 1.10.0 investigations
 
@@ -44,23 +46,17 @@ The isolated probes used local fake models and a local MCP server. The preamble 
 
 Revisit these recommendations if Pi exposes a preamble override that preserves dynamic sections, a section hook before it saves each tool change, or its MCP predicate.
 
-## Possible package boundaries
+## Package boundaries
 
-These are proposals, not new repositories. Each package needs a useful standalone behavior. Sandpiper can supply a small adapter for features that require a patched host.
+Sandpiper bundles the two prompt packages together (AGENT-31w5). On stock Pi they also work separately. Their standalone entries contribute named sections instead of replacing Pi’s preamble. This preserves dynamic tools and rules without a patch. Neither entry needs the other package.
 
-| Candidate              | Responsibility                                                                                                                              | Boundary to preserve                                                                                                               |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `pi-identity`          | Personality templates, interaction style, role, `--identity` text or file overrides and persistence across resume, fork and tree navigation | Identity supplies content through the prompt contribution channel. It does not own product branding or tool discovery.             |
-| `pi-system-prompt-ext` | Section order, personalization, prompt contributions, cache stability, diffs, inspection, editing and source mapping                        | `USER.md` and version control detection supply context. Respect user prompts. Keep Pi responsible for tool declarations and rules. |
-| `pi-deferred-tools`    | Activate search when appropriate and advertise available tools by name and snippet                                                          | Discovery works independently of personality. Respect host exclusions and do not implement another search engine.                  |
-
-A package split must preserve individual selection on stock Pi and bundled behavior in Sandpiper. The existing five packages do not depend on any of these proposals.
-
-Identity has no known patch dependency. For prompt composition, separate the portable content and diagnostics from the host renderer. For discovery, decide whether a request-only directory for a fixed catalog is useful before creating a standalone package.
+- `pi-identity` resolves and saves the active identity. Sandpiper passes the resolver to the composer so that an early extension request can use a saved identity. Sandpiper owns the default personality text.
+- `pi-system-prompt-ext` composes the preamble from supplied templates, context and contributions. It tracks source locations and prompt changes. Sandpiper owns its Markdown files, credential inputs, diagnostic command and editor UI. Explicit user prompts take precedence.
+- `pi-deferred-tools` remains a proposal. Sandpiper still owns search activation, MCP filtering and the directory. Before extracting discovery, decide whether a request-only directory for a fixed catalog is useful without full parity.
 
 ## Sandpiper changes under consideration
 
-Only `@earendil-works/pi-coding-agent` differed from the eight upstream Pi packages that we checked. After extraction, the Pi 1.10.0 patch spans 16 files and 35 hunks. The [local patch inventory](../../../docs/dev/build-system.md#local-pi-patch) describes the current implementation. The decisions below describe the target, not changes already in the build.
+Only `@earendil-works/pi-coding-agent` differed from the eight upstream Pi packages that we checked. After both extractions, the Pi 1.10.0 patch spans 16 files and 35 hunks. The [local patch inventory](../../../docs/dev/build-system.md#local-pi-patch) describes the current implementation. The decisions below describe the target, not changes already in the build.
 
 ### Product identity and packaging
 

@@ -126,7 +126,7 @@ The overlay sets `user` to the bot, `signing.backend = "ssh"`, `signing.key` to 
 
 ### Contract between the extensions
 
-The extensions communicate through `pi.events`, the event bus that Pi shares between all extensions in a runtime. One shared module holds the channel names and the payload types, in the same way as `SANDPIPER_PROMPT_CONTRIBUTION_CHANNEL` in `extensions/system/prompt-contributions.ts`.
+The extensions communicate through `pi.events`, the event bus that Pi shares between all extensions in a runtime. One shared module holds the channel names and payload types. The [prompt contribution protocol](../../../../docs/dev/prompt-contributions.md) in `pi-system-prompt-ext` uses the same pattern.
 
 Inline factories run inside the Sandpiper bundle, not through jiti, so a shared module works for the two inline extensions. The design uses the event bus for two reasons:
 

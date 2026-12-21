@@ -5,11 +5,11 @@ import {
   SystemNotificationSourceType,
   sendSystemNotification,
 } from 'pi-system-notifications';
+import type { CredentialPromptSources } from 'pi-system-prompt-ext/startup-hooks';
 import type { Host } from '../../packages/core/src/host.js';
 import { emitSecretMask, type SecretEventBus } from '../../packages/core/src/secret-channel.js';
 import { isRecord } from '../../packages/core/src/utils.js';
 import type { Reporter } from '../system/reporter.js';
-import type { CredentialPromptSources } from '../system/startup-hooks.js';
 import { exchangeInstallationToken, parseAppKey } from './app.js';
 import type { GitHubFailure } from './github-outcome.js';
 import {

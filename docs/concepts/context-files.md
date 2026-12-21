@@ -12,7 +12,7 @@ Pi's configuration docs (`docs/configuration.md` in the Pi package) describe the
 
 ## `USER.md`
 
-`USER.md` is Sandpiper's addition to the context files: a sibling of the global `AGENTS.md` that describes the person using Sandpiper. Stock Pi does not read it. Sandpiper loads it into the system prompt at startup so agents can adapt to how you prefer to work across projects.
+`USER.md` sits next to the global `AGENTS.md` and describes how you prefer to work. Pi alone does not read it. Sandpiper bundles [pi-system-prompt-ext](https://git.dougstephen.dev/sandpiper/pi-system-prompt-ext), which loads the file into the system prompt at startup.
 
 Put durable, user-wide information here, such as:
 

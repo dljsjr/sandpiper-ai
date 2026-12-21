@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { CONFIG_DIR_NAME, type ExtensionFactory, type InlineExtension } from '@earendil-works/pi-coding-agent';
 import { createAutotoonExtension } from 'pi-autotoon';
 import { createBackgroundProcessExtension, createMonitorExtension } from 'pi-background';
+import { createIdentityProcessState } from 'pi-identity';
 import {
   createClockExtension,
   createContextManagementExtension,
@@ -10,6 +11,7 @@ import {
   createTurnControlExtension,
   type SkillLoadingToolOperations,
 } from 'pi-session';
+import type { CredentialPromptSources } from 'pi-system-prompt-ext/startup-hooks';
 import { createTattlerExtension, type TattlerTransport } from 'pi-tattler';
 import {
   createFetchPipeline,
@@ -30,7 +32,6 @@ import {
   type SandpiperIdentityExtensionOptions,
 } from '../../extensions/system/extension-factories.js';
 import type { Reporter } from '../../extensions/system/reporter.js';
-import { type CredentialPromptSources, createIdentityProcessState } from '../../extensions/system/startup-hooks.js';
 import type { Host } from '../core/src/host.js';
 
 function inlineExtension(name: string, factory: ExtensionFactory): InlineExtension {
