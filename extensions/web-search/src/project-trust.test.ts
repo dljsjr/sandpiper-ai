@@ -1,3 +1,4 @@
+import { CONFIG_DIR_NAME } from '@earendil-works/pi-coding-agent';
 import init from 'pi-web/web-search/index.js';
 import type { executeWebSearchTool } from 'pi-web/web-search/tool-operation';
 import { expect, it, vi } from 'vitest';
@@ -13,7 +14,7 @@ async function runSearch(settings: { trusted: boolean; env?: string; agent?: str
   const box = await testSandbox();
   const fake = createTestHost({ env: { BRAVE_API_KEY: settings.env } });
   for (const [where, value] of [
-    ['project/.sandpiper', settings.project],
+    [`project/${CONFIG_DIR_NAME}`, settings.project],
     ['agent', settings.agent],
   ] as const) {
     if (value !== undefined)
